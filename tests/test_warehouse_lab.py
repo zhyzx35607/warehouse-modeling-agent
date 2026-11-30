@@ -117,9 +117,12 @@ def test_input_directory_and_empty_payment_table(tmp_path):
 
 def test_quality_evaluation_all_authored_cases_detected():
     result = evaluate()
-    assert len(result['cases']) == 30
-    assert result['case_pass_rate'] == result['fault_detection_rate'] == 1
-    assert result['control_false_positive_rate'] == 0
+    faults = [case for case in result['cases'] if case['expected_failures']]
+    controls = [case for case in result['cases'] if not case['expected_failures']]
+    assert len(faults) == result['fault_cases'] == 30
+    assert len(controls) == result['control_cases'] == 5
+    assert all(set(case['expected_failures']) == set(case['observed_failures']) for case in faults)
+    assert all(not case['observed_failures'] for case in controls)
     assert result['case_pass_rate'] == result['fault_detection_rate'] == 1
     assert result['control_false_positive_rate'] == 0
 

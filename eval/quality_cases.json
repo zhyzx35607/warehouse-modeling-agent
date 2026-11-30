@@ -48,7 +48,10 @@
     "id": "duplicate-ads-grain",
     "sql": "DROP INDEX uq_ads_daily_sales; INSERT INTO ads_daily_sales SELECT * FROM ads_daily_sales LIMIT 1;",
     "expected_failures": [
-      "ads_daily_sales:unique_grain"
+      "ads_daily_sales:unique_grain",
+      "paid_order_count",
+      "payment_total_reconciles",
+      "items_total_reconciles"
     ]
   },
   {
