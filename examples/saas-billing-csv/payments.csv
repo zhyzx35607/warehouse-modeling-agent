@@ -1,0 +1,4 @@
+payment_id,bill_id,amount_cents,currency
+1,100,1000,USD
+2,100,1400,USD
+3,200,2400,EUR

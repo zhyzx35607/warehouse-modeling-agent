@@ -3,11 +3,14 @@ from __future__ import annotations
 from datetime import datetime
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
+import re
+import sqlite3
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 import uuid
 from .pipeline import run
-from . import history
+from . import history, studio
+from .column_lineage import ecommerce_lineage
 from .sources import COLUMNS, MAX_SOURCE_BYTES, parse_sources
 from .serialization import browser_safe
 
@@ -38,6 +41,14 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             if path == '/health':
                 return self.send_json({'status': 'ok', 'mode': 'offline-demo', 'version': '0.2.0', 'summary': 'SQLite 本地数据实验室'})
+            if path == '/api/demo/v2/lineage':
+                return self.send_json({'lineage': ecommerce_lineage()})
+            if path.startswith('/api/demo/v2/database/'):
+                identifier = path.rsplit('/', 1)[-1]
+                if not re.fullmatch('[a-f0-9]{32}', identifier):
+                    raise ValueError('Invalid studio database ID')
+                database = studio.data_directory(ROOT) / 'studio' / (identifier + '.sqlite')
+                return self.send_bytes(database.read_bytes(), 'application/vnd.sqlite3', filename='warehouse.sqlite')
             if path == '/api/demo/info':
                 return self.send_json({'mode': 'offline-demo', 'planner': 'deterministic', 'live_engine': False, 'csv_schema': COLUMNS})
             if path == '/api/demo/template.zip':
@@ -80,12 +91,16 @@ class Handler(SimpleHTTPRequestHandler):
             if origin and urlparse(origin).netloc != self.headers.get('Host'):
                 return self.send_json({'detail': 'Same-origin requests only'}, 403)
             size = int(self.headers.get('Content-Length', '0'))
-            maximum = MAX_SOURCE_BYTES * 2 if path == '/api/demo/import' else 4096
+            version_two = path in {'/api/demo/v2/profile', '/api/demo/v2/compile', '/api/demo/v2/scd2'}
+            maximum = studio.MAX_REQUEST if version_two else MAX_SOURCE_BYTES * 2 if path == '/api/demo/import' else 4096
             if not 0 <= size <= maximum:
                 raise ValueError('Invalid request size')
             payload = json.loads(self.rfile.read(size) or '{}')
             if not isinstance(payload, dict):
                 raise ValueError('Request body must be a JSON object')
+            if version_two:
+                result = studio.operate(path.rsplit('/', 1)[-1], payload, studio.data_directory(ROOT))
+                return self.send_json(result)
             parts = path.split('/')
             if len(parts) == 6 and parts[1:4] == ['api', 'demo', 'runs'] and parts[5] == 'diagnose':
                 if payload:
@@ -114,14 +129,14 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(report, 200 if report['status'] == 'passed' else 422)
         except FileNotFoundError:
             return self.send_json({'detail': 'Run not found'}, 404)
-        except (ValueError, TypeError) as exc:
+        except (ValueError, TypeError, KeyError, sqlite3.IntegrityError) as exc:
             return self.send_json({'detail': str(exc)}, 400)
         except Exception:
             return self.send_json({'detail': 'Demo execution failed; no successful report was returned'}, 500)
 
 
-def serve(port=8000):
-    server = ThreadingHTTPServer(('127.0.0.1', port), Handler)
+def serve(port=8000, host='127.0.0.1'):
+    server = ThreadingHTTPServer((host, port), Handler)
     print(f'Warehouse Lab: http://127.0.0.1:{server.server_port}/demo', flush=True)
     try:
         server.serve_forever()

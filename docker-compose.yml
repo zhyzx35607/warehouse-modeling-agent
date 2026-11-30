@@ -1,0 +1,9 @@
+services:
+  warehouse:
+    build: .
+    ports:
+      - "127.0.0.1:${WAREHOUSE_PORT:-8000}:8000"
+    volumes:
+      - warehouse-data:/app/.demo-data
+volumes:
+  warehouse-data:

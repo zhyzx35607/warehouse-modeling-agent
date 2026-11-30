@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 
 const routes = [
+  { path: '/studio', name: 'WarehouseStudio', component: () => import('../views/Studio.vue') },
   { path: '/demo', name: 'OfflineDemo', component: () => import('../views/Demo.vue') },
   { path: '/live', name: 'LiveHome', component: () => import('../views/Home.vue') },
   {

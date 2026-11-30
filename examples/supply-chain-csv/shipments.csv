@@ -1,0 +1,3 @@
+shipment_id,warehouse_id,sku_id,shipped_qty
+1,1,11,7
+2,2,22,4

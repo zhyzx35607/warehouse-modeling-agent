@@ -3,6 +3,7 @@
     <p class="eyebrow">WAREHOUSE LAB / LOCAL DATA WORKSPACE</p>
     <h1>从源数据到可核验的数仓</h1>
     <p>导入自己的 CSV，执行五层建模，定位质量异常，再对比两次运行。当前使用固定电商模型与 SQLite 实际执行；Live Agent 仍在独立工作台。</p>
+    <p><router-link to="/studio">打开 v2 工作台：导入任意多表 CSV 或 SQLite ↗</router-link></p>
     <div class="mode-switch"><button :class="{active:mode==='synthetic'}" @click="mode='synthetic'">合成数据</button><button :class="{active:mode==='csv'}" @click="mode='csv'">导入 CSV</button><a href="/api/demo/template.zip">下载五表模板 ZIP ↗</a></div>
     <div v-if="mode==='synthetic'" class="controls"><label>订单数<input v-model.number="orders" type="number" min="1" max="10000"></label><label>随机种子<input v-model.number="seed" type="number"></label><button :disabled="busy" @click="execute">{{busy?'正在执行…':'运行离线演示'}}</button></div>
     <div v-else class="import-panel" @dragover.prevent @drop.prevent="loadFiles($event.dataTransfer.files)"><strong>选择或拖入五份 UTF-8 CSV</strong><p>customers、products、orders、order_items、payments；总计最多 4 MiB，金额列使用整数分。表头、主外键和类型会先校验。</p><input type="file" multiple accept=".csv" aria-label="导入五份CSV" @change="loadFiles($event.target.files)"><ul><li v-for="name in sourceNames" :key="name">{{files[name]?'✓':'○'}} {{name}}.csv</li></ul><button :disabled="busy || !filesReady" @click="execute">{{busy?'正在执行…':'导入并建模'}}</button></div>

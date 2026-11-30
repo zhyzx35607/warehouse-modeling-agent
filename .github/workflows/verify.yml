@@ -36,3 +36,13 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run build
       - run: node --test tests/*.test.mjs
+  docker:
+    runs-on: ubuntu-latest
+    env:
+      WAREHOUSE_PORT: '18080'
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up --build --wait
+      - run: curl --fail --silent http://localhost:18080/studio
+      - if: always()
+        run: docker compose down --remove-orphans

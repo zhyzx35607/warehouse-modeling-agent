@@ -1,0 +1,14 @@
+**
+!Dockerfile
+!warehouse_demo/
+!warehouse_demo/**
+!dashboard/
+!dashboard/**
+!examples/
+!examples/**
+!eval/
+!eval/**
+**/__pycache__
+**/node_modules
+**/dist
+**/.env*

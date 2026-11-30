@@ -1,0 +1,346 @@
+{
+  "evaluation": "deterministic-quality-fault-injection",
+  "created_at": "2026-11-30T08:06:01.144652+00:00",
+  "dataset": "30 synthetic regression cases across ecommerce, SaaS, supply chain and SCD2",
+  "case_pass_rate": 1.0,
+  "fault_detection_rate": 1.0,
+  "control_false_positive_rate": 0.0,
+  "cases": [
+    {
+      "case": "clean-baseline",
+      "expected_failures": [],
+      "observed_failures": [],
+      "passed": true,
+      "elapsed_ms": 3.82
+    },
+    {
+      "case": "read-only-control",
+      "expected_failures": [],
+      "observed_failures": [],
+      "passed": true,
+      "elapsed_ms": 3.879
+    },
+    {
+      "case": "ads-payment-drift",
+      "expected_failures": [
+        "payment_total_reconciles"
+      ],
+      "observed_failures": [
+        "payment_total_reconciles"
+      ],
+      "passed": true,
+      "elapsed_ms": 11.25
+    },
+    {
+      "case": "ads-item-drift",
+      "expected_failures": [
+        "items_total_reconciles"
+      ],
+      "observed_failures": [
+        "items_total_reconciles"
+      ],
+      "passed": true,
+      "elapsed_ms": 13.823
+    },
+    {
+      "case": "ads-count-drift",
+      "expected_failures": [
+        "paid_order_count"
+      ],
+      "observed_failures": [
+        "paid_order_count"
+      ],
+      "passed": true,
+      "elapsed_ms": 9.633
+    },
+    {
+      "case": "lost-fact-row",
+      "expected_failures": [
+        "order_rows_preserved"
+      ],
+      "observed_failures": [
+        "order_rows_preserved"
+      ],
+      "passed": true,
+      "elapsed_ms": 9.676
+    },
+    {
+      "case": "null-dimension-key",
+      "expected_failures": [
+        "dim_customer:non_null_grain"
+      ],
+      "observed_failures": [
+        "dim_customer:non_null_grain"
+      ],
+      "passed": true,
+      "elapsed_ms": 14.548
+    },
+    {
+      "case": "duplicate-ads-grain",
+      "expected_failures": [
+        "ads_daily_sales:unique_grain"
+      ],
+      "observed_failures": [
+        "ads_daily_sales:unique_grain",
+        "paid_order_count",
+        "payment_total_reconciles",
+        "items_total_reconciles"
+      ],
+      "passed": true,
+      "elapsed_ms": 17.706
+    },
+    {
+      "case": "source-orphan",
+      "expected_failures": [
+        "source_foreign_keys"
+      ],
+      "observed_failures": [
+        "source_foreign_keys"
+      ],
+      "passed": true,
+      "elapsed_ms": 13.589
+    },
+    {
+      "case": "payment-source-changed",
+      "expected_failures": [
+        "payment_total_reconciles"
+      ],
+      "observed_failures": [
+        "payment_total_reconciles"
+      ],
+      "passed": true,
+      "elapsed_ms": 58.344
+    },
+    {
+      "case": "item-source-changed",
+      "expected_failures": [
+        "items_total_reconciles"
+      ],
+      "observed_failures": [
+        "items_total_reconciles"
+      ],
+      "passed": true,
+      "elapsed_ms": 14.818
+    },
+    {
+      "case": "fact-payment-mismatch",
+      "expected_failures": [
+        "paid_order_balance"
+      ],
+      "observed_failures": [
+        "paid_order_balance"
+      ],
+      "passed": true,
+      "elapsed_ms": 12.908
+    },
+    {
+      "case": "fanout-cash",
+      "industry": "saas-billing",
+      "expected_failures": [
+        "cash_grain"
+      ],
+      "observed_failures": [
+        "cash_grain"
+      ],
+      "passed": true,
+      "elapsed_ms": 1.239
+    },
+    {
+      "case": "cash-drift",
+      "industry": "saas-billing",
+      "expected_failures": [
+        "cash_reconciliation"
+      ],
+      "observed_failures": [
+        "cash_reconciliation"
+      ],
+      "passed": true,
+      "elapsed_ms": 1.441
+    },
+    {
+      "case": "payment-cross-currency",
+      "industry": "saas-billing",
+      "expected_failures": [
+        "payment_currency"
+      ],
+      "observed_failures": [
+        "payment_currency"
+      ],
+      "passed": true,
+      "elapsed_ms": 1.786
+    },
+    {
+      "case": "bill-plan-currency",
+      "industry": "saas-billing",
+      "expected_failures": [
+        "plan_currency"
+      ],
+      "observed_failures": [
+        "plan_currency"
+      ],
+      "passed": true,
+      "elapsed_ms": 1.844
+    },
+    {
+      "case": "refund-cross-currency",
+      "industry": "saas-billing",
+      "expected_failures": [
+        "refund_currency"
+      ],
+      "observed_failures": [
+        "refund_currency"
+      ],
+      "passed": true,
+      "elapsed_ms": 51.904
+    },
+    {
+      "case": "refund-exceeds-payment",
+      "industry": "saas-billing",
+      "expected_failures": [
+        "refund_ceiling"
+      ],
+      "observed_failures": [
+        "refund_ceiling"
+      ],
+      "passed": true,
+      "elapsed_ms": 1.665
+    },
+    {
+      "case": "missing-payment-bill",
+      "industry": "saas-billing",
+      "expected_failures": [
+        "payment_bill"
+      ],
+      "observed_failures": [
+        "payment_bill"
+      ],
+      "passed": true,
+      "elapsed_ms": 1.521
+    },
+    {
+      "case": "invalid-billing-period",
+      "industry": "saas-billing",
+      "expected_failures": [
+        "billing_period"
+      ],
+      "observed_failures": [
+        "billing_period"
+      ],
+      "passed": true,
+      "elapsed_ms": 1.151
+    },
+    {
+      "case": "amortization-missing-month",
+      "industry": "saas-billing",
+      "expected_failures": [
+        "amortization"
+      ],
+      "observed_failures": [
+        "amortization"
+      ],
+      "passed": true,
+      "elapsed_ms": 1.898
+    },
+    {
+      "case": "arr-multiplier-drift",
+      "industry": "saas-billing",
+      "expected_failures": [
+        "recurring_revenue"
+      ],
+      "observed_failures": [
+        "recurring_revenue"
+      ],
+      "passed": true,
+      "elapsed_ms": 1.646
+    },
+    {
+      "case": "saas-billing-clean",
+      "industry": "saas-billing",
+      "expected_failures": [],
+      "observed_failures": [],
+      "passed": true,
+      "elapsed_ms": 1.965
+    },
+    {
+      "case": "duplicate-stock-grain",
+      "industry": "supply-chain",
+      "expected_failures": [
+        "stock_grain"
+      ],
+      "observed_failures": [
+        "stock_grain"
+      ],
+      "passed": true,
+      "elapsed_ms": 0.769
+    },
+    {
+      "case": "negative-stock-balance",
+      "industry": "supply-chain",
+      "expected_failures": [
+        "stock_nonnegative"
+      ],
+      "observed_failures": [
+        "stock_nonnegative"
+      ],
+      "passed": true,
+      "elapsed_ms": 0.548
+    },
+    {
+      "case": "stock-conservation-loss",
+      "industry": "supply-chain",
+      "expected_failures": [
+        "stock_conservation"
+      ],
+      "observed_failures": [
+        "stock_conservation"
+      ],
+      "passed": true,
+      "elapsed_ms": 0.704
+    },
+    {
+      "case": "orphan-receipt",
+      "industry": "supply-chain",
+      "expected_failures": [
+        "receipt_purchase"
+      ],
+      "observed_failures": [
+        "receipt_purchase"
+      ],
+      "passed": true,
+      "elapsed_ms": 0.708
+    },
+    {
+      "case": "over-receipt",
+      "industry": "supply-chain",
+      "expected_failures": [
+        "purchase_limit"
+      ],
+      "observed_failures": [
+        "purchase_limit"
+      ],
+      "passed": true,
+      "elapsed_ms": 0.701
+    },
+    {
+      "case": "supply-chain-clean",
+      "industry": "supply-chain",
+      "expected_failures": [],
+      "observed_failures": [],
+      "passed": true,
+      "elapsed_ms": 0.78
+    },
+    {
+      "case": "scd2-overlap",
+      "industry": "dimension-history",
+      "expected_failures": [
+        "scd2_intervals_disjoint"
+      ],
+      "observed_failures": [
+        "scd2_intervals_disjoint"
+      ],
+      "passed": true,
+      "elapsed_ms": 2.6
+    }
+  ],
+  "limitation": "Small deterministic regression suite, not LLM accuracy, production incident success rate, or an independent held-out benchmark."
+}

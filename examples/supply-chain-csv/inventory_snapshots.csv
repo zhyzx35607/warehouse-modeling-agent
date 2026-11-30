@@ -1,0 +1,3 @@
+snapshot_id,warehouse_id,sku_id,opening_qty,closing_qty
+1,1,11,10,23
+2,2,22,2,8

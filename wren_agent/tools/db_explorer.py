@@ -290,10 +290,12 @@ class DBConnector:
 
         elif self.db_type == "mongodb":
             from pymongo import MongoClient
-            conn_str = f"mongodb://{self.user}:{self.password}@{self.host}:{self.port}"
-            if self.database:
-                conn_str += f"/{self.database}"
-            return MongoClient(conn_str, serverSelectionTimeoutMS=15000)
+            return MongoClient(
+                host=self.host, port=self.port,
+                username=self.user, password=self.password,
+                authSource=self.database or "admin",
+                serverSelectionTimeoutMS=15000,
+            )
 
         else:
             raise ValueError(
