@@ -62,6 +62,8 @@ class WarehouseGraph:
         self.depots = depots
         self.locations = locations
         self.edges = edges
+        if not depots:
+            raise ValueError("at least one depot is required")
         nodes = [d.id for d in depots] + [p.id for p in locations]
         if len(set(nodes)) != len(nodes):
             raise ValueError("depot and location IDs must be unique")
@@ -106,6 +108,8 @@ class WarehouseGraph:
 def _precedence_valid(orders: tuple[Order, ...]) -> bool:
     ids = {o.id for o in orders}
     before = {o.id: set(o.precedes) for o in orders}
+    if any(order_id in dependencies for order_id, dependencies in before.items()):
+        return False
     if any(not required <= ids for required in before.values()):
         return False
     remaining = {key: set(value) for key, value in before.items()}
@@ -161,11 +165,29 @@ def _waves(orders: tuple[Order, ...], capacity: int, max_wave_orders: int | None
     return waves, ()
 
 
-def _route(graph: WarehouseGraph, depot: str, picks: tuple[str, ...], heuristic: str) -> tuple[tuple[str, ...], dict[str, float]] | None:
+def _route(graph: WarehouseGraph, depot: str, picks: tuple[str, ...], heuristic: str, order_groups: tuple[tuple[str, ...], ...] | None = None) -> tuple[tuple[str, ...], dict[str, float]] | None:
     required = set(picks)
     if any(pick not in graph.aisles for pick in required):
         return None
-    if heuristic == "nearest_neighbor":
+    if order_groups:
+        # Order precedence is represented by group order. Each order's picks
+        # are routed as a block so a successor is never picked first.
+        stops = []
+        current = depot
+        for group in order_groups:
+            remaining = set(group)
+            while remaining:
+                if heuristic == "aisle_sweep":
+                    target = min(remaining, key=lambda node: (graph.aisles[node], graph.positions[node], node))
+                else:
+                    choices = [(path[0], node) for node in remaining if (path := graph.shortest_path(current, node)) is not None]
+                    if not choices:
+                        return None
+                    _, target = min(choices)
+                stops.append(target)
+                remaining.remove(target)
+                current = target
+    elif heuristic == "nearest_neighbor":
         stops: list[str] = []
         current = depot
         remaining = set(required)
@@ -189,7 +211,7 @@ def _route(graph: WarehouseGraph, depot: str, picks: tuple[str, ...], heuristic:
         total += path[0]
         sequence.extend(path[1][1:])
         current = target
-    return tuple(sequence), {"travel": total, "picks": float(len(required)), "deadhead": total}
+    return tuple(sequence), {"travel": total, "pick_locations": float(len(required)), "deadhead": total}
 
 
 def optimize_orders(graph: WarehouseGraph, depot: str, orders: tuple[Order, ...], capacity: int, *, max_wave_orders: int | None = None, max_waves: int | None = None, heuristic: Literal["aisle_sweep", "nearest_neighbor"] = "aisle_sweep") -> RoutePlan:
@@ -198,6 +220,11 @@ def optimize_orders(graph: WarehouseGraph, depot: str, orders: tuple[Order, ...]
         raise ValueError("heuristic must be aisle_sweep or nearest_neighbor")
     if depot not in {item.id for item in graph.depots}:
         raise ValueError("depot is not declared in the graph")
+    if max_waves is not None and max_waves <= 0:
+        raise ValueError("max_waves must be positive")
+    unknown_picks = sorted({pick for order in orders for pick in order.picks if pick not in graph.aisles})
+    if unknown_picks:
+        return RoutePlan((), (), (), (), heuristic, (f"orders reference unknown pick locations: {', '.join(unknown_picks)}",))
     waves, errors = _waves(orders, capacity, max_wave_orders, max_waves)
     if errors:
         return RoutePlan((), (), (), (), heuristic, errors)
@@ -205,7 +232,8 @@ def optimize_orders(graph: WarehouseGraph, depot: str, orders: tuple[Order, ...]
     costs: list[float] = []
     breakdowns: list[dict[str, float]] = []
     for wave in waves:
-        result = _route(graph, depot, wave.picks, heuristic)
+        by_id = {order.id: order for order in orders}
+        result = _route(graph, depot, wave.picks, heuristic, tuple(by_id[order_id].picks for order_id in wave.order_ids))
         if result is None:
             return RoutePlan((), (), (), (), heuristic, (f"wave {','.join(wave.order_ids)} contains a pick location disconnected from depot {depot}",))
         route, breakdown = result

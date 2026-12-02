@@ -56,6 +56,7 @@ def test_precedence_orders_waves_and_sequences_picks():
     plan = optimize_orders(layout(), "depot", orders, 3)
     assert plan.waves[0].order_ids == ("first", "second")
     assert plan.waves[0].picks == ("a", "b")
+    assert plan.routes[0].index("a") < plan.routes[0].index("b")
 
     separated = optimize_orders(layout(), "depot", orders, 3, max_wave_orders=1)
     assert [wave.order_ids for wave in separated.waves] == [("first",), ("second",)]
@@ -66,3 +67,11 @@ def test_precedence_infeasibility_is_explained():
     plan = optimize_orders(layout(), "depot", orders, 3, max_wave_orders=1, max_waves=1)
     assert not plan.waves
     assert "require 2 waves" in plan.infeasibility[0]
+
+
+def test_unknown_pick_and_self_precedence_are_explained():
+    unknown = optimize_orders(layout(), "depot", (Order("o", ("missing",)),), 2)
+    assert "unknown pick locations: missing" in unknown.infeasibility[0]
+
+    cyclic = optimize_orders(layout(), "depot", (Order("o", ("a",), precedes=("o",)),), 2)
+    assert "missing or cyclic" in cyclic.infeasibility[0]
