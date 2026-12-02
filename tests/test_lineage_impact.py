@@ -1,5 +1,4 @@
 import json
-import sys
 import subprocess
 import sys
 from pathlib import Path
@@ -8,7 +7,15 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from lineage_impact import Asset, Change, ChangeKind, LineageGraph, LineageNode, NodeKind, plan_impact
+from lineage_impact import (
+    Asset,
+    Change,
+    ChangeKind,
+    LineageGraph,
+    LineageNode,
+    NodeKind,
+    plan_impact,
+)
 
 
 def graph_fixture():
@@ -45,6 +52,21 @@ def test_depth_bound_and_missing_references():
         LineageGraph.build([LineageNode("a", NodeKind.TRANSFORMATION, "a")], [("a", "missing")])
     with pytest.raises(ValueError, match="missing source field"):
         plan_impact(graph, [Change("missing", ChangeKind.REMOVED)])
+
+
+def test_change_input_is_immutable_and_same_named_asset_kinds_are_distinct():
+    nodes = [
+        LineageNode("s.x", NodeKind.SOURCE_FIELD, "x", "int"),
+        LineageNode("model", NodeKind.OUTPUT, "model", asset=Asset("shared")),
+        LineageNode("report", NodeKind.REPORT, "report", asset=Asset("shared", NodeKind.REPORT)),
+    ]
+    graph = LineageGraph.build(nodes, [("s.x", "model"), ("s.x", "report")])
+    change = Change("s.x", ChangeKind.REMOVED)
+    impacts = plan_impact(graph, [change])
+    assert change.old_name is None
+    assert {(impact.asset.name, impact.asset.kind) for impact in impacts} == {
+        ("shared", NodeKind.OUTPUT), ("shared", NodeKind.REPORT)
+    }
 
 
 def test_json_cli_reports_expected_output_paths(tmp_path):

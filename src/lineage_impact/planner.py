@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum
-from typing import Iterable
 
 
 class NodeKind(str, Enum):
@@ -75,7 +75,7 @@ class LineageGraph:
         cls,
         nodes: Iterable[LineageNode],
         edges: Iterable[tuple[str, str]],
-    ) -> "LineageGraph":
+    ) -> LineageGraph:
         node_map: dict[str, LineageNode] = {}
         for node in nodes:
             if not node.id or node.id in node_map:
@@ -110,8 +110,6 @@ def _validate_change(graph: LineageGraph, change: Change) -> LineageNode:
         raise ValueError("renamed change requires new_name")
     if change.kind == ChangeKind.TYPE_INCOMPATIBLE and not change.new_type:
         raise ValueError("type-incompatible change requires new_type")
-    if change.kind == ChangeKind.REMOVED and change.old_name is None:
-        object.__setattr__(change, "old_name", node.name)
     return node
 
 
@@ -129,7 +127,7 @@ def plan_impact(
     """
     if max_depth < 0:
         raise ValueError("max_depth must be non-negative")
-    best: dict[tuple[str, ChangeKind], Impact] = {}
+    best: dict[tuple[Asset, ChangeKind], Impact] = {}
     for change in sorted(changes, key=lambda item: (item.field_id, item.kind.value)):
         source = _validate_change(graph, change)
         queue = deque([(source.id, (source.id,), frozenset((source.id,)))])
@@ -139,7 +137,7 @@ def plan_impact(
             if node.asset is not None:
                 explanation = _explanation(source, change, path)
                 candidate = Impact(node.asset, _SEVERITY[change.kind], change.kind, path, explanation)
-                key = (node.asset.name, change.kind)
+                key = (node.asset, change.kind)
                 current = best.get(key)
                 if current is None or (len(path), path) < (len(current.path), current.path):
                     best[key] = candidate
@@ -148,7 +146,10 @@ def plan_impact(
             for child in graph.edges[node_id]:
                 if child not in visited:
                     queue.append((child, path + (child,), visited | {child}))
-    return sorted(best.values(), key=lambda impact: (impact.asset.name, impact.change.value, impact.path))
+    return sorted(
+        best.values(),
+        key=lambda impact: (impact.asset.name, impact.asset.kind.value, impact.change.value, impact.path),
+    )
 
 
 def _explanation(source: LineageNode, change: Change, path: tuple[str, ...]) -> str:

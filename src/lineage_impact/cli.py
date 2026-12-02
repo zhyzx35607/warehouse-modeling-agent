@@ -8,10 +8,23 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .planner import Asset, Change, ChangeKind, LineageGraph, LineageNode, NodeKind, plan_impact
+from .planner import (
+    Asset,
+    Change,
+    ChangeKind,
+    LineageGraph,
+    LineageNode,
+    NodeKind,
+    plan_impact,
+)
 
 
 def report(document: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(document, dict):
+        raise TypeError("input document must be a JSON object")
+    for key in ("nodes", "edges", "changes"):
+        if not isinstance(document.get(key), list):
+            raise TypeError(f"{key} must be a JSON array")
     nodes = [
         LineageNode(
             id=item["id"],
@@ -29,17 +42,20 @@ def report(document: dict[str, Any]) -> dict[str, Any]:
         for change in document["changes"]
     ]
     impacts = plan_impact(graph, changes, max_depth=document.get("max_depth", 64))
+    serialized = [
+        {
+            "name": impact.asset.name,
+            "kind": impact.asset.kind.value,
+            "severity": impact.severity,
+            "change": impact.change.value,
+            "path": list(impact.path),
+            "explanation": impact.explanation,
+        }
+        for impact in impacts
+    ]
     return {
         "impacted_assets": [
-            {
-                "name": impact.asset.name,
-                "kind": impact.asset.kind.value,
-                "severity": impact.severity,
-                "change": impact.change.value,
-                "path": list(impact.path),
-                "explanation": impact.explanation,
-            }
-            for impact in impacts
+            item for item in serialized if item["kind"] in (NodeKind.OUTPUT.value, NodeKind.REPORT.value)
         ]
     }
 
