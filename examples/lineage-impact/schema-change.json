@@ -1,0 +1,11 @@
+{
+  "nodes": [
+    {"id": "src.orders.amount", "kind": "source_field", "name": "amount", "data_type": "decimal"},
+    {"id": "tr.orders_net", "kind": "transformation", "name": "orders_net"},
+    {"id": "model.daily_revenue", "kind": "output", "name": "daily_revenue", "asset": {"name": "daily_revenue"}},
+    {"id": "report.finance", "kind": "report", "name": "finance_report", "asset": {"name": "finance_report", "kind": "report"}}
+  ],
+  "edges": [["src.orders.amount", "tr.orders_net"], ["tr.orders_net", "model.daily_revenue"], ["model.daily_revenue", "report.finance"]],
+  "changes": [{"field_id": "src.orders.amount", "kind": "type_incompatible", "old_type": "decimal", "new_type": "string"}],
+  "max_depth": 32
+}
