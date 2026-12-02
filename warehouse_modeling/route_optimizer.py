@@ -135,15 +135,27 @@ def _waves(orders: tuple[Order, ...], capacity: int, max_wave_orders: int | None
         errors.append("an order exceeds cart capacity and cannot be split")
     if errors:
         return (), tuple(errors)
-    sorted_orders = sorted(orders, key=lambda order: (-order.units, order.id))
+    # Deterministic topological order: predecessors are assigned before successors.
+    by_id = {o.id: o for o in orders}
+    remaining = set(ids)
+    ordered: list[Order] = []
+    while remaining:
+        ready = sorted((key for key in remaining if not (set(by_id[key].precedes) & remaining)))
+        ordered.extend(by_id[key] for key in ready)
+        remaining.difference_update(ready)
     bins: list[list[Order]] = []
-    for order in sorted_orders:
-        eligible = [b for b in bins if sum(o.units for o in b) + order.units <= capacity and (max_wave_orders is None or len(b) < max_wave_orders)]
+    wave_index: dict[str, int] = {}
+    for order in ordered:
+        earliest = max((wave_index[pre] for pre in order.precedes), default=0)
+        eligible = [b for i, b in enumerate(bins) if i >= earliest and sum(o.units for o in b) + order.units <= capacity and (max_wave_orders is None or len(b) < max_wave_orders)]
         if eligible:
-            min(eligible, key=lambda b: (sum(o.units for o in b), tuple(o.id for o in b))).append(order)
+            chosen = min(eligible, key=lambda b: (sum(o.units for o in b), tuple(o.id for o in b)))
+            chosen.append(order)
+            wave_index[order.id] = bins.index(chosen)
         else:
             bins.append([order])
-    waves = tuple(Wave(tuple(sorted(o.id for o in b)), tuple(p for o in sorted(b, key=lambda x: x.id) for p in o.picks), sum(o.units for o in b)) for b in bins)
+            wave_index[order.id] = len(bins) - 1
+    waves = tuple(Wave(tuple(o.id for o in b), tuple(p for o in b for p in o.picks), sum(o.units for o in b)) for b in bins)
     if max_waves is not None and len(waves) > max_waves:
         return (), (f"capacity and wave-order limits require {len(waves)} waves, exceeding max_waves={max_waves}",)
     return waves, ()

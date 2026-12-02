@@ -49,3 +49,20 @@ def test_heuristics_are_deterministic_and_auditable():
     assert sweep == optimize_orders(graph, "depot", orders, 5, heuristic="aisle_sweep")
     assert sweep.routes != nearest.routes
     assert all(item["travel"] == cost for item, cost in zip(sweep.cost_breakdowns, sweep.travel_costs))
+
+
+def test_precedence_orders_waves_and_sequences_picks():
+    orders = (Order("second", ("b",), precedes=("first",)), Order("first", ("a",)))
+    plan = optimize_orders(layout(), "depot", orders, 3)
+    assert plan.waves[0].order_ids == ("first", "second")
+    assert plan.waves[0].picks == ("a", "b")
+
+    separated = optimize_orders(layout(), "depot", orders, 3, max_wave_orders=1)
+    assert [wave.order_ids for wave in separated.waves] == [("first",), ("second",)]
+
+
+def test_precedence_infeasibility_is_explained():
+    orders = (Order("first", ("a",), precedes=("second",)), Order("second", ("b",)))
+    plan = optimize_orders(layout(), "depot", orders, 3, max_wave_orders=1, max_waves=1)
+    assert not plan.waves
+    assert "require 2 waves" in plan.infeasibility[0]
