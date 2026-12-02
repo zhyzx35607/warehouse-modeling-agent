@@ -1,4 +1,5 @@
 """Unit tests use local placeholders and must never contact external services."""
+import os
 import socket
 import inspect
 import pytest
@@ -6,6 +7,8 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def isolated_unit_settings(monkeypatch):
+    if os.environ.get("WAREHOUSE_SLOTTING_ONLY") == "1":
+        return
     from wren_agent.config import settings
     monkeypatch.setattr(settings.llm, 'allow_programmatic_fallback', True)
     monkeypatch.setattr(settings.llm, 'api_key', 'unit-test-placeholder')
