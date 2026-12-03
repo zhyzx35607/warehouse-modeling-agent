@@ -2,6 +2,8 @@
 !Dockerfile
 !warehouse_demo/
 !warehouse_demo/**
+!warehouse_modeling_agent/
+!warehouse_modeling_agent/**
 !dashboard/
 !dashboard/**
 !examples/

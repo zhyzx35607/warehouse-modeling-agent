@@ -13,6 +13,7 @@ from . import history, studio
 from .column_lineage import ecommerce_lineage
 from .sources import COLUMNS, MAX_SOURCE_BYTES, parse_sources
 from .serialization import browser_safe
+from warehouse_modeling_agent.revenue_drivers import analyze_csv, export_csv, export_html, preview_csv
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -51,6 +52,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_bytes(database.read_bytes(), 'application/vnd.sqlite3', filename='warehouse.sqlite')
             if path == '/api/demo/info':
                 return self.send_json({'mode': 'offline-demo', 'planner': 'deterministic', 'live_engine': False, 'csv_schema': COLUMNS})
+            if path.startswith('/api/demo/revenue-drivers/'):
+                return self.send_json({'detail': 'Revenue driver requests must use POST'}, 405)
             if path == '/api/demo/template.zip':
                 return self.send_bytes(history.zip_template(), 'application/zip', filename='warehouse-csv-template.zip')
             if path == '/api/demo/runs':
@@ -92,12 +95,62 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({'detail': 'Same-origin requests only'}, 403)
             size = int(self.headers.get('Content-Length', '0'))
             version_two = path in {'/api/demo/v2/profile', '/api/demo/v2/compile', '/api/demo/v2/scd2'}
-            maximum = studio.MAX_REQUEST if version_two else MAX_SOURCE_BYTES * 2 if path == '/api/demo/import' else 4096
+            revenue_drivers = path.startswith('/api/demo/revenue-drivers/')
+            if version_two:
+                maximum = studio.MAX_REQUEST
+            elif revenue_drivers:
+                maximum = MAX_SOURCE_BYTES * 3
+            elif path == '/api/demo/import':
+                maximum = MAX_SOURCE_BYTES * 2
+            else:
+                maximum = 4096
             if not 0 <= size <= maximum:
                 raise ValueError('Invalid request size')
             payload = json.loads(self.rfile.read(size) or '{}')
             if not isinstance(payload, dict):
                 raise ValueError('Request body must be a JSON object')
+            if revenue_drivers:
+                csv_text = payload.get('csv')
+                if not isinstance(csv_text, str) or len(csv_text.encode('utf-8')) > MAX_SOURCE_BYTES:
+                    raise ValueError('CSV must be UTF-8 text no larger than 4 MiB')
+                if path == '/api/demo/revenue-drivers/preview':
+                    if set(payload) - {'csv', 'period_column'}:
+                        raise ValueError('Preview accepts only csv and period_column')
+                    period_column = payload.get('period_column')
+                    if period_column is not None and not isinstance(period_column, str):
+                        raise ValueError('period_column must be a string')
+                    return self.send_json(preview_csv(csv_text, period_column))
+                analysis_fields = {
+                    'csv', 'amount_column', 'period_column', 'dimension_column',
+                    'baseline_period', 'current_period',
+                }
+                if path not in {
+                    '/api/demo/revenue-drivers/analyze',
+                    '/api/demo/revenue-drivers/export/csv',
+                    '/api/demo/revenue-drivers/export/html',
+                } or set(payload) != analysis_fields:
+                    return self.send_json({'detail': 'Unknown revenue driver operation or invalid fields'}, 404)
+                arguments = (
+                    csv_text,
+                    payload['amount_column'],
+                    payload['period_column'],
+                    payload['dimension_column'],
+                    payload['baseline_period'],
+                    payload['current_period'],
+                )
+                if path.endswith('/export/csv'):
+                    return self.send_bytes(
+                        export_csv(*arguments).encode('utf-8'),
+                        'text/csv; charset=utf-8',
+                        filename='revenue-drivers.csv',
+                    )
+                if path.endswith('/export/html'):
+                    return self.send_bytes(
+                        export_html(*arguments).encode('utf-8'),
+                        'text/html; charset=utf-8',
+                        filename='revenue-drivers.html',
+                    )
+                return self.send_json(analyze_csv(*arguments))
             if version_two:
                 result = studio.operate(path.rsplit('/', 1)[-1], payload, studio.data_directory(ROOT))
                 return self.send_json(result)

@@ -22,6 +22,10 @@
 
 这里的 CSV 导入服从明确的五表电商契约，不是任意领域的自动建模；本地诊断来自 SQL 证据，不声称已经识别所有业务根因。完整操作与面试能力对应见 [功能与验证地图](docs/capabilities.md)。
 
+## Revenue Drivers
+
+在 `/revenue-drivers` 上传收入 CSV，映射金额和期间列，选定两个期间与一个地区、产品或渠道维度。页面展示 CSV 预览、贡献瀑布图、排序表格，并可导出 CSV 或 HTML。各组贡献会与总变化对账，结果是期间变化的算术拆解，不构成因果解释。样例和浏览器/CLI 操作见 [Revenue Drivers walkthrough](docs/revenue-drivers.md)。
+
 ## 导入 CSV 与复现异常
 
 看板点击“下载五表模板 ZIP”，或使用仓库内 `examples/ecommerce-csv/` 的五份合成样例。网页选择“导入 CSV”并一次选中五份文件，点击“导入并建模”。也可以执行：
