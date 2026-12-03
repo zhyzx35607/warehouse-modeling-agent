@@ -101,12 +101,14 @@ class Handler(SimpleHTTPRequestHandler):
             size = int(self.headers.get('Content-Length', '0'))
             version_two = path in {'/api/demo/v2/profile', '/api/demo/v2/compile', '/api/demo/v2/scd2'}
             revenue_drivers = path.startswith('/api/demo/revenue-drivers/')
+            inventory_analysis = path == '/api/demo/inventory-planner/analyze'
+            customer_segments = path.startswith('/api/demo/customer-segments/')
             cohort_analysis = path == '/api/demo/cohorts/analyze'
             retention_analysis = path == '/api/demo/retention-cohorts/analyze'
             revenue_analysis = path.startswith('/api/demo/revenue-drivers/')
             maximum = (
                 studio.MAX_REQUEST
-                if version_two or cohort_analysis or retention_analysis or revenue_analysis
+                if version_two or inventory_analysis or customer_segments or cohort_analysis or retention_analysis or revenue_analysis
                 else MAX_SOURCE_BYTES * 2 if path == '/api/demo/import' else 4096
             )
             if not 0 <= size <= maximum:

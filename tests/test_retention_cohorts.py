@@ -41,6 +41,8 @@ def test_monthly_boundary_denominator_and_exports():
     assert feb["retained_users"] == 1 and feb["retention_rate"] == 1.0
     assert _cell(result, "2024-02", 0)["cohort_size"] == 1
     assert _cell(result, "2024-02", 1)["observed"] is False
+    example_monthly = analyze_csv(EXAMPLE.read_text(), "user_id", "event_at", "month")
+    assert _cell(example_monthly, "2024-01", 1)["source_rows"] == [8, 9, 10]
     matrix = list(csv.DictReader(StringIO(export_matrix_csv(result))))
     assert matrix[0]["period_1_users"] == "1"
     assert matrix[1]["period_1_users"] == ""

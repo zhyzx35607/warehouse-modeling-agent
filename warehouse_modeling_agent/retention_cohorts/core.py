@@ -207,6 +207,11 @@ def analyze_csv(
                     if source_rows:
                         contributors.append({"user_id": user, "source_rows": source_rows})
             retained = len(contributors) if observed else None
+            source_rows = sorted(
+                row_number
+                for contributor in contributors
+                for row_number in contributor["source_rows"]
+            )
             rows.append({
                 "cohort_period": _period_label(cohort, period),
                 "activity_period": _period_label(activity_start, period),
@@ -216,7 +221,7 @@ def analyze_csv(
                 "retention_rate": (retained / size) if observed and size else None,
                 "observed": observed,
                 "users": [item["user_id"] for item in contributors] if observed else None,
-                "source_rows": [row for item in contributors for row in item["source_rows"]] if observed else None,
+                "source_rows": source_rows if observed else None,
                 "contributors": contributors if observed else None,
             })
 
