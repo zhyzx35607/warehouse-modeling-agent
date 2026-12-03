@@ -1,5 +1,5 @@
 export default {
-  nav: { home: '首页', tasks: '任务总览', catalog: '数据资产地图', metrics: '指标库', back: '返回', pendingApprovals: '{count} 项待审批', pendingClarifications: '{count} 个待回答问题', themeToDark: '切换到暗色模式', themeToLight: '切换到亮色模式' },
+  nav: { home: '首页', tasks: '任务总览', catalog: '数据资产地图', metrics: '指标库', cohorts: '客户留存', back: '返回', pendingApprovals: '{count} 项待审批', pendingClarifications: '{count} 个待回答问题', themeToDark: '切换到暗色模式', themeToLight: '切换到亮色模式' },
 
   home: {
     title: '数据仓库智能建模',

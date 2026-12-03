@@ -3,7 +3,7 @@ name = "warehouse-modeling-agent"
 version = "0.2.0"
 description = "AI-powered data warehouse modeling agent"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = ["duckdb>=1.1.0,<3"]
 
 [project.optional-dependencies]
 live = [
@@ -47,7 +47,7 @@ requires = ["setuptools>=75.0"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
-include = ["wren_agent*", "warehouse_demo*", "warehouse_modeling*"]
+include = ["wren_agent*", "warehouse_demo*", "warehouse_modeling*", "warehouse_modeling_agent*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

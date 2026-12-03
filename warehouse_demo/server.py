@@ -92,12 +92,36 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({'detail': 'Same-origin requests only'}, 403)
             size = int(self.headers.get('Content-Length', '0'))
             version_two = path in {'/api/demo/v2/profile', '/api/demo/v2/compile', '/api/demo/v2/scd2'}
-            maximum = studio.MAX_REQUEST if version_two else MAX_SOURCE_BYTES * 2 if path == '/api/demo/import' else 4096
+            cohort_analysis = path == '/api/demo/cohorts/analyze'
+            maximum = studio.MAX_REQUEST if version_two or cohort_analysis else MAX_SOURCE_BYTES * 2 if path == '/api/demo/import' else 4096
             if not 0 <= size <= maximum:
                 raise ValueError('Invalid request size')
             payload = json.loads(self.rfile.read(size) or '{}')
             if not isinstance(payload, dict):
                 raise ValueError('Request body must be a JSON object')
+            if cohort_analysis:
+                if not {'csv_text', 'customer_column', 'date_column', 'value_column'} <= set(payload) or set(payload) - {'csv_text', 'customer_column', 'date_column', 'value_column', 'source_name'}:
+                    raise ValueError('Provide CSV text and customer, date and value column mappings')
+                if (not isinstance(payload['csv_text'], str)
+                        or not isinstance(payload['customer_column'], str)
+                        or not isinstance(payload['date_column'], str)
+                        or payload['value_column'] is not None and not isinstance(payload['value_column'], str)
+                        or not isinstance(payload.get('source_name', 'orders.csv'), str)):
+                    raise ValueError('CSV and column mappings must be text; value column may be empty')
+                from warehouse_modeling_agent.cohort_explorer import analyze_orders
+                try:
+                    result = analyze_orders(
+                        payload['csv_text'], payload['customer_column'], payload['date_column'], payload['value_column'],
+                        source_name=payload.get('source_name', 'orders.csv'),
+                    )
+                except ValueError:
+                    raise
+                except Exception as exc:
+                    import duckdb
+                    if isinstance(exc, duckdb.Error):
+                        raise ValueError('Check the selected columns and CSV formatting.') from exc
+                    raise
+                return self.send_json(result)
             if version_two:
                 result = studio.operate(path.rsplit('/', 1)[-1], payload, studio.data_directory(ROOT))
                 return self.send_json(result)

@@ -22,6 +22,7 @@ from wren_agent.api.routes import router as rest_router
 from wren_agent.api.source_dbs import router as source_db_router
 from wren_agent.api.lineage import router as lineage_router
 from wren_agent.api.catalog import router as catalog_router
+from wren_agent.api.cohorts import router as cohorts_router
 from wren_agent.api.websocket import ws_router
 from wren_agent.config import settings
 
@@ -145,6 +146,7 @@ app.include_router(rest_router)
 app.include_router(source_db_router)
 app.include_router(lineage_router)
 app.include_router(catalog_router)
+app.include_router(cohorts_router)
 from wren_agent.api.metrics import router as metrics_router
 app.include_router(metrics_router)
 from wren_agent.api.dimensions import router as dimensions_router
