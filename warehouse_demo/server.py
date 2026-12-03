@@ -97,9 +97,10 @@ class Handler(SimpleHTTPRequestHandler):
             version_two = path in {'/api/demo/v2/profile', '/api/demo/v2/compile', '/api/demo/v2/scd2'}
             revenue_drivers = path.startswith('/api/demo/revenue-drivers/')
             cohort_analysis = path == '/api/demo/cohorts/analyze'
+            inventory_analysis = path == '/api/demo/inventory-planner/analyze'
             if version_two or cohort_analysis:
                 maximum = studio.MAX_REQUEST
-            elif revenue_drivers:
+            elif revenue_drivers or inventory_analysis:
                 maximum = MAX_SOURCE_BYTES * 3
             elif path == '/api/demo/import':
                 maximum = MAX_SOURCE_BYTES * 2
@@ -152,6 +153,44 @@ class Handler(SimpleHTTPRequestHandler):
                         filename='revenue-drivers.html',
                     )
                 return self.send_json(analyze_csv(*arguments))
+            if inventory_analysis:
+                allowed = {'sales_csv', 'stock_csv', 'mapping', 'target_cover_days', 'supplier_settings', 'sku_settings'}
+                if set(payload) - allowed or not {'sales_csv', 'stock_csv', 'mapping'} <= set(payload):
+                    raise ValueError('Provide sales and stock CSVs with column mappings')
+                if not isinstance(payload['sales_csv'], str) or not isinstance(payload['stock_csv'], str):
+                    raise ValueError('Sales and stock CSVs must be text')
+                if len(payload['sales_csv'].encode('utf-8')) + len(payload['stock_csv'].encode('utf-8')) > MAX_SOURCE_BYTES:
+                    raise ValueError('Sales and stock CSVs exceed 4 MiB total')
+                if any(key in payload and not isinstance(payload[key], dict) for key in ('supplier_settings', 'sku_settings')):
+                    raise ValueError('Supplier and SKU settings must be objects')
+                mapping = payload['mapping']
+                if not isinstance(mapping, dict):
+                    raise ValueError('Column mapping must be an object')
+                mapping_keys = {
+                    'sales_sku': ('sales', 'sku'), 'sales_date': ('sales', 'date'),
+                    'sales_quantity': ('sales', 'quantity'), 'stock_sku': ('stock', 'sku'),
+                    'stock_on_hand': ('stock', 'on_hand'), 'stock_on_order': ('stock', 'on_order'),
+                    'stock_supplier': ('stock', 'supplier'), 'stock_lead_time': ('stock', 'lead_time_days'),
+                    'stock_pack_size': ('stock', 'pack_size'),
+                }
+                if set(mapping) - set(mapping_keys) or not {'sales_sku', 'sales_date', 'sales_quantity', 'stock_sku', 'stock_on_hand'} <= set(mapping):
+                    raise ValueError('Map SKU, date, and quantity columns for sales, plus SKU and stock on hand')
+                sales_columns, stock_columns = {}, {}
+                for key, (source, name) in mapping_keys.items():
+                    column = mapping.get(key)
+                    if column is not None and column != '':
+                        if not isinstance(column, str):
+                            raise ValueError('Column mappings must be text')
+                        (sales_columns if source == 'sales' else stock_columns)[name] = column
+                from warehouse_modeling_agent.inventory_planner import analyze_inventory
+                result = analyze_inventory(
+                    payload['sales_csv'], payload['stock_csv'],
+                    sales_columns=sales_columns, stock_columns=stock_columns,
+                    target_cover_days=payload.get('target_cover_days', 30),
+                    supplier_settings=payload.get('supplier_settings'),
+                    sku_settings=payload.get('sku_settings'),
+                )
+                return self.send_json(result)
             if cohort_analysis:
                 if not {'csv_text', 'customer_column', 'date_column', 'value_column'} <= set(payload) or set(payload) - {'csv_text', 'customer_column', 'date_column', 'value_column', 'source_name'}:
                     raise ValueError('Provide CSV text and customer, date and value column mappings')
