@@ -9,6 +9,7 @@ __pycache__/
 node_modules/
 dashboard/dist/
 .demo-data/
+warehouse-preview/
 logs/
 *.log
 test-results*.txt
