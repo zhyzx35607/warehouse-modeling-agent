@@ -1,7 +1,8 @@
 """End-to-end HTTP checks for CSV, history, preview, diagnostics and export."""
-from pathlib import Path
+import csv
 import io
 import json
+from pathlib import Path
 import sys
 import tempfile
 import threading
@@ -53,6 +54,26 @@ def main():
                 assert json.loads(archive.read('report.json'))['status']=='failed'
             with zipfile.ZipFile(io.BytesIO(call('/api/demo/template.zip',binary=True))) as archive:
                 assert len(archive.namelist())==5
+            revenue_csv=(Path(__file__).resolve().parents[1]/'examples/revenue-drivers/revenue.csv').read_text(encoding='utf-8')
+            revenue_preview=call('/api/demo/revenue-drivers/preview',{'csv':revenue_csv,'period_column':'period'})
+            assert revenue_preview['period_values']==['2025-Q1','2025-Q2'] and revenue_preview['row_count']==11
+            for dimension, expected in {
+                'region': {'East':'500','West':'-350'},
+                'product': {'Platform':'450','Edge':'-350'},
+            }.items():
+                revenue_payload={'csv':revenue_csv,'amount_column':'revenue','period_column':'period',
+                                 'dimension_column':dimension,'baseline_period':'2025-Q1','current_period':'2025-Q2'}
+                revenue_result=call('/api/demo/revenue-drivers/analyze',revenue_payload)
+                assert (revenue_result['baseline_total'],revenue_result['current_total'],
+                        revenue_result['total_change'],revenue_result['reconciliation_delta'])==('3650','3800','150','0')
+                contributions={row['dimension']:row['contribution'] for row in revenue_result['groups']}
+                assert all(contributions[name]==value for name,value in expected.items())
+                exported_rows=list(csv.DictReader(io.StringIO(call(
+                    '/api/demo/revenue-drivers/export/csv',revenue_payload,binary=True).decode('utf-8'))))
+                assert exported_rows[-1]['dimension']=='TOTAL' and exported_rows[-1]['contribution']=='150'
+                exported_html=call('/api/demo/revenue-drivers/export/html',revenue_payload,binary=True).decode('utf-8')
+                assert '<svg' in exported_html and '<rect' in exported_html and '<line' in exported_html
+                assert '<table>' in exported_html and 'does not establish a causal explanation' in exported_html
             call('/api/demo/import', {'tables':{'../bad':'text'}}, expected=400)
             call('/api/demo/runs/%2e%2e', expected=400)
             call(run_url+'/tables/sqlite_master', expected=400)

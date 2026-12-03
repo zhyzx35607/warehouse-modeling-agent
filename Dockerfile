@@ -9,6 +9,7 @@ FROM python:3.12-slim-bookworm
 WORKDIR /app
 RUN useradd --system --uid 10001 warehouse && mkdir .demo-data && chown warehouse .demo-data
 COPY warehouse_demo/ warehouse_demo/
+COPY warehouse_modeling_agent/ warehouse_modeling_agent/
 COPY examples/ examples/
 COPY eval/ eval/
 COPY --from=dashboard /build/dist/ dashboard/dist/

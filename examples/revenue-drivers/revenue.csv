@@ -1,0 +1,12 @@
+period,region,product,channel,revenue
+2025-Q1,North,Cloud,Direct,1200
+2025-Q1,North,Storage,Direct,700
+2025-Q1,South,Cloud,Partner,900
+2025-Q1,South,Storage,Direct,500
+2025-Q1,West,Edge,Partner,350
+2025-Q2,North,Cloud,Direct,1500
+2025-Q2,North,Platform,Direct,450
+2025-Q2,South,Cloud,Partner,650
+2025-Q2,South,Cloud,Direct,-100
+2025-Q2,South,Storage,Direct,800
+2025-Q2,East,Cloud,Partner,500

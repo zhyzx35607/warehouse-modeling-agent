@@ -13,6 +13,7 @@ from . import history, studio
 from .column_lineage import ecommerce_lineage
 from .sources import COLUMNS, MAX_SOURCE_BYTES, parse_sources
 from .serialization import browser_safe
+from warehouse_modeling_agent.revenue_drivers import analyze_csv, export_csv, export_html, preview_csv
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -51,6 +52,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_bytes(database.read_bytes(), 'application/vnd.sqlite3', filename='warehouse.sqlite')
             if path == '/api/demo/info':
                 return self.send_json({'mode': 'offline-demo', 'planner': 'deterministic', 'live_engine': False, 'csv_schema': COLUMNS})
+            if path.startswith('/api/demo/revenue-drivers/'):
+                return self.send_json({'detail': 'Revenue driver requests must use POST'}, 405)
             if path == '/api/demo/template.zip':
                 return self.send_bytes(history.zip_template(), 'application/zip', filename='warehouse-csv-template.zip')
             if path == '/api/demo/runs':
