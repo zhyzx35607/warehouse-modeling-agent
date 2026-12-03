@@ -14,6 +14,10 @@ Build the Vue dashboard with `cd dashboard && npm ci && npm run build`, then run
 
 Live mode is separate: install `vendor/cli-anything-dolphinscheduler`, then `pip install -e ".[live,dev]"`, configure your own `.env` from `.env.example`, and run `python run.py`. Live dependencies include PostgreSQL and user-configured model/database/scheduler services. `/live` opens the full dashboard. Missing model credentials fail startup; provider failures do not silently switch into the offline demo. Embedding configuration is independent of chat configuration.
 
+## Inventory Planner
+
+Open `/inventory-planner` in the local dashboard, upload sales and stock CSVs, and map SKU, date, quantity, on-hand stock and optional on-order, supplier, lead-time and pack-size columns. The worksheet shows observed daily sales, days of cover and a per-SKU calculation. It estimates target stock from average daily sales × (lead time + target cover days), subtracts on-hand and on-order stock, then rounds the remaining need up to a pack multiple. A SKU without matching sales history is marked for review with no suggested quantity; recorded zero sales is shown as zero demand. Edit supplier lead times and worksheet quantities, then download a draft CSV. Downloading does not submit a purchase order. Synthetic examples are in `examples/inventory_planner/`.
+
 Run `python scripts/verify_demo.py`, `python -m pytest tests -q`, and the dashboard build to verify. See the Chinese README for details and `NOTICE.md` for source provenance and license scope.
 
 ## v0.2 local data workspace

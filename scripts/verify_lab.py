@@ -74,6 +74,27 @@ def main():
                 exported_html=call('/api/demo/revenue-drivers/export/html',revenue_payload,binary=True).decode('utf-8')
                 assert '<svg' in exported_html and '<rect' in exported_html and '<line' in exported_html
                 assert '<table>' in exported_html and 'does not establish a causal explanation' in exported_html
+            inventory_dir=Path(__file__).resolve().parents[1]/'examples/inventory_planner'
+            inventory_payload={
+                'sales_csv':(inventory_dir/'sales.csv').read_text(encoding='utf-8'),
+                'stock_csv':(inventory_dir/'stock.csv').read_text(encoding='utf-8'),
+                'mapping':{'sales_sku':'SKU','sales_date':'Date','sales_quantity':'Units',
+                           'stock_sku':'SKU','stock_on_hand':'On Hand','stock_on_order':'On Order',
+                           'stock_supplier':'Supplier','stock_lead_time':'Lead Time Days','stock_pack_size':'Pack Size'},
+                'target_cover_days':14,
+            }
+            inventory=call('/api/demo/inventory-planner/analyze',inventory_payload)
+            inventory_rows={row['sku']:row for row in inventory['rows']}
+            assert inventory_rows['TEA-100']['suggested_quantity']=='30'
+            assert inventory_rows['COFFEE-200']['suggested_quantity']=='8'
+            assert inventory_rows['SOAP-300']['history_status']=='zero_demand'
+            assert inventory_rows['SOAP-300']['suggested_quantity']=='0'
+            assert inventory_rows['MUG-400']['history_status']=='no_history'
+            assert inventory_rows['MUG-400']['suggested_quantity'] is None
+            adjusted=call('/api/demo/inventory-planner/analyze',inventory_payload | {
+                'supplier_settings':{'North Supply':{'lead_time_days':6}},
+            })
+            assert next(row for row in adjusted['rows'] if row['sku']=='TEA-100')['suggested_quantity']=='36'
             call('/api/demo/import', {'tables':{'../bad':'text'}}, expected=400)
             call('/api/demo/runs/%2e%2e', expected=400)
             call(run_url+'/tables/sqlite_master', expected=400)

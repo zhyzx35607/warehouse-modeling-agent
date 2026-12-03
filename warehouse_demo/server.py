@@ -14,6 +14,9 @@ from .column_lineage import ecommerce_lineage
 from .sources import COLUMNS, MAX_SOURCE_BYTES, parse_sources
 from .serialization import browser_safe
 from warehouse_modeling_agent.revenue_drivers import analyze_csv, export_csv, export_html, preview_csv
+from warehouse_modeling_agent.customer_segments import analyze_orders as analyze_customer_segments
+from warehouse_modeling_agent.customer_segments import export_csv as export_customer_segments
+from warehouse_modeling_agent.customer_segments import preview_csv as preview_customer_segments
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -54,6 +57,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({'mode': 'offline-demo', 'planner': 'deterministic', 'live_engine': False, 'csv_schema': COLUMNS})
             if path.startswith('/api/demo/revenue-drivers/'):
                 return self.send_json({'detail': 'Revenue driver requests must use POST'}, 405)
+            if path.startswith('/api/demo/customer-segments/'):
+                return self.send_json({'detail': 'Customer segment requests must use POST'}, 405)
             if path == '/api/demo/template.zip':
                 return self.send_bytes(history.zip_template(), 'application/zip', filename='warehouse-csv-template.zip')
             if path == '/api/demo/runs':
@@ -95,6 +100,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({'detail': 'Same-origin requests only'}, 403)
             size = int(self.headers.get('Content-Length', '0'))
             version_two = path in {'/api/demo/v2/profile', '/api/demo/v2/compile', '/api/demo/v2/scd2'}
+            revenue_drivers = path.startswith('/api/demo/revenue-drivers/')
             cohort_analysis = path == '/api/demo/cohorts/analyze'
             retention_analysis = path == '/api/demo/retention-cohorts/analyze'
             revenue_analysis = path.startswith('/api/demo/revenue-drivers/')
@@ -108,6 +114,119 @@ class Handler(SimpleHTTPRequestHandler):
             payload = json.loads(self.rfile.read(size) or '{}')
             if not isinstance(payload, dict):
                 raise ValueError('Request body must be a JSON object')
+            if revenue_drivers:
+                csv_text = payload.get('csv')
+                if not isinstance(csv_text, str) or len(csv_text.encode('utf-8')) > MAX_SOURCE_BYTES:
+                    raise ValueError('CSV must be UTF-8 text no larger than 4 MiB')
+                if path == '/api/demo/revenue-drivers/preview':
+                    if set(payload) - {'csv', 'period_column'}:
+                        raise ValueError('Preview accepts only csv and period_column')
+                    period_column = payload.get('period_column')
+                    if period_column is not None and not isinstance(period_column, str):
+                        raise ValueError('period_column must be a string')
+                    return self.send_json(preview_csv(csv_text, period_column))
+                analysis_fields = {
+                    'csv', 'amount_column', 'period_column', 'dimension_column',
+                    'baseline_period', 'current_period',
+                }
+                if path not in {
+                    '/api/demo/revenue-drivers/analyze',
+                    '/api/demo/revenue-drivers/export/csv',
+                    '/api/demo/revenue-drivers/export/html',
+                } or set(payload) != analysis_fields:
+                    return self.send_json({'detail': 'Unknown revenue driver operation or invalid fields'}, 404)
+                arguments = (
+                    csv_text,
+                    payload['amount_column'],
+                    payload['period_column'],
+                    payload['dimension_column'],
+                    payload['baseline_period'],
+                    payload['current_period'],
+                )
+                if path.endswith('/export/csv'):
+                    return self.send_bytes(
+                        export_csv(*arguments).encode('utf-8'),
+                        'text/csv; charset=utf-8',
+                        filename='revenue-drivers.csv',
+                    )
+                if path.endswith('/export/html'):
+                    return self.send_bytes(
+                        export_html(*arguments).encode('utf-8'),
+                        'text/html; charset=utf-8',
+                        filename='revenue-drivers.html',
+                    )
+                return self.send_json(analyze_csv(*arguments))
+            if inventory_analysis:
+                allowed = {'sales_csv', 'stock_csv', 'mapping', 'target_cover_days', 'supplier_settings', 'sku_settings'}
+                if set(payload) - allowed or not {'sales_csv', 'stock_csv', 'mapping'} <= set(payload):
+                    raise ValueError('Provide sales and stock CSVs with column mappings')
+                if not isinstance(payload['sales_csv'], str) or not isinstance(payload['stock_csv'], str):
+                    raise ValueError('Sales and stock CSVs must be text')
+                if len(payload['sales_csv'].encode('utf-8')) + len(payload['stock_csv'].encode('utf-8')) > MAX_SOURCE_BYTES:
+                    raise ValueError('Sales and stock CSVs exceed 4 MiB total')
+                if any(key in payload and not isinstance(payload[key], dict) for key in ('supplier_settings', 'sku_settings')):
+                    raise ValueError('Supplier and SKU settings must be objects')
+                mapping = payload['mapping']
+                if not isinstance(mapping, dict):
+                    raise ValueError('Column mapping must be an object')
+                mapping_keys = {
+                    'sales_sku': ('sales', 'sku'), 'sales_date': ('sales', 'date'),
+                    'sales_quantity': ('sales', 'quantity'), 'stock_sku': ('stock', 'sku'),
+                    'stock_on_hand': ('stock', 'on_hand'), 'stock_on_order': ('stock', 'on_order'),
+                    'stock_supplier': ('stock', 'supplier'), 'stock_lead_time': ('stock', 'lead_time_days'),
+                    'stock_pack_size': ('stock', 'pack_size'),
+                }
+                if set(mapping) - set(mapping_keys) or not {'sales_sku', 'sales_date', 'sales_quantity', 'stock_sku', 'stock_on_hand'} <= set(mapping):
+                    raise ValueError('Map SKU, date, and quantity columns for sales, plus SKU and stock on hand')
+                sales_columns, stock_columns = {}, {}
+                for key, (source, name) in mapping_keys.items():
+                    column = mapping.get(key)
+                    if column is not None and column != '':
+                        if not isinstance(column, str):
+                            raise ValueError('Column mappings must be text')
+                        (sales_columns if source == 'sales' else stock_columns)[name] = column
+                from warehouse_modeling_agent.inventory_planner import analyze_inventory
+                result = analyze_inventory(
+                    payload['sales_csv'], payload['stock_csv'],
+                    sales_columns=sales_columns, stock_columns=stock_columns,
+                    target_cover_days=payload.get('target_cover_days', 30),
+                    supplier_settings=payload.get('supplier_settings'),
+                    sku_settings=payload.get('sku_settings'),
+                )
+                return self.send_json(result)
+            if customer_segments:
+                if path == '/api/demo/customer-segments/preview':
+                    if set(payload) != {'csv_text'} or not isinstance(payload['csv_text'], str):
+                        raise ValueError('Provide CSV text to preview')
+                    return self.send_json(preview_customer_segments(payload['csv_text']))
+                if path in {'/api/demo/customer-segments/analyze', '/api/demo/customer-segments/export/csv'}:
+                    required = {
+                        'csv_text', 'customer_column', 'order_column', 'date_column',
+                        'value_column', 'analysis_date', 'recency_days',
+                        'min_frequency', 'min_monetary_value',
+                    }
+                    export = path.endswith('/export/csv')
+                    expected = required | ({'segment'} if export else set())
+                    if not expected <= set(payload) or set(payload) - expected:
+                        raise ValueError('Provide CSV text, four column mappings, an analysis date, and RFM thresholds')
+                    if any(not isinstance(payload[key], str) for key in (
+                        'csv_text', 'customer_column', 'order_column', 'date_column',
+                        'value_column', 'analysis_date', 'min_monetary_value',
+                    )):
+                        raise ValueError('CSV text, mappings, date, and monetary threshold must be text')
+                    options = (
+                        payload['csv_text'], payload['customer_column'], payload['order_column'],
+                        payload['date_column'], payload['value_column'], payload['analysis_date'],
+                        payload['recency_days'], payload['min_frequency'], payload['min_monetary_value'],
+                    )
+                    if not export:
+                        return self.send_json(analyze_customer_segments(*options))
+                    if not isinstance(payload['segment'], str):
+                        raise ValueError('Choose a customer segment to export')
+                    content = export_customer_segments(*options[:6], payload['segment'], *options[6:])
+                    slug = payload['segment'].lower().replace(' ', '-')
+                    return self.send_bytes(content.encode('utf-8'), 'text/csv; charset=utf-8', filename=f'customer-segments-{slug}.csv')
+                return self.send_json({'detail': 'Unknown customer segment route'}, 404)
             if cohort_analysis:
                 if not {'csv_text', 'customer_column', 'date_column', 'value_column'} <= set(payload) or set(payload) - {'csv_text', 'customer_column', 'date_column', 'value_column', 'source_name'}:
                     raise ValueError('Provide CSV text and customer, date and value column mappings')

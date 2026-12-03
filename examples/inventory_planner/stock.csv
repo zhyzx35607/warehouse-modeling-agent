@@ -1,0 +1,5 @@
+SKU,Product,Supplier,On Hand,On Order,Lead Time Days,Pack Size
+TEA-100,Green Tea,North Supply,5,4,3,6
+COFFEE-200,Ground Coffee,North Supply,1,5,5,4
+SOAP-300,Unscented Soap,South Supply,10,0,4,2
+MUG-400,Ceramic Mug,South Supply,3,0,7,1

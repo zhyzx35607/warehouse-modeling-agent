@@ -17,6 +17,8 @@
         <nav class="header-nav">
           <router-link to="/demo" class="nav-link" active-class="nav-link-active">离线演示</router-link>
           <router-link to="/revenue-drivers" class="nav-link" active-class="nav-link-active">收入变化拆解</router-link>
+          <router-link to="/inventory-planner" class="nav-link" active-class="nav-link-active">库存补货计划</router-link>
+          <router-link to="/customer-segments" class="nav-link" active-class="nav-link-active">客户分群</router-link>
           <router-link to="/studio" class="nav-link" active-class="nav-link-active">建模工作台</router-link>
           <router-link to="/cohort-explorer" class="nav-link" active-class="nav-link-active">{{ $t('nav.cohorts') }}</router-link>
           <router-link v-if="health?.mode !== 'offline-demo'" to="/live" class="nav-link" active-class="nav-link-active">Live</router-link>

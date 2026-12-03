@@ -36,9 +36,13 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: dashboard/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - run: npm ci --ignore-scripts
       - run: npm run build
       - run: node --test tests/*.test.mjs
+      - run: python3 ../scripts/smoke-customer-segments.py
   docker:
     runs-on: ubuntu-latest
     env:
