@@ -14,6 +14,9 @@ from .column_lineage import ecommerce_lineage
 from .sources import COLUMNS, MAX_SOURCE_BYTES, parse_sources
 from .serialization import browser_safe
 from warehouse_modeling_agent.revenue_drivers import analyze_csv, export_csv, export_html, preview_csv
+from warehouse_modeling_agent.customer_segments import analyze_orders as analyze_customer_segments
+from warehouse_modeling_agent.customer_segments import export_csv as export_customer_segments
+from warehouse_modeling_agent.customer_segments import preview_csv as preview_customer_segments
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -54,6 +57,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({'mode': 'offline-demo', 'planner': 'deterministic', 'live_engine': False, 'csv_schema': COLUMNS})
             if path.startswith('/api/demo/revenue-drivers/'):
                 return self.send_json({'detail': 'Revenue driver requests must use POST'}, 405)
+            if path.startswith('/api/demo/customer-segments/'):
+                return self.send_json({'detail': 'Customer segment requests must use POST'}, 405)
             if path == '/api/demo/template.zip':
                 return self.send_bytes(history.zip_template(), 'application/zip', filename='warehouse-csv-template.zip')
             if path == '/api/demo/runs':
@@ -98,8 +103,11 @@ class Handler(SimpleHTTPRequestHandler):
             revenue_drivers = path.startswith('/api/demo/revenue-drivers/')
             cohort_analysis = path == '/api/demo/cohorts/analyze'
             inventory_analysis = path == '/api/demo/inventory-planner/analyze'
+            customer_segments = path.startswith('/api/demo/customer-segments/')
             if version_two or cohort_analysis:
                 maximum = studio.MAX_REQUEST
+            elif customer_segments:
+                maximum = 16 * 1024 * 1024
             elif revenue_drivers or inventory_analysis:
                 maximum = MAX_SOURCE_BYTES * 3
             elif path == '/api/demo/import':
@@ -191,6 +199,39 @@ class Handler(SimpleHTTPRequestHandler):
                     sku_settings=payload.get('sku_settings'),
                 )
                 return self.send_json(result)
+            if customer_segments:
+                if path == '/api/demo/customer-segments/preview':
+                    if set(payload) != {'csv_text'} or not isinstance(payload['csv_text'], str):
+                        raise ValueError('Provide CSV text to preview')
+                    return self.send_json(preview_customer_segments(payload['csv_text']))
+                if path in {'/api/demo/customer-segments/analyze', '/api/demo/customer-segments/export/csv'}:
+                    required = {
+                        'csv_text', 'customer_column', 'order_column', 'date_column',
+                        'value_column', 'analysis_date', 'recency_days',
+                        'min_frequency', 'min_monetary_value',
+                    }
+                    export = path.endswith('/export/csv')
+                    expected = required | ({'segment'} if export else set())
+                    if not expected <= set(payload) or set(payload) - expected:
+                        raise ValueError('Provide CSV text, four column mappings, an analysis date, and RFM thresholds')
+                    if any(not isinstance(payload[key], str) for key in (
+                        'csv_text', 'customer_column', 'order_column', 'date_column',
+                        'value_column', 'analysis_date', 'min_monetary_value',
+                    )):
+                        raise ValueError('CSV text, mappings, date, and monetary threshold must be text')
+                    options = (
+                        payload['csv_text'], payload['customer_column'], payload['order_column'],
+                        payload['date_column'], payload['value_column'], payload['analysis_date'],
+                        payload['recency_days'], payload['min_frequency'], payload['min_monetary_value'],
+                    )
+                    if not export:
+                        return self.send_json(analyze_customer_segments(*options))
+                    if not isinstance(payload['segment'], str):
+                        raise ValueError('Choose a customer segment to export')
+                    content = export_customer_segments(*options[:6], payload['segment'], *options[6:])
+                    slug = payload['segment'].lower().replace(' ', '-')
+                    return self.send_bytes(content.encode('utf-8'), 'text/csv; charset=utf-8', filename=f'customer-segments-{slug}.csv')
+                return self.send_json({'detail': 'Unknown customer segment route'}, 404)
             if cohort_analysis:
                 if not {'csv_text', 'customer_column', 'date_column', 'value_column'} <= set(payload) or set(payload) - {'csv_text', 'customer_column', 'date_column', 'value_column', 'source_name'}:
                     raise ValueError('Provide CSV text and customer, date and value column mappings')
