@@ -96,7 +96,13 @@ class Handler(SimpleHTTPRequestHandler):
             size = int(self.headers.get('Content-Length', '0'))
             version_two = path in {'/api/demo/v2/profile', '/api/demo/v2/compile', '/api/demo/v2/scd2'}
             cohort_analysis = path == '/api/demo/cohorts/analyze'
-            maximum = studio.MAX_REQUEST if version_two or cohort_analysis else MAX_SOURCE_BYTES * 2 if path == '/api/demo/import' else 4096
+            retention_analysis = path == '/api/demo/retention-cohorts/analyze'
+            revenue_analysis = path.startswith('/api/demo/revenue-drivers/')
+            maximum = (
+                studio.MAX_REQUEST
+                if version_two or cohort_analysis or retention_analysis or revenue_analysis
+                else MAX_SOURCE_BYTES * 2 if path == '/api/demo/import' else 4096
+            )
             if not 0 <= size <= maximum:
                 raise ValueError('Invalid request size')
             payload = json.loads(self.rfile.read(size) or '{}')
@@ -125,6 +131,53 @@ class Handler(SimpleHTTPRequestHandler):
                         raise ValueError('Check the selected columns and CSV formatting.') from exc
                     raise
                 return self.send_json(result)
+            if retention_analysis:
+                allowed = {'csv_text', 'user_column', 'timestamp_column', 'period', 'source_name'}
+                required = {'csv_text', 'user_column', 'timestamp_column'}
+                if not required <= set(payload) or set(payload) - allowed:
+                    raise ValueError('Provide CSV text and user and timestamp column mappings')
+                if (not isinstance(payload['csv_text'], str)
+                        or not isinstance(payload['user_column'], str)
+                        or not isinstance(payload['timestamp_column'], str)
+                        or not isinstance(payload.get('period', 'week'), str)
+                        or not isinstance(payload.get('source_name', 'activity.csv'), str)):
+                    raise ValueError('CSV, column mappings, period and source name must be text')
+                from warehouse_modeling_agent.retention_cohorts import analyze_csv as analyze_retention_csv
+                return self.send_json(analyze_retention_csv(
+                    payload['csv_text'], payload['user_column'], payload['timestamp_column'],
+                    period=payload.get('period', 'week'), source_name=payload.get('source_name', 'activity.csv'),
+                ))
+            if revenue_analysis:
+                action = path.removeprefix('/api/demo/revenue-drivers/')
+                if action not in {'preview', 'analyze', 'export/csv', 'export/html'}:
+                    return self.send_json({'detail': 'Unknown route'}, 404)
+                if action == 'preview':
+                    if set(payload) - {'csv', 'period_column'} or not isinstance(payload.get('csv'), str):
+                        raise ValueError('Provide CSV text and an optional period column')
+                    if 'period_column' in payload and not isinstance(payload['period_column'], str):
+                        raise ValueError('Period column must be text')
+                    return self.send_json(preview_csv(payload['csv'], payload.get('period_column')))
+
+                fields = (
+                    'csv', 'amount_column', 'period_column', 'dimension_column',
+                    'baseline_period', 'current_period',
+                )
+                if set(payload) != set(fields) or any(not isinstance(payload[field], str) for field in fields):
+                    raise ValueError('Provide CSV, amount, period and dimension columns and two periods')
+                options = tuple(payload[field] for field in fields)
+                if action == 'analyze':
+                    return self.send_json(analyze_csv(*options))
+                if action == 'export/csv':
+                    content = export_csv(*options)
+                    return self.send_bytes(
+                        content.encode('utf-8'), 'text/csv; charset=utf-8',
+                        filename='revenue-drivers.csv',
+                    )
+                content = export_html(*options)
+                return self.send_bytes(
+                    content.encode('utf-8'), 'text/html; charset=utf-8',
+                    filename='revenue-drivers.html',
+                )
             if version_two:
                 result = studio.operate(path.rsplit('/', 1)[-1], payload, studio.data_directory(ROOT))
                 return self.send_json(result)
