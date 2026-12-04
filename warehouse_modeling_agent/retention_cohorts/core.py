@@ -8,7 +8,7 @@ from pathlib import PurePath
 from typing import Any
 
 
-def _read_csv(csv_text: str) -> tuple[list[str], list[dict[str, str]]]:
+def _read_csv(csv_text: str) -> tuple[list[str], list[tuple[int, dict[str, str]]]]:
     if not isinstance(csv_text, str) or not csv_text.strip():
         raise ValueError("CSV content is required")
     try:
@@ -28,7 +28,7 @@ def _read_csv(csv_text: str) -> tuple[list[str], list[dict[str, str]]]:
             continue
         if len(row) != len(columns):
             raise ValueError(f"CSV row {row_number} has {len(row)} values, expected {len(columns)}")
-        records.append({column: value for column, value in zip(columns, row)})
+        records.append((row_number, {column: value for column, value in zip(columns, row)}))
     if not records:
         raise ValueError("CSV must include at least one activity row")
     return columns, records
@@ -167,7 +167,7 @@ def analyze_csv(
 
     activities: list[dict[str, Any]] = []
     latest: tuple[float, datetime] | None = None
-    for row_number, record in enumerate(records, start=2):
+    for row_number, record in records:
         user = record[user_column].strip()
         if not user:
             raise ValueError(f"CSV row {row_number} has a blank user ID")
@@ -228,7 +228,7 @@ def analyze_csv(
     display_name = PurePath(source_name.replace("\\", "/")).name or "activity.csv"
     result: dict[str, Any] = {
         "columns": columns,
-        "preview": records[:12],
+        "preview": [record for _, record in records[:12]],
         "source_name": display_name,
         "user_column": user_column,
         "timestamp_column": timestamp_column,

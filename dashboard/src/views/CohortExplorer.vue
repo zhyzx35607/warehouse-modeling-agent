@@ -120,10 +120,16 @@ function guessColumn(patterns) {
 }
 
 async function loadFile(file) {
+  if (!file) return
   result.value = null
   selectedCell.value = null
   error.value = ''
-  if (!file) return
+  csvText.value = ''
+  fileName.value = ''
+  columns.value = []
+  previewRows.value = []
+  userColumn.value = ''
+  timestampColumn.value = ''
   if (file.size > MAX_BYTES) { error.value = 'CSV must be 4 MiB or smaller.'; return }
   try {
     const text = (await file.text()).replace(/^\uFEFF/, '')
@@ -207,16 +213,13 @@ function downloadFile(content, type, name) {
   anchor.href = url
   anchor.download = name
   anchor.click()
-  URL.revokeObjectURL(url)
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 function downloadMatrix() {
   if (result.value?.matrix_csv) downloadFile(result.value.matrix_csv, 'text/csv;charset=utf-8', 'retention-matrix.csv')
 }
 function downloadSummary() {
-  if (result.value?.summary) {
-    const summary = typeof result.value.summary === 'string' ? result.value.summary : JSON.stringify(result.value.summary, null, 2)
-    downloadFile(summary, 'text/plain;charset=utf-8', 'retention-summary.txt')
-  }
+  if (result.value?.summary_text) downloadFile(`${result.value.summary_text}\n`, 'text/plain;charset=utf-8', 'retention-summary.txt')
 }
 </script>
 

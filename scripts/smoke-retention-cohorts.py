@@ -1,0 +1,122 @@
+"""Build the dashboard and exercise its retention upload/API/export flow."""
+from __future__ import annotations
+
+import csv
+import io
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import threading
+from http.server import ThreadingHTTPServer
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+
+def build_dashboard() -> None:
+    dashboard = ROOT / "dashboard"
+    output = dashboard / "dist" / "index.html"
+    sources = [dashboard / "index.html", dashboard / "vite.config.js", dashboard / "package.json", dashboard / "package-lock.json"]
+    sources.extend(path for path in (dashboard / "src").rglob("*") if path.is_file())
+    if output.exists() and all(path.stat().st_mtime_ns <= output.stat().st_mtime_ns for path in sources):
+        return
+    npm = shutil.which("npm")
+    if not npm:
+        raise RuntimeError("Node.js and npm are required to build the dashboard")
+    if not (dashboard / "node_modules" / ".bin" / "vite").exists():
+        subprocess.run([npm, "ci", "--ignore-scripts"], cwd=dashboard, check=True)
+    subprocess.run([npm, "run", "build"], cwd=dashboard, check=True)
+
+
+def main() -> None:
+    build_dashboard()
+    from warehouse_demo import server as module
+
+    source = ROOT / "examples" / "retention_cohorts" / "activity.csv"
+    csv_text = source.read_text(encoding="utf-8")
+    server = ThreadingHTTPServer(("127.0.0.1", 0), module.Handler)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+
+    def call(path: str, payload: dict | None = None, binary: bool = False, expected: int = 200):
+        request = Request(
+            base + path,
+            data=json.dumps(payload).encode("utf-8") if payload is not None else None,
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            response = urlopen(request, timeout=15)
+        except HTTPError as error:
+            response = error
+        with response:
+            body = response.read()
+            assert response.code == expected, (path, response.code, body[:500])
+            return (body, response.headers) if binary else json.loads(body)
+
+    try:
+        page, _ = call("/cohort-explorer", binary=True)
+        assert b'<div id="app">' in page
+        assets = sorted((ROOT / "dashboard" / "dist" / "assets").glob("*.js"))
+        assert assets, "Built dashboard has no JavaScript entry asset"
+        bundle = "\n".join(call(f"/assets/{asset.name}", binary=True)[0].decode("utf-8") for asset in assets)
+        for marker in (
+            "Retention Cohorts", "Activity CSV", "User ID column", "Activity timestamp column", "Week (Monday start)",
+            "first observed activity", "Retained users", "Retention percentage", "Not observed",
+            "Contributing users", "Source CSV rows", "/api/demo/retention-cohorts/analyze",
+            "Download matrix CSV", "Download calculation summary", "retention-matrix.csv",
+        ):
+            assert marker in bundle, f"Dashboard bundle is missing {marker!r}"
+
+        def analyze(period: str) -> dict:
+            return call("/api/demo/retention-cohorts/analyze", {
+                "csv_text": csv_text,
+                "user_column": "user_id",
+                "timestamp_column": "event_at",
+                "period": period,
+                "source_name": source.name,
+            })
+
+        weekly = analyze("week")
+        assert weekly["user_count"] == 4
+        assert weekly["cutoff"] == "2024-02-12T14:00:00+00:00"
+        cells = {(row["cohort_period"], row["age_period"]): row for row in weekly["rows"]}
+        assert (cells["2024-01-01", 0]["cohort_size"], cells["2024-01-01", 0]["retained_users"]) == (2, 2)
+        assert cells["2024-01-01", 1]["users"] == ["alice", "bob"]
+        assert cells["2024-01-01", 1]["source_rows"] == [4, 6]
+        assert cells["2024-01-15", 5]["observed"] is False
+        assert cells["2024-01-15", 5]["retained_users"] is None
+        weekly_matrix = list(csv.DictReader(io.StringIO(weekly["matrix_csv"])))
+        january = next(row for row in weekly_matrix if row["cohort_period"] == "2024-01-01")
+        assert january["period_0_users"] == "2" and january["period_1_users"] == "2"
+        assert january["period_0_retention"] == "1.0"
+
+        monthly = analyze("month")
+        cells = {(row["cohort_period"], row["age_period"]): row for row in monthly["rows"]}
+        assert (cells["2024-01", 0]["cohort_size"], cells["2024-01", 0]["retained_users"]) == (3, 3)
+        assert cells["2024-01", 1]["retained_users"] == 3
+        assert cells["2024-02", 1]["observed"] is False
+        assert "first observed activity" in monthly["summary"]["cohort_definition"]
+        assert "Observation cutoff" in monthly["summary_text"]
+        monthly_matrix = list(csv.DictReader(io.StringIO(monthly["matrix_csv"])))
+        january = next(row for row in monthly_matrix if row["cohort_period"] == "2024-01")
+        february = next(row for row in monthly_matrix if row["cohort_period"] == "2024-02")
+        assert january["cohort_size"] == "3" and january["period_1_users"] == "3"
+        assert february["period_1_users"] == ""
+        call("/api/demo/retention-cohorts/analyze", {
+            "csv_text": csv_text, "user_column": "user_id", "timestamp_column": "event_at", "period": "year",
+        }, expected=400)
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)
+
+    print("PASS: dashboard route and retention controls, weekly/monthly cohorts, unique returns, inspection rows, cutoff cells, and exported matrix")
+
+
+if __name__ == "__main__":
+    main()

@@ -50,6 +50,11 @@ def test_monthly_boundary_denominator_and_exports():
     assert "cutoff_period,2024-02" in export_summary_csv(result)
 
 
+def test_source_row_numbers_keep_blank_csv_records():
+    result = analyze_csv("user,at\na,2024-01-01\n\na,2024-01-08\n", "user", "at")
+    assert _cell(result, "2024-01-01", 1)["source_rows"] == [4]
+
+
 def test_invalid_mapping_and_non_iso_timestamp_are_reported():
     with pytest.raises(ValueError, match="Unknown user column"):
         analyze_csv("user,at\na,not-a-date\n", "missing", "at")
