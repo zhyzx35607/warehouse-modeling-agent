@@ -4,12 +4,12 @@ from __future__ import annotations
 import csv
 import io
 import json
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import threading
 from http.server import ThreadingHTTPServer
+from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -67,9 +67,9 @@ def main() -> None:
         assert assets, "Built dashboard has no JavaScript entry asset"
         bundle = "\n".join(call(f"/assets/{asset.name}", binary=True)[0].decode("utf-8") for asset in assets)
         for marker in (
-            "Retention Cohorts", "Saved CSV dataset", "User ID column", "Activity timestamp column",
-            "Week (Monday start)", "Timezone", "Interpreted date preview", "first observed activity",
-            "Retained users", "Retention percentage", "Not observed", "Partial", "Contributing users",
+            "Retention Cohorts", "Saved CSV dataset", "Customer identifier column", "Activity timestamp column",
+            "Week (Monday start)", "Timezone", "Interpreted date preview", "earliest observed activity period",
+            "Retained customers", "Retention percentage", "Not observed", "Partial", "Contributing customers",
             "Contributing source rows", "/api/demo/retention-cohorts/analyze", "Download counts",
             "Download calculation summary", "retention-matrix.csv",
         ):
@@ -114,17 +114,21 @@ def main() -> None:
         cells = {(row["cohort_period"], row["age_period"]): row for row in monthly["rows"]}
         assert (cells["2024-01", 0]["cohort_size"], cells["2024-01", 0]["retained_users"]) == (3, 3)
         assert cells["2024-01", 1]["retained_users"] == 3
-        assert cells["2024-02", 1]["observed"] is True
-        assert cells["2024-02", 1]["period_status"] == "incomplete"
-        assert cells["2024-02", 1]["retained_users"] == 0
-        assert "first observed activity" in monthly["summary"]["cohort_definition"]
+        assert cells["2024-02", 0]["observed"] is True
+        assert cells["2024-02", 0]["period_status"] == "incomplete"
+        assert cells["2024-02", 0]["retained_users"] == 1
+        assert cells["2024-02", 1]["observed"] is False
+        assert cells["2024-02", 1]["period_status"] == "future"
+        assert cells["2024-02", 1]["retained_users"] is None
+        assert "earliest observed activity" in monthly["summary"]["cohort_definition"]
         assert "Observation cutoff" in monthly["summary_text"]
         monthly_matrix = list(csv.DictReader(io.StringIO(monthly["matrix_csv"])))
         january = next(row for row in monthly_matrix if row["cohort_period"] == "2024-01")
         february = next(row for row in monthly_matrix if row["cohort_period"] == "2024-02")
         assert january["cohort_size"] == "3" and january["period_1_users"] == "3"
         assert january["period_1_status"] == "incomplete"
-        assert february["period_1_users"] == "0" and february["period_1_status"] == "incomplete"
+        assert february["period_0_users"] == "1" and february["period_0_status"] == "incomplete"
+        assert february["period_1_users"] == "" and february["period_1_status"] == "future"
         call("/api/demo/retention-cohorts/analyze", {
             "csv_text": csv_text, "user_column": "user_id", "timestamp_column": "event_at", "period": "year",
         }, expected=400)
