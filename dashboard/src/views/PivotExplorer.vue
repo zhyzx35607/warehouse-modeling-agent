@@ -1,0 +1,535 @@
+<template>
+  <main class="pivot-page">
+    <p class="eyebrow">WAREHOUSE LAB / DATA EXPLORATION</p>
+    <h1>Pivot explorer</h1>
+    <p class="intro">Summarize a saved dataset by row and column, filter it, then save the view or download the displayed result.</p>
+
+    <section class="panel setup-panel" aria-label="Pivot setup">
+      <div class="section-heading">
+        <div>
+          <h2>Choose a dataset</h2>
+          <p>Select an existing CSV dataset or start with the sales example.</p>
+        </div>
+        <button class="secondary" :disabled="busy" @click="loadDatasets(true)">Refresh datasets</button>
+      </div>
+      <div class="control-grid dataset-grid">
+        <label>Dataset
+          <select v-model="datasetId" @change="selectDataset">
+            <option value="">Choose a saved dataset</option>
+            <option v-for="dataset in datasets" :key="dataset.id" :value="dataset.id">
+              {{ dataset.name }}<template v-if="dataset.row_count != null"> · {{ dataset.row_count }} rows</template>
+            </option>
+          </select>
+        </label>
+        <label>Saved pivot
+          <select v-model="selectedViewId" :disabled="!views.length || busy" @change="loadSelectedView">
+            <option value="">Choose a saved view</option>
+            <option v-for="view in views" :key="view.id" :value="view.id">{{ view.name }}</option>
+          </select>
+        </label>
+      </div>
+      <p v-if="selectedDataset" class="hint">{{ selectedDataset.row_count ?? '—' }} source rows · {{ columns.length }} columns</p>
+    </section>
+
+    <section v-if="datasetId && columns.length" class="panel setup-panel" aria-label="Pivot fields">
+      <div class="section-heading">
+        <div><h2>Build your pivot</h2><p>Choose a row, optional column, and a numeric measure.</p></div>
+      </div>
+      <div class="control-grid">
+        <label>Rows
+          <select v-model="definition.row" @change="clearResult">
+            <option value="">Choose a row field</option>
+            <option v-for="column in columns" :key="column.name" :value="column.name">{{ column.name }}</option>
+          </select>
+        </label>
+        <label>Columns
+          <select v-model="definition.column" @change="clearResult">
+            <option value="">No column grouping</option>
+            <option v-for="column in columns" :key="column.name" :value="column.name" :disabled="column.name === definition.row">{{ column.name }}</option>
+          </select>
+        </label>
+        <label>Measure · numeric columns
+          <select v-model="definition.measure" @change="clearResult" :disabled="!numericColumns.length">
+            <option value="">{{ numericColumns.length ? 'Choose a numeric column' : 'No numeric columns detected' }}</option>
+            <option v-for="column in numericColumns" :key="column.name" :value="column.name">{{ column.name }}{{ column.type ? ` · ${column.type}` : '' }}</option>
+          </select>
+        </label>
+        <label>Aggregation
+          <select v-model="definition.aggregation" @change="clearResult">
+            <option value="sum">Sum</option>
+            <option value="avg">Average</option>
+            <option value="count">Count</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="filter-heading">
+        <h3>Filters</h3>
+        <button class="text-button" :disabled="busy" @click="addFilter">Add filter</button>
+      </div>
+      <div v-for="(filter, index) in definition.filters" :key="index" class="filter-row">
+        <label>Field
+          <select v-model="filter.column" @change="clearResult">
+            <option value="">Choose a field</option>
+            <option v-for="column in columns" :key="column.name" :value="column.name">{{ column.name }}</option>
+          </select>
+        </label>
+        <label>Condition
+          <select v-model="filter.operator" @change="clearResult">
+            <option value="eq">is</option>
+            <option value="neq">is not</option>
+            <option value="contains">contains</option>
+            <option value="gt">greater than</option>
+            <option value="gte">at least</option>
+            <option value="lt">less than</option>
+            <option value="lte">at most</option>
+          </select>
+        </label>
+        <label class="filter-value">Value
+          <input v-model="filter.value" type="text" placeholder="Enter a value" @input="clearResult">
+        </label>
+        <button class="remove-button" :disabled="busy" :aria-label="`Remove filter ${index + 1}`" @click="removeFilter(index)">Remove</button>
+      </div>
+
+      <div class="run-row">
+        <button class="primary" :disabled="busy || !canRun" @click="runPivot">{{ busy === 'query' ? 'Calculating…' : 'Run pivot' }}</button>
+        <span v-if="!numericColumns.length" class="hint">Sum and average require a detected numeric column.</span>
+      </div>
+    </section>
+
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
+    <p v-if="loading" class="hint" role="status">Loading datasets…</p>
+
+    <template v-if="result">
+      <section class="panel result-panel">
+        <div class="result-heading">
+          <div>
+            <h2>{{ selectedDataset?.name || 'Pivot result' }}</h2>
+            <p>{{ definition.aggregation }} of {{ definition.measure || 'rows' }} by {{ definition.row }}<template v-if="definition.column"> and {{ definition.column }}</template></p>
+          </div>
+          <div class="view-controls">
+            <label>Presentation
+              <select v-model="presentation">
+                <option value="table">Table</option>
+                <option value="chart">Bar chart</option>
+              </select>
+            </label>
+            <button class="secondary" :disabled="busy" @click="exportResult">Download CSV</button>
+          </div>
+        </div>
+
+        <div v-if="presentation === 'table'" class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th><button class="sort-button" @click="sortBy('row')">{{ definition.row }}{{ sortIndicator('row') }}</button></th>
+                <th v-for="column in resultColumns" :key="column"><button class="sort-button" @click="sortBy(column)">{{ categoryLabel(column) }}{{ sortIndicator(column) }}</button></th>
+                <th><button class="sort-button" @click="sortBy('total')">Total{{ sortIndicator('total') }}</button></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(row, index) in sortedRows" :key="`${rowLabel(row)}-${index}`">
+                <th scope="row">{{ categoryLabel(rowLabel(row)) }}</th>
+                <td v-for="column in resultColumns" :key="column">{{ formatValue(rowValue(row, column)) }}</td>
+                <td class="numeric-cell">{{ formatValue(rowTotal(row)) }}</td>
+              </tr>
+              <tr v-if="!sortedRows.length"><td :colspan="resultColumns.length + 2" class="empty-state">No rows match these filters.</td></tr>
+            </tbody>
+            <tfoot v-if="sortedRows.length">
+              <tr>
+                <th scope="row">Grand total</th>
+                <td v-for="column in resultColumns" :key="column">{{ formatValue(totalValue(column)) }}</td>
+                <td class="numeric-cell">{{ formatValue(grandTotal) }}</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+
+        <div v-else class="chart-list" role="img" :aria-label="`Bar chart of ${definition.measure} by ${definition.row}`">
+          <div v-for="(row, index) in sortedRows" :key="`${rowLabel(row)}-${index}`" class="chart-row">
+            <span class="chart-label" :title="categoryLabel(rowLabel(row))">{{ categoryLabel(rowLabel(row)) }}</span>
+            <div class="chart-track"><div class="chart-bar" :style="{width: chartWidth(rowTotal(row))}"></div></div>
+            <span class="chart-value">{{ formatValue(rowTotal(row)) }}</span>
+          </div>
+          <p v-if="!sortedRows.length" class="empty-state">No rows match these filters.</p>
+          <div v-if="sortedRows.length" class="chart-total"><span>Grand total</span><strong>{{ formatValue(grandTotal) }}</strong></div>
+        </div>
+      </section>
+
+      <section class="panel save-panel">
+        <div class="section-heading"><div><h2>Save this pivot</h2><p>Reload this definition later with the same dataset.</p></div></div>
+        <div class="save-row">
+          <label>View name<input v-model.trim="viewName" maxlength="100" placeholder="Sales by region and month"></label>
+          <button class="primary" :disabled="busy || !viewName" @click="saveView">{{ busy === 'save' ? 'Saving…' : savedViewId ? 'Save changes' : 'Save view' }}</button>
+          <span v-if="savedViewId" class="saved-label" role="status">Saved</span>
+        </div>
+      </section>
+    </template>
+  </main>
+</template>
+
+<script setup>
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+
+const route = useRoute()
+const router = useRouter()
+const datasets = ref([])
+const datasetId = ref('')
+const columns = ref([])
+const views = ref([])
+const selectedViewId = ref('')
+const savedViewId = ref('')
+const viewName = ref('')
+const result = ref(null)
+const busy = ref('')
+const loading = ref(false)
+const error = ref('')
+const presentation = ref('table')
+const sortKey = ref('row')
+const sortDirection = ref(1)
+const definition = reactive({ row: '', column: '', measure: '', aggregation: 'sum', filters: [] })
+
+const selectedDataset = computed(() => datasets.value.find(dataset => dataset.id === datasetId.value))
+const numericColumns = computed(() => columns.value.filter(column => column.numeric || /^(tinyint|smallint|mediumint|int|integer|bigint|float|double|decimal|numeric|real|number)(\b|\()/i.test(column.type || '')))
+const canRun = computed(() => Boolean(
+  datasetId.value && definition.row && (definition.aggregation === 'count' || definition.measure) &&
+  definition.filters.every(filter => filter.column && filter.value !== '')
+))
+const resultColumns = computed(() => (result.value?.columns || []).map(value => String(value)))
+const sortedRows = computed(() => {
+  const rows = [...(result.value?.rows || [])]
+  return rows.sort((left, right) => compareValues(sortValue(left, sortKey.value), sortValue(right, sortKey.value)) * sortDirection.value)
+})
+const grandTotal = computed(() => result.value?.totals?.total ?? result.value?.grand_total ?? sortedRows.value.reduce((sum, row) => sum + (Number(rowTotal(row)) || 0), 0))
+
+onMounted(async () => {
+  await loadDatasets()
+  const requestedDataset = typeof route.query.dataset_id === 'string' ? route.query.dataset_id : ''
+  const requestedView = typeof route.query.view_id === 'string' ? route.query.view_id : ''
+  if (requestedView) {
+    selectedViewId.value = requestedView
+    await loadSelectedView()
+  } else if (requestedDataset) {
+    datasetId.value = requestedDataset
+    await selectDataset()
+  }
+})
+
+watch(() => route.query.view_id, async viewId => {
+  if (typeof viewId === 'string' && viewId && viewId !== selectedViewId.value) {
+    selectedViewId.value = viewId
+    await loadSelectedView()
+  }
+})
+
+function clearResult() {
+  result.value = null
+  savedViewId.value = ''
+  error.value = ''
+}
+
+async function requestJson(path, options) {
+  const response = await fetch(path, options)
+  const body = await response.json().catch(() => null)
+  if (!response.ok) throw new Error(body?.detail || `Request failed (HTTP ${response.status})`)
+  return body
+}
+
+async function loadDatasets(refresh = false) {
+  if (loading.value) return
+  loading.value = true
+  error.value = ''
+  try {
+    const response = await requestJson('/api/v1/pivot/datasets')
+    datasets.value = response.datasets || []
+    if (refresh) await loadViews()
+  } catch (exception) {
+    error.value = exception.message
+  } finally {
+    loading.value = false
+  }
+}
+
+async function selectDataset() {
+  const id = datasetId.value
+  columns.value = []
+  views.value = []
+  selectedViewId.value = ''
+  savedViewId.value = ''
+  result.value = null
+  error.value = ''
+  if (!id) return
+  try {
+    const response = await requestJson(`/api/v1/pivot/datasets/${encodeURIComponent(id)}/columns`)
+    columns.value = response.columns || []
+    if (!Array.isArray(selectedDataset.value?.columns) || !selectedDataset.value.columns.length) {
+      datasets.value = datasets.value.map(dataset => dataset.id === id ? {...dataset, columns: columns.value} : dataset)
+    }
+    const numeric = numericColumns.value
+    definition.row = columns.value.find(column => /region|category|product/i.test(column.name))?.name || columns.value[0]?.name || ''
+    definition.column = columns.value.find(column => /month|date|period/i.test(column.name) && column.name !== definition.row)?.name || ''
+    definition.measure = numeric.find(column => /sales|amount|revenue|price/i.test(column.name))?.name || numeric[0]?.name || ''
+    definition.aggregation = 'sum'
+    definition.filters = []
+    viewName.value = `${selectedDataset.value?.name || 'Dataset'} pivot`
+    await loadViews()
+  } catch (exception) {
+    error.value = exception.message
+  }
+}
+
+async function loadViews() {
+  if (!datasetId.value) return
+  try {
+    const response = await requestJson(`/api/v1/pivot/views?dataset_id=${encodeURIComponent(datasetId.value)}`)
+    views.value = response.views || []
+  } catch (exception) {
+    error.value = exception.message
+  }
+}
+
+function addFilter() {
+  definition.filters.push({column: '', operator: 'eq', value: ''})
+  clearResult()
+}
+
+function removeFilter(index) {
+  definition.filters.splice(index, 1)
+  clearResult()
+}
+
+function payloadDefinition() {
+  return {
+    row: definition.row,
+    column: definition.column || null,
+    measure: definition.measure || null,
+    aggregation: definition.aggregation,
+    filters: definition.filters.map(filter => ({...filter})),
+    presentation: presentation.value,
+  }
+}
+
+async function runPivot() {
+  if (!canRun.value || busy.value) return
+  busy.value = 'query'
+  error.value = ''
+  savedViewId.value = ''
+  try {
+    result.value = await requestJson('/api/v1/pivot/query', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({dataset_id: datasetId.value, ...payloadDefinition()}),
+    })
+    sortKey.value = 'row'
+    sortDirection.value = 1
+  } catch (exception) {
+    error.value = exception.message
+    result.value = null
+  } finally {
+    busy.value = ''
+  }
+}
+
+async function saveView() {
+  if (!result.value || !viewName.value || busy.value) return
+  busy.value = 'save'
+  error.value = ''
+  try {
+    const response = await requestJson('/api/v1/pivot/views', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({dataset_id: datasetId.value, name: viewName.value, definition: payloadDefinition()}),
+    })
+    const view = response.view || response
+    savedViewId.value = view.id
+    selectedViewId.value = view.id
+    await loadViews()
+    if (view.id) router.replace({query: {...route.query, dataset_id: datasetId.value, view_id: view.id}})
+  } catch (exception) {
+    error.value = exception.message
+  } finally {
+    busy.value = ''
+  }
+}
+
+async function loadSelectedView() {
+  if (!selectedViewId.value) return
+  busy.value = 'load'
+  error.value = ''
+  try {
+    const view = await requestJson(`/api/v1/pivot/views/${encodeURIComponent(selectedViewId.value)}`)
+    const saved = view.view || view
+    datasetId.value = saved.dataset_id
+    if (!columns.value.length || selectedDataset.value?.id !== datasetId.value) {
+      const response = await requestJson(`/api/v1/pivot/datasets/${encodeURIComponent(datasetId.value)}/columns`)
+      columns.value = response.columns || []
+    }
+    const values = saved.definition || {}
+    definition.row = values.row || ''
+    definition.column = values.column || ''
+    definition.measure = values.measure || ''
+    definition.aggregation = values.aggregation || 'sum'
+    definition.filters = (values.filters || []).map(filter => ({...filter}))
+    presentation.value = values.presentation || 'table'
+    viewName.value = saved.name || ''
+    savedViewId.value = saved.id
+    result.value = await requestJson('/api/v1/pivot/query', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({dataset_id: datasetId.value, ...payloadDefinition()}),
+    })
+    await loadViews()
+  } catch (exception) {
+    error.value = exception.message
+    result.value = null
+  } finally {
+    busy.value = ''
+  }
+}
+
+async function exportResult() {
+  if (!result.value || busy.value) return
+  error.value = ''
+  try {
+    if (savedViewId.value) {
+      const response = await fetch(`/api/v1/pivot/views/${encodeURIComponent(savedViewId.value)}/export.csv`)
+      if (!response.ok) {
+        const body = await response.json().catch(() => null)
+        throw new Error(body?.detail || `Export failed (HTTP ${response.status})`)
+      }
+      downloadBlob(await response.blob(), `${safeFilename(viewName.value)}.csv`)
+      return
+    }
+    const headings = [definition.row, ...resultColumns.value, 'Total']
+    const rows = sortedRows.value.map(row => [rowLabel(row), ...resultColumns.value.map(column => rowValue(row, column) ?? ''), rowTotal(row)])
+    rows.push(['Grand total', ...resultColumns.value.map(totalValue), grandTotal.value])
+    const csv = [headings, ...rows].map(row => row.map(escapeCsv).join(',')).join('\r\n')
+    downloadBlob(new Blob(['\uFEFF', csv], {type: 'text/csv;charset=utf-8'}), `${safeFilename(selectedDataset.value?.name || 'pivot')}.csv`)
+  } catch (exception) {
+    error.value = exception.message
+  }
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
+function safeFilename(value) {
+  return String(value || 'pivot').trim().replace(/[^a-z0-9_-]+/gi, '_').replace(/^_+|_+$/g, '') || 'pivot'
+}
+
+function escapeCsv(value) {
+  const text = value == null ? '' : String(value)
+  return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text
+}
+
+function rowLabel(row) {
+  return row.row ?? row.label ?? row.dimension ?? row.category ?? ''
+}
+
+function categoryLabel(value) {
+  return value == null || value === '' ? '(Missing)' : String(value)
+}
+
+function rowValue(row, column) {
+  return row.values?.[column] ?? row.cells?.[column] ?? row[column] ?? null
+}
+
+function rowTotal(row) {
+  return row.total ?? row.row_total ?? Object.values(row.values || row.cells || {}).reduce((sum, value) => sum + (Number(value) || 0), 0)
+}
+
+function totalValue(column) {
+  const totals = result.value?.totals
+  return totals?.values?.[column] ?? totals?.[column] ?? null
+}
+
+function sortValue(row, key) {
+  if (key === 'row') return rowLabel(row)
+  if (key === 'total') return rowTotal(row)
+  return rowValue(row, key)
+}
+
+function compareValues(left, right) {
+  const numberLeft = Number(left)
+  const numberRight = Number(right)
+  if (left !== '' && right !== '' && Number.isFinite(numberLeft) && Number.isFinite(numberRight)) return numberLeft - numberRight
+  return String(left ?? '').localeCompare(String(right ?? ''), undefined, {numeric: true, sensitivity: 'base'})
+}
+
+function sortBy(key) {
+  if (sortKey.value === key) sortDirection.value *= -1
+  else { sortKey.value = key; sortDirection.value = 1 }
+}
+
+function sortIndicator(key) {
+  return sortKey.value === key ? (sortDirection.value === 1 ? ' ↑' : ' ↓') : ''
+}
+
+function formatValue(value) {
+  if (value == null || value === '') return '—'
+  const number = Number(value)
+  return Number.isFinite(number) ? new Intl.NumberFormat(undefined, {maximumFractionDigits: 2}).format(number) : String(value)
+}
+
+function chartWidth(value) {
+  const values = sortedRows.value.map(row => Math.max(0, Number(rowTotal(row)) || 0))
+  const max = Math.max(...values, 0)
+  return max ? `${Math.max(1, (Math.max(0, Number(value) || 0) / max) * 100)}%` : '0%'
+}
+</script>
+
+<style scoped>
+.pivot-page{max-width:1180px;margin:40px auto;padding:0 24px 80px;color:var(--color-text,#18252d)}
+.eyebrow{font-size:12px;letter-spacing:.18em;color:var(--color-accent,#087f8c)}
+h1{font-size:clamp(30px,4vw,46px);letter-spacing:-.03em;margin:16px 0}
+.intro,.hint{line-height:1.7;color:var(--color-text-secondary,#546374)}
+.panel{border:1px solid var(--color-border,#c7d1d5);border-radius:12px;background:var(--color-bg-elevated,#fff);padding:22px;margin:16px 0}
+.section-heading,.result-heading{display:flex;justify-content:space-between;align-items:center;gap:18px}
+.section-heading h2,.result-heading h2{margin:0 0 5px}
+.section-heading p,.result-heading p{margin:0;color:var(--color-text-secondary,#546374);font-size:14px}
+.control-grid{display:grid;grid-template-columns:repeat(4,minmax(150px,1fr));gap:14px;margin:20px 0}
+.dataset-grid{grid-template-columns:repeat(2,minmax(220px,1fr))}
+label{display:grid;gap:6px;font-size:13px;font-weight:600}
+select,input{width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--color-border,#b7c5c9);border-radius:8px;background:var(--color-bg,#fff);color:inherit;font:inherit;font-weight:400;min-width:0}
+button{border:0;border-radius:8px;padding:10px 15px;background:var(--color-accent,#087f8c);color:#fff;font:inherit;font-weight:600;cursor:pointer;white-space:nowrap}
+button:disabled{opacity:.5;cursor:default}
+.primary{background:var(--color-accent,#087f8c);color:#fff}
+.secondary{background:transparent;border:1px solid var(--color-border,#aab9bd);color:var(--color-accent,#087f8c)}
+.text-button{padding:6px 8px;background:transparent;color:var(--color-accent,#087f8c)}
+.filter-heading{display:flex;justify-content:space-between;align-items:center;margin:8px 0}
+.filter-heading h3{font-size:15px;margin:0}
+.filter-row{display:grid;grid-template-columns:minmax(140px,1fr) minmax(140px,1fr) minmax(140px,1.5fr) auto;align-items:end;gap:12px;margin:10px 0}
+.remove-button{background:transparent;color:#ad3540;border:1px solid #dcaeb1;padding:9px 12px}
+.run-row{display:flex;align-items:center;gap:14px;margin-top:18px}
+.run-row .hint{margin:0;font-size:13px}
+.hint{margin:10px 0 0;font-size:13px}
+.error{color:#c33;margin:14px 0}
+.view-controls{display:flex;align-items:end;gap:10px}
+.view-controls label{min-width:140px}
+.table-scroll{overflow:auto;margin-top:20px}
+table{border-collapse:collapse;width:100%;font-size:13px}
+td,th{border-bottom:1px solid var(--color-border,#d2d9db);padding:10px 12px;text-align:right;white-space:nowrap}
+thead th{background:var(--color-bg,#fff);color:var(--color-text-secondary,#546374);font-weight:600}
+th:first-child,td:first-child{text-align:left}
+tbody th{font-weight:550;text-align:left}
+td.numeric-cell,tfoot td{font-variant-numeric:tabular-nums}
+tfoot th,tfoot td{border-top:2px solid var(--color-border,#aab9bd);font-weight:700}
+.sort-button{background:transparent;color:inherit;padding:0;font-weight:inherit}
+.empty-state{text-align:center!important;color:var(--color-text-secondary,#64747a);padding:28px}
+.chart-list{display:grid;gap:13px;margin-top:24px}
+.chart-row{display:grid;grid-template-columns:minmax(100px,180px) minmax(120px,1fr) 100px;gap:12px;align-items:center}
+.chart-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.chart-track{height:15px;background:var(--color-bg,#edf1f2);border-radius:8px;overflow:hidden}
+.chart-bar{height:100%;border-radius:8px;background:var(--color-accent,#087f8c);min-width:2px}
+.chart-value{text-align:right;font-size:13px;font-variant-numeric:tabular-nums}
+.chart-total{display:flex;justify-content:space-between;border-top:2px solid var(--color-border,#aab9bd);padding-top:12px;margin-top:8px;font-size:14px}
+.save-panel{margin-top:16px}
+.save-row{display:grid;grid-template-columns:minmax(220px,1fr) auto auto;align-items:end;gap:12px;margin-top:15px;max-width:760px}
+.saved-label{color:var(--color-accent,#087f8c);font-size:13px;padding:10px 0}
+@media(max-width:850px){.control-grid{grid-template-columns:repeat(2,minmax(140px,1fr))}.result-heading{align-items:flex-start;flex-direction:column}.view-controls{width:100%;flex-wrap:wrap}.view-controls label{flex:1}}
+@media(max-width:560px){.pivot-page{padding:0 15px 48px}.panel{padding:16px}.section-heading{align-items:flex-start;flex-direction:column}.dataset-grid,.control-grid,.filter-row,.save-row{grid-template-columns:1fr}.filter-row{border-top:1px solid var(--color-border,#d2d9db);padding-top:12px}.remove-button{justify-self:start}.chart-row{grid-template-columns:90px minmax(50px,1fr) 74px;gap:8px}.run-row{align-items:flex-start;flex-direction:column}}
+</style>
