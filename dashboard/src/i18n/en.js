@@ -1,5 +1,5 @@
 export default {
-  nav: { home: 'Home', tasks: 'Tasks', catalog: 'Catalog', metrics: 'Metrics', cohorts: 'Cohort Explorer', back: 'Back', pendingApprovals: '{count} pending approval(s)', pendingClarifications: '{count} pending question(s)', themeToDark: 'Switch to dark mode', themeToLight: 'Switch to light mode' },
+  nav: { home: 'Home', tasks: 'Tasks', catalog: 'Catalog', metrics: 'Metrics', cohorts: 'Retention Cohorts', back: 'Back', pendingApprovals: '{count} pending approval(s)', pendingClarifications: '{count} pending question(s)', themeToDark: 'Switch to dark mode', themeToLight: 'Switch to light mode' },
 
   home: {
     title: 'Data Warehouse Modeling', subtitle: 'AI powered agent: explore databases, interview experts, design layered DW schemas, deploy to Dolphin Scheduler',
