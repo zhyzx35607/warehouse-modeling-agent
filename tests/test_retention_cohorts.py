@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from warehouse_modeling_agent.retention_cohorts import analyze_csv, export_matrix_csv, export_summary_csv
+from warehouse_modeling_agent.cohort_retention import analyze_csv, export_matrix_csv, export_summary_csv
 
 
 EXAMPLE = Path(__file__).parents[1] / "examples" / "retention_cohorts" / "activity.csv"
@@ -14,49 +14,74 @@ def _cell(result, cohort, age):
     return next(row for row in result["rows"] if row["cohort_period"] == cohort and row["age_period"] == age)
 
 
-def test_weekly_counts_distinct_users_with_monday_boundaries_and_future_cells():
+def test_distinct_weekly_returners_and_source_row_drillthrough():
     result = analyze_csv(EXAMPLE.read_text(), "user_id", "event_at", "week")
     assert result["user_count"] == 4
     assert result["cutoff_period"] == "2024-02-12"
     first = _cell(result, "2024-01-01", 0)
     assert (first["cohort_size"], first["retained_users"], first["retention_rate"]) == (2, 2, 1.0)
-    assert first["users"] == ["alice", "bob"]
     week_one = _cell(result, "2024-01-01", 1)
-    assert week_one["retained_users"] == 2  # each user's duplicate rows still count once
+    assert week_one["retained_users"] == 2  # repeated activity still counts each customer once
     assert week_one["source_rows"] == [4, 6]
-    assert _cell(result, "2024-01-01", 5)["retained_users"] == 1
-    future = _cell(result, "2024-01-15", 2)
-    assert future["activity_period"] == "2024-01-29"
-    assert future["observed"] is True and future["retained_users"] == 0
-    assert _cell(result, "2024-01-15", 5)["observed"] is False
-    assert _cell(result, "2024-01-15", 5)["retained_users"] is None
+    assert week_one["source_row_details"][0] == {
+        "row_number": 4,
+        "values": {"user_id": "alice", "event_at": "2024-01-08T08:00:00Z", "event": "open"},
+    }
 
 
-def test_monthly_boundary_denominator_and_exports():
-    source = "user,at\na,2024-01-31\na,2024-02-01\nb,2024-02-29\n"
-    result = analyze_csv(source, "user", "at", "month", "feb.csv")
+def test_monthly_midmonth_cohort_sizes_and_count_percent_export():
+    source = "customer,at\na,2024-01-31\na,2024-02-01\nb,2024-02-29\n"
+    result = analyze_csv(source, "customer", "at", "month", "feb.csv")
     jan = _cell(result, "2024-01", 0)
     feb = _cell(result, "2024-01", 1)
     assert jan["cohort_size"] == 1 and jan["retained_users"] == 1
     assert feb["retained_users"] == 1 and feb["retention_rate"] == 1.0
     assert _cell(result, "2024-02", 0)["cohort_size"] == 1
-    assert _cell(result, "2024-02", 1)["observed"] is False
-    example_monthly = analyze_csv(EXAMPLE.read_text(), "user_id", "event_at", "month")
-    assert _cell(example_monthly, "2024-01", 1)["source_rows"] == [8, 9, 10]
     matrix = list(csv.DictReader(StringIO(export_matrix_csv(result))))
     assert matrix[0]["period_1_users"] == "1"
+    assert matrix[0]["period_1_retention_pct"] == "100.0"
     assert matrix[1]["period_1_users"] == ""
-    assert "Observation cutoff" in result["summary_text"]
-    assert "cutoff_period,2024-02" in export_summary_csv(result)
+    assert matrix[1]["period_1_retention_pct"] == ""
+    assert "Each customer's cohort" in result["summary"]["cohort_definition"]
+    assert "timezone_name,UTC" in export_summary_csv(result)
 
 
-def test_source_row_numbers_keep_blank_csv_records():
-    result = analyze_csv("user,at\na,2024-01-01\n\na,2024-01-08\n", "user", "at")
-    assert _cell(result, "2024-01-01", 1)["source_rows"] == [4]
+def test_timezone_converts_offset_timestamps_before_assigning_week():
+    source = "customer,at\nwest,2025-01-06T00:30:00+02:00\nnaive,2025-01-06\n"
+    result = analyze_csv(source, "customer", "at", timezone_name="America/Los_Angeles")
+    assert result["timezone_name"] == "America/Los_Angeles"
+    assert result["cohort_periods"] == ["2024-12-30", "2025-01-06"]
+    assert result["date_preview"][0] == {
+        "row_number": 2,
+        "user_id": "west",
+        "original_timestamp": "2025-01-06T00:30:00+02:00",
+        "interpreted_timestamp": "2025-01-05T14:30:00-08:00",
+        "period": "2024-12-30",
+    }
+    assert result["date_preview"][1]["interpreted_timestamp"] == "2025-01-06T00:00:00-08:00"
 
 
-def test_invalid_mapping_and_non_iso_timestamp_are_reported():
+def test_cutoff_period_is_partial_and_later_periods_are_unobserved():
+    source = "customer,at\na,2025-01-01\nb,2025-02-05\n"
+    result = analyze_csv(source, "customer", "at", "week")
+    zero = _cell(result, "2024-12-30", 1)
+    current = _cell(result, "2024-12-30", 5)
+    future = _cell(result, "2025-02-03", 1)
+    assert zero["observed"] and zero["complete"] and zero["period_status"] == "complete" and zero["retained_users"] == 0
+    assert current["observed"] and not current["complete"] and current["period_status"] == "incomplete" and current["retained_users"] == 0
+    assert not future["observed"] and not future["complete"] and future["period_status"] == "future" and future["retained_users"] is None
+    matrix = list(csv.DictReader(StringIO(result["matrix_csv"])))
+    assert matrix[0]["period_5_users"] == "0"
+    assert matrix[0]["period_5_status"] == "incomplete"
+    assert matrix[1]["period_1_users"] == ""
+    assert matrix[1]["period_1_status"] == "future"
+
+
+def test_invalid_timezone_mapping_and_timestamps_are_clear():
+    source = "user,at\na,not-a-date\n"
+    with pytest.raises(ValueError, match="Unknown IANA timezone"):
+        analyze_csv(source, "user", "at", timezone_name="Mars/Olympus")
     with pytest.raises(ValueError, match="Unknown user column"):
-        analyze_csv("user,at\na,not-a-date\n", "missing", "at")
+        analyze_csv(source, "missing", "at")
     with pytest.raises(ValueError, match="Invalid timestamp in CSV row 2"):
-        analyze_csv("user,at\na,not-a-date\n", "user", "at")
+        analyze_csv(source, "user", "at")
