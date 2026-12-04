@@ -18,6 +18,16 @@ Live mode is separate: install `vendor/cli-anything-dolphinscheduler`, then `pip
 
 Open `/inventory-planner` in the local dashboard, upload sales and stock CSVs, and map SKU, date, quantity, on-hand stock and optional on-order, supplier, lead-time and pack-size columns. The worksheet shows observed daily sales, days of cover and a per-SKU calculation. It estimates target stock from average daily sales × (lead time + target cover days), subtracts on-hand and on-order stock, then rounds the remaining need up to a pack multiple. A SKU without matching sales history is marked for review with no suggested quantity; recorded zero sales is shown as zero demand. Edit supplier lead times and worksheet quantities, then download a draft CSV. Downloading does not submit a purchase order. Synthetic examples are in `examples/inventory_planner/`.
 
+## CSV Data Quality Before Modeling
+
+Run the CSV star-schema workflow on a directory to see a concise quality summary for each selected file before reviewing the model proposal:
+
+```sh
+python -m warehouse_modeling_agent.csv_star_schema examples/retail --findings-out warehouse-quality.json --quality-only
+```
+
+The report flags missing values, duplicate rows, inconsistent values within a column, and suspicious identifiers, with affected columns and example data rows. `--findings-out` saves the machine-readable findings for follow-up; `--quality-only` skips modeling. The report does not change the source CSVs.
+
 Run `python scripts/verify_demo.py`, `python -m pytest tests -q`, and the dashboard build to verify. See the Chinese README for details and `NOTICE.md` for source provenance and license scope.
 
 ## v0.2 local data workspace

@@ -87,6 +87,8 @@ python -m warehouse_modeling_agent.csv_star_schema examples/retail --out warehou
 
 默认选择目录中的全部 CSV，也可以用 `--tables sales,products,customers` 选择子集；使用 `--yes` 可在脚本中明确批准提案。关系只会基于列名完全匹配且在目标文件中观察到唯一的候选键，模糊匹配会显示警告而不会建立关系。零售样例包含 6 条销售记录，预览查询覆盖按月份和品类销售额、区域销售额及商品销售额。
 
+建模前，CLI 会逐个 CSV 打印数据质量摘要，检查缺失值、整行重复、同一列中的类型不一致和可疑标识符，并附上受影响列与示例数据行。使用 `--findings-out warehouse-quality.json` 保存机器可读的发现；加上 `--quality-only` 可只生成报告而不建模。报告不会修改源文件。
+
 离线演示工作台的输出目录必须是新目录或现有空目录，拒绝目录自身的符号链接。数据库、JSON、SQL 和 HTML 均以独占方式创建，已有同名产物不会被覆盖；HTTP 仅接受合法整数参数，非法输入不会创建输出目录。
 
 ## Vue 看板

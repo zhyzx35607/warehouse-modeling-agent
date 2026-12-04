@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from ..data_quality.core import profile_csv, render_summary, write_findings
 from .modeling import build_proposal, confirm_proposal, run_preview
 from .profiling import infer_relationships, profile_csvs
 
@@ -28,6 +29,16 @@ def main() -> int:
         action="store_true",
         help="Approve the displayed proposal without prompting",
     )
+    parser.add_argument(
+        "--findings-out",
+        type=Path,
+        help="Write machine-readable data-quality findings to this file",
+    )
+    parser.add_argument(
+        "--quality-only",
+        action="store_true",
+        help="Print the data-quality report and exit without proposing a model",
+    )
     args = parser.parse_args()
 
     include = (
@@ -37,6 +48,14 @@ def main() -> int:
     )
     try:
         profiles = profile_csvs(args.csv_dir, include)
+        quality_reports = [profile_csv(profile["path"]) for profile in profiles]
+        quality_report = {"files": quality_reports}
+        print(render_summary(quality_report))
+        if args.findings_out:
+            write_findings(quality_report, args.findings_out)
+            print(f"Machine-readable findings written to {args.findings_out.resolve()}")
+        if args.quality_only:
+            return 0
         relationships, relationship_warnings = infer_relationships(profiles)
         proposal = build_proposal(profiles, relationships, relationship_warnings)
     except (OSError, ValueError) as exc:
