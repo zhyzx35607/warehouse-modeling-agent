@@ -11,6 +11,7 @@ import uuid
 from .pipeline import run
 from . import history, studio
 from . import join_workbench
+from . import pivot_explorer
 from .column_lineage import ecommerce_lineage
 from .sources import COLUMNS, MAX_SOURCE_BYTES, parse_sources
 from .serialization import browser_safe
@@ -74,6 +75,28 @@ class Handler(SimpleHTTPRequestHandler):
                         content, 'text/csv; charset=utf-8', filename=metadata['name']
                     )
                 return self.send_json({'detail': 'Unknown route'}, 404)
+            if path == '/api/demo/pivot/datasets':
+                return self.send_json({'datasets': pivot_explorer.datasets(studio.data_directory(ROOT))})
+            if path.startswith('/api/demo/pivot/datasets/'):
+                parts = path[len('/api/demo/pivot/datasets/'):].split('/')
+                if len(parts) == 2 and parts[1] == 'columns':
+                    return self.send_json({
+                        'columns': pivot_explorer.columns(studio.data_directory(ROOT), parts[0])
+                    })
+                return self.send_json({'detail': 'Unknown route'}, 404)
+            if path == '/api/demo/pivot/views':
+                dataset_id = query.get('dataset_id', [''])[0]
+                return self.send_json({
+                    'views': pivot_explorer.list_views(studio.data_directory(ROOT), dataset_id)
+                })
+            if path.startswith('/api/demo/pivot/views/'):
+                parts = path[len('/api/demo/pivot/views/'):].split('/')
+                if len(parts) == 1:
+                    return self.send_json({'view': pivot_explorer.get_view(studio.data_directory(ROOT), parts[0])})
+                if len(parts) == 2 and parts[1] == 'export.csv':
+                    data = pivot_explorer.export_csv(studio.data_directory(ROOT), parts[0])
+                    return self.send_bytes(data, 'text/csv; charset=utf-8', filename='pivot-result.csv')
+                return self.send_json({'detail': 'Unknown route'}, 404)
             if path.startswith('/api/demo/revenue-drivers/'):
                 return self.send_json({'detail': 'Revenue driver requests must use POST'}, 405)
             if path.startswith('/api/demo/customer-segments/'):
@@ -120,6 +143,7 @@ class Handler(SimpleHTTPRequestHandler):
             size = int(self.headers.get('Content-Length', '0'))
             version_two = path in {'/api/demo/v2/profile', '/api/demo/v2/compile', '/api/demo/v2/scd2'}
             join_workbench_request = path.startswith('/api/demo/join/')
+            pivot_explorer_request = path.startswith('/api/demo/pivot/')
             revenue_drivers = path.startswith('/api/demo/revenue-drivers/')
             inventory_analysis = path == '/api/demo/inventory-planner/analyze'
             customer_segments = path.startswith('/api/demo/customer-segments/')
@@ -130,7 +154,7 @@ class Handler(SimpleHTTPRequestHandler):
                 studio.MAX_REQUEST
                 if version_two or inventory_analysis or customer_segments or cohort_analysis or retention_analysis or revenue_analysis
                 else MAX_SOURCE_BYTES * 2 + 65536 if path == '/api/demo/join/datasets'
-                else 65536 if join_workbench_request
+                else 65536 if join_workbench_request or pivot_explorer_request
                 else MAX_SOURCE_BYTES * 2 if path == '/api/demo/import' else 4096
             )
             if not 0 <= size <= maximum:
@@ -151,6 +175,12 @@ class Handler(SimpleHTTPRequestHandler):
                 if path == '/api/demo/join/save':
                     return self.send_json(join_workbench.save_join(data_directory, payload))
                 return self.send_json({'detail': 'Unknown join workbench route'}, 404)
+            if pivot_explorer_request:
+                if path == '/api/demo/pivot/query':
+                    return self.send_json(pivot_explorer.query(studio.data_directory(ROOT), payload))
+                if path == '/api/demo/pivot/views':
+                    return self.send_json({'view': pivot_explorer.save_view(studio.data_directory(ROOT), payload)})
+                return self.send_json({'detail': 'Unknown pivot route'}, 404)
             if revenue_drivers:
                 csv_text = payload.get('csv')
                 if not isinstance(csv_text, str) or len(csv_text.encode('utf-8')) > MAX_SOURCE_BYTES:

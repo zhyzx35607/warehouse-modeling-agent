@@ -36,6 +36,10 @@
 
 运行 `python3 scripts/smoke-customer-segments.py` 会在需要时构建看板，通过本地 dashboard server 上传样例，并检查修改分析日期和金额阈值会改变导出的高价值客户。
 
+## Pivot Explorer
+
+在 `/join-datasets` 上传 `examples/pivot-explorer/sales.csv`，再打开 `/pivot-explorer`，从共享的已保存数据集中选择它。按地区和月份汇总销售额，可设置渠道筛选，保存并重新加载透视表，再下载显示结果的 CSV。精确的本地运行步骤、预期结果和 smoke 命令见 [Pivot Explorer walkthrough](examples/pivot-explorer/README.md)；此工作区可用 `python3` 启动服务。
+
 ## 导入 CSV 与复现异常
 
 看板点击“下载五表模板 ZIP”，或使用仓库内 `examples/ecommerce-csv/` 的五份合成样例。网页选择“导入 CSV”并一次选中五份文件，点击“导入并建模”。也可以执行：
