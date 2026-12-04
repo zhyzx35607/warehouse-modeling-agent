@@ -1,23 +1,30 @@
-# Retention cohorts
+# Customer retention cohorts
 
-The dashboard's Retention Cohorts view accepts an activity CSV, a user identifier column, a timestamp column, and weekly or monthly periods. Cohort membership is based on each user's **first observed activity in the uploaded file**; it does not claim to know a user's first activity outside the file. A user contributes at most once to a cohort-period cell even when the source has duplicate events. The cohort size is the denominator for every percentage in that cohort.
+The Retention Cohorts screen accepts an uploaded activity CSV or a saved dataset from **Join datasets**. Map the customer identifier and activity timestamp, choose week or month, and select an IANA timezone. Offset timestamps are converted to that timezone before assigning calendar periods; timestamps without an offset are interpreted in the selected timezone. The date preview shows both the source timestamp and the interpreted period.
 
-Weeks start on Monday and months follow calendar months. The observation cutoff is the latest valid timestamp in the upload. Periods through that timestamp's calendar period are observed, including zero-activity periods; cells after it are unobserved and exported blank rather than as zero. Cell details list the contributing user IDs and the one-based CSV record numbers (the header is record 1).
+A customer's cohort is the calendar period of their **earliest observed activity in the selected file**. The cohort size is the denominator. Each customer counts once per cohort-period cell, regardless of repeated activity. Weeks begin Monday; months use calendar boundaries. Periods before the latest timestamp's period are complete, that latest period is marked partial, and later periods are future/unobserved. An observed period with no active customers is zero; future cells remain blank in the CSV export.
 
-The hand-checkable sample at `examples/retention_cohorts/activity.csv` has four users, duplicate events, a Sunday-to-Monday boundary, and returns in later weeks. For example, the `2024-01-01` weekly cohort has two users, both return in the week of `2024-01-08`, and one returns in the week of `2024-02-05`. The February first-activity cohort also makes its next monthly period visibly unobserved at the cutoff.
+## Walkthrough with the sample
+
+Use `examples/retention_cohorts/activity.csv` from **Join datasets** (upload it as a saved CSV) or select the file directly on the Cohort Retention screen. Map `user_id` and `event_at`, then keep the timezone at UTC.
+
+- In weekly view, `2024-01-01` starts a cohort of two customers, Alice and Bob. Both return in the week of `2024-01-08`; only Alice returns in the week of `2024-02-05`. The week of `2024-02-12` is marked partial because the file ends during that week.
+- In monthly view, Alice, Bob, and Carol form the `2024-01` cohort. All three have February activity, so the February cell shows 3 of 3. Dave starts the `2024-02` cohort. February is partial at the observation cutoff, while March cells are future and blank in the export.
+
+Click a heatmap cell to see the distinct contributing customers and their source CSV rows. Download the matrix CSV for cohort sizes, counts, and retention percentages; its future cells are empty instead of zero.
 
 The calculation is available to Python integrations:
 
 ```python
 from pathlib import Path
-from warehouse_modeling_agent.retention_cohorts import analyze_csv
+from warehouse_modeling_agent.cohort_retention import analyze_csv
 
 result = analyze_csv(
     Path("examples/retention_cohorts/activity.csv").read_text(),
     user_column="user_id",
     timestamp_column="event_at",
     period="week",
+    timezone_name="UTC",
 )
 print(result["matrix_csv"])
-print(result["summary_text"])
 ```

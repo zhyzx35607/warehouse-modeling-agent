@@ -25,6 +25,7 @@ class RetentionCohortRequest(BaseModel):
     user_column: str = Field(min_length=1, max_length=256)
     timestamp_column: str = Field(min_length=1, max_length=256)
     period: Literal["week", "month"] = "week"
+    timezone_name: str = Field(default="UTC", min_length=1, max_length=64)
     source_name: str = Field(default="activity.csv", min_length=1, max_length=256)
 
 
@@ -55,7 +56,7 @@ def analyze_cohorts(request: CohortAnalysisRequest):
 
 @router.post("/api/demo/retention-cohorts/analyze")
 def analyze_retention_cohorts(request: RetentionCohortRequest):
-    from warehouse_modeling_agent.retention_cohorts import analyze_csv
+    from warehouse_modeling_agent.cohort_retention import analyze_csv
 
     try:
         return analyze_csv(
@@ -63,6 +64,7 @@ def analyze_retention_cohorts(request: RetentionCohortRequest):
             request.user_column,
             request.timestamp_column,
             period=request.period,
+            timezone_name=request.timezone_name,
             source_name=request.source_name,
         )
     except ValueError as exc:

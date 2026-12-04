@@ -288,7 +288,7 @@ class Handler(SimpleHTTPRequestHandler):
                     raise
                 return self.send_json(result)
             if retention_analysis:
-                allowed = {'csv_text', 'user_column', 'timestamp_column', 'period', 'source_name'}
+                allowed = {'csv_text', 'user_column', 'timestamp_column', 'period', 'timezone_name', 'source_name'}
                 required = {'csv_text', 'user_column', 'timestamp_column'}
                 if not required <= set(payload) or set(payload) - allowed:
                     raise ValueError('Provide CSV text and user and timestamp column mappings')
@@ -296,12 +296,14 @@ class Handler(SimpleHTTPRequestHandler):
                         or not isinstance(payload['user_column'], str)
                         or not isinstance(payload['timestamp_column'], str)
                         or not isinstance(payload.get('period', 'week'), str)
+                        or not isinstance(payload.get('timezone_name', 'UTC'), str)
                         or not isinstance(payload.get('source_name', 'activity.csv'), str)):
-                    raise ValueError('CSV, column mappings, period and source name must be text')
-                from warehouse_modeling_agent.retention_cohorts import analyze_csv as analyze_retention_csv
+                    raise ValueError('CSV, column mappings, period, timezone and source name must be text')
+                from warehouse_modeling_agent.cohort_retention import analyze_csv as analyze_retention_csv
                 return self.send_json(analyze_retention_csv(
                     payload['csv_text'], payload['user_column'], payload['timestamp_column'],
-                    period=payload.get('period', 'week'), source_name=payload.get('source_name', 'activity.csv'),
+                    period=payload.get('period', 'week'), timezone_name=payload.get('timezone_name', 'UTC'),
+                    source_name=payload.get('source_name', 'activity.csv'),
                 ))
             if revenue_analysis:
                 action = path.removeprefix('/api/demo/revenue-drivers/')
