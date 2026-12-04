@@ -93,15 +93,25 @@ def main() -> None:
             })
 
         weekly = analyze("week")
-        assert weekly["user_count"] == 4
+        assert weekly["user_count"] == 5
         assert weekly["timezone_name"] == "UTC"
         assert weekly["cutoff"] == "2024-02-12T14:00:00+00:00"
         assert weekly["date_preview"][0]["period"] == "2024-01-01"
+        boundary = weekly["date_preview"][-1]
+        assert boundary["original_timestamp"] == "2024-02-01T00:30:00+02:00"
+        assert boundary["interpreted_timestamp"] == "2024-01-31T22:30:00+00:00"
+        assert boundary["period"] == "2024-01-29"
+        week_boundary = weekly["date_preview"][-2]
+        assert week_boundary["interpreted_timestamp"] == "2024-01-07T22:30:00+00:00"
+        assert week_boundary["period"] == "2024-01-01"
         cells = {(row["cohort_period"], row["age_period"]): row for row in weekly["rows"]}
         assert (cells["2024-01-01", 0]["cohort_size"], cells["2024-01-01", 0]["retained_users"]) == (2, 2)
         assert cells["2024-01-01", 1]["users"] == ["alice", "bob"]
         assert cells["2024-01-01", 1]["source_rows"] == [4, 6]
         assert cells["2024-01-01", 1]["source_row_details"][0]["values"]["event"] == "open"
+        assert (cells["2024-01-29", 0]["cohort_size"], cells["2024-01-29", 0]["retained_users"]) == (2, 2)
+        assert cells["2024-01-29", 1]["retained_users"] == 0
+        assert cells["2024-01-29", 2]["period_status"] == "incomplete"
         assert cells["2024-01-15", 5]["observed"] is False
         assert cells["2024-01-15", 5]["retained_users"] is None
         weekly_matrix = list(csv.DictReader(io.StringIO(weekly["matrix_csv"])))
@@ -112,8 +122,9 @@ def main() -> None:
 
         monthly = analyze("month")
         cells = {(row["cohort_period"], row["age_period"]): row for row in monthly["rows"]}
-        assert (cells["2024-01", 0]["cohort_size"], cells["2024-01", 0]["retained_users"]) == (3, 3)
+        assert (cells["2024-01", 0]["cohort_size"], cells["2024-01", 0]["retained_users"]) == (4, 4)
         assert cells["2024-01", 1]["retained_users"] == 3
+        assert cells["2024-01", 1]["retention_rate"] == 0.75
         assert cells["2024-02", 0]["observed"] is True
         assert cells["2024-02", 0]["period_status"] == "incomplete"
         assert cells["2024-02", 0]["retained_users"] == 1
@@ -125,7 +136,7 @@ def main() -> None:
         monthly_matrix = list(csv.DictReader(io.StringIO(monthly["matrix_csv"])))
         january = next(row for row in monthly_matrix if row["cohort_period"] == "2024-01")
         february = next(row for row in monthly_matrix if row["cohort_period"] == "2024-02")
-        assert january["cohort_size"] == "3" and january["period_1_users"] == "3"
+        assert january["cohort_size"] == "4" and january["period_1_users"] == "3"
         assert january["period_1_status"] == "incomplete"
         assert february["period_0_users"] == "1" and february["period_0_status"] == "incomplete"
         assert february["period_1_users"] == "" and february["period_1_status"] == "future"

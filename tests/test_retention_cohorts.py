@@ -16,8 +16,15 @@ def _cell(result, cohort, age):
 
 def test_distinct_weekly_returners_and_source_row_drillthrough():
     result = analyze_csv(EXAMPLE.read_text(), "user_id", "event_at", "week")
-    assert result["user_count"] == 4
+    assert result["user_count"] == 5
     assert result["cutoff_period"] == "2024-02-12"
+    boundary = result["date_preview"][-1]
+    assert boundary["original_timestamp"] == "2024-02-01T00:30:00+02:00"
+    assert boundary["interpreted_timestamp"] == "2024-01-31T22:30:00+00:00"
+    assert boundary["period"] == "2024-01-29"
+    week_boundary = result["date_preview"][-2]
+    assert week_boundary["interpreted_timestamp"] == "2024-01-07T22:30:00+00:00"
+    assert week_boundary["period"] == "2024-01-01"
     first = _cell(result, "2024-01-01", 0)
     assert (first["cohort_size"], first["retained_users"], first["retention_rate"]) == (2, 2, 1.0)
     week_one = _cell(result, "2024-01-01", 1)
@@ -27,6 +34,7 @@ def test_distinct_weekly_returners_and_source_row_drillthrough():
         "row_number": 4,
         "values": {"user_id": "alice", "event_at": "2024-01-08T08:00:00Z", "event": "open"},
     }
+    assert _cell(result, "2024-01-29", 0)["cohort_size"] == 2
 
 
 def test_monthly_midmonth_cohort_sizes_and_count_percent_export():

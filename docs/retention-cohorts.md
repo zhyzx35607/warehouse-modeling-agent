@@ -6,10 +6,10 @@ A customer's cohort is the calendar period of their **earliest observed activity
 
 ## Walkthrough with the sample
 
-Use `examples/retention_cohorts/activity.csv` from **Join datasets** (upload it as a saved CSV) or select the file directly on the Cohort Retention screen. Map `user_id` and `event_at`, then keep the timezone at UTC.
+Use `examples/retention_cohorts/activity.csv` from **Join datasets** (upload it as a saved CSV) or select the file directly on the Cohort Retention screen. Map `user_id` and `event_at`, then keep the timezone at UTC. The 12 activity rows cover five invented customers and include week- and month-boundary offset timestamps. The [sample walkthrough](../examples/retention_cohorts/README.md) gives exact upload steps and expected matrices.
 
-- In weekly view, `2024-01-01` starts a cohort of two customers, Alice and Bob. Both return in the week of `2024-01-08`; only Alice returns in the week of `2024-02-05`. The week of `2024-02-12` is marked partial because the file ends during that week.
-- In monthly view, Alice, Bob, and Carol form the `2024-01` cohort. All three have February activity, so the February cell shows 3 of 3. Dave starts the `2024-02` cohort. February is partial at the observation cutoff, while March cells are future and blank in the export.
+- In weekly view, `2024-01-01` starts a cohort of two customers, Alice and Bob. Both return in the week of `2024-01-08`; only Alice returns in the week of `2024-02-05`. Carol starts in the week of `2024-01-15`. Dave and Eve start in the week of `2024-01-29` and have no later activity. The week of `2024-02-12` is marked partial because the file ends during that week.
+- In monthly view, Alice, Bob, Carol, and Eve form the `2024-01` cohort. Three of those four customers have February activity. Dave starts the `2024-02` cohort and has one activity in its partial February period. March cells are future and blank in the export.
 
 Click a heatmap cell to see the distinct contributing customers and their source CSV rows. Download the matrix CSV for cohort sizes, counts, and retention percentages; its future cells are empty instead of zero.
 
