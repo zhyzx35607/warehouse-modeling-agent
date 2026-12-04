@@ -44,6 +44,7 @@ jobs:
       - run: node --test tests/*.test.mjs
       - run: python3 ../scripts/smoke-customer-segments.py
       - run: python3 ../scripts/smoke-join-workbench.py
+      - run: python3 ../scripts/smoke-retention-cohorts.py
   docker:
     runs-on: ubuntu-latest
     env:

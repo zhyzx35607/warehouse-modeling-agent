@@ -42,6 +42,8 @@ def main() -> None:
     worker = threading.Thread(target=server.serve_forever, daemon=True)
     worker.start()
     base = f"http://127.0.0.1:{server.server_port}"
+    dataset_id = None
+    data_directory = module.studio.data_directory(ROOT)
 
     def call(path: str, payload: dict | None = None, binary: bool = False, expected: int = 200):
         request = Request(
@@ -65,12 +67,20 @@ def main() -> None:
         assert assets, "Built dashboard has no JavaScript entry asset"
         bundle = "\n".join(call(f"/assets/{asset.name}", binary=True)[0].decode("utf-8") for asset in assets)
         for marker in (
-            "Retention Cohorts", "Activity CSV", "User ID column", "Activity timestamp column", "Week (Monday start)",
-            "first observed activity", "Retained users", "Retention percentage", "Not observed",
-            "Contributing users", "Source CSV rows", "/api/demo/retention-cohorts/analyze",
-            "Download matrix CSV", "Download calculation summary", "retention-matrix.csv",
+            "Retention Cohorts", "Saved CSV dataset", "User ID column", "Activity timestamp column",
+            "Week (Monday start)", "Timezone", "Interpreted date preview", "first observed activity",
+            "Retained users", "Retention percentage", "Not observed", "Partial", "Contributing users",
+            "Contributing source rows", "/api/demo/retention-cohorts/analyze", "Download counts",
+            "Download calculation summary", "retention-matrix.csv",
         ):
             assert marker in bundle, f"Dashboard bundle is missing {marker!r}"
+
+        saved = call("/api/demo/join/datasets", {"name": source.name, "csv_text": csv_text})
+        dataset_id = saved["dataset"]["id"]
+        datasets = call("/api/demo/join/datasets")["datasets"]
+        assert any(dataset["id"] == dataset_id and dataset["name"] == source.name for dataset in datasets)
+        uploaded, _ = call(f"/api/demo/join/datasets/{dataset_id}/csv", binary=True)
+        assert uploaded.decode("utf-8") == csv_text
 
         def analyze(period: str) -> dict:
             return call("/api/demo/retention-cohorts/analyze", {
@@ -78,35 +88,43 @@ def main() -> None:
                 "user_column": "user_id",
                 "timestamp_column": "event_at",
                 "period": period,
+                "timezone_name": "UTC",
                 "source_name": source.name,
             })
 
         weekly = analyze("week")
         assert weekly["user_count"] == 4
+        assert weekly["timezone_name"] == "UTC"
         assert weekly["cutoff"] == "2024-02-12T14:00:00+00:00"
+        assert weekly["date_preview"][0]["period"] == "2024-01-01"
         cells = {(row["cohort_period"], row["age_period"]): row for row in weekly["rows"]}
         assert (cells["2024-01-01", 0]["cohort_size"], cells["2024-01-01", 0]["retained_users"]) == (2, 2)
         assert cells["2024-01-01", 1]["users"] == ["alice", "bob"]
         assert cells["2024-01-01", 1]["source_rows"] == [4, 6]
+        assert cells["2024-01-01", 1]["source_row_details"][0]["values"]["event"] == "open"
         assert cells["2024-01-15", 5]["observed"] is False
         assert cells["2024-01-15", 5]["retained_users"] is None
         weekly_matrix = list(csv.DictReader(io.StringIO(weekly["matrix_csv"])))
         january = next(row for row in weekly_matrix if row["cohort_period"] == "2024-01-01")
         assert january["period_0_users"] == "2" and january["period_1_users"] == "2"
-        assert january["period_0_retention"] == "1.0"
+        assert january["period_0_retention_pct"] == "100.0"
+        assert january["period_1_status"] == "complete"
 
         monthly = analyze("month")
         cells = {(row["cohort_period"], row["age_period"]): row for row in monthly["rows"]}
         assert (cells["2024-01", 0]["cohort_size"], cells["2024-01", 0]["retained_users"]) == (3, 3)
         assert cells["2024-01", 1]["retained_users"] == 3
-        assert cells["2024-02", 1]["observed"] is False
+        assert cells["2024-02", 1]["observed"] is True
+        assert cells["2024-02", 1]["period_status"] == "incomplete"
+        assert cells["2024-02", 1]["retained_users"] == 0
         assert "first observed activity" in monthly["summary"]["cohort_definition"]
         assert "Observation cutoff" in monthly["summary_text"]
         monthly_matrix = list(csv.DictReader(io.StringIO(monthly["matrix_csv"])))
         january = next(row for row in monthly_matrix if row["cohort_period"] == "2024-01")
         february = next(row for row in monthly_matrix if row["cohort_period"] == "2024-02")
         assert january["cohort_size"] == "3" and january["period_1_users"] == "3"
-        assert february["period_1_users"] == ""
+        assert january["period_1_status"] == "incomplete"
+        assert february["period_1_users"] == "0" and february["period_1_status"] == "incomplete"
         call("/api/demo/retention-cohorts/analyze", {
             "csv_text": csv_text, "user_column": "user_id", "timestamp_column": "event_at", "period": "year",
         }, expected=400)
@@ -114,8 +132,12 @@ def main() -> None:
         server.shutdown()
         server.server_close()
         worker.join(timeout=5)
+        if dataset_id:
+            csv_path, metadata_path = module.join_workbench._paths(data_directory, dataset_id)
+            csv_path.unlink(missing_ok=True)
+            metadata_path.unlink(missing_ok=True)
 
-    print("PASS: dashboard route and retention controls, weekly/monthly cohorts, unique returns, inspection rows, cutoff cells, and exported matrix")
+    print("PASS: saved CSV flow, weekly/monthly mapping, timezone preview, unique returners, source-row details, incomplete/future cells, and count/percentage export")
 
 
 if __name__ == "__main__":
