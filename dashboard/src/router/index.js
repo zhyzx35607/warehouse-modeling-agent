@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 
 const routes = [
   { path: '/studio', name: 'WarehouseStudio', component: () => import('../views/Studio.vue') },
+  { path: '/join-datasets', name: 'JoinDatasets', component: () => import('../views/JoinDatasets.vue') },
   { path: '/demo', name: 'OfflineDemo', component: () => import('../views/Demo.vue') },
   { path: '/revenue-drivers', name: 'RevenueDrivers', component: () => import('../views/RevenueDrivers.vue') },
   { path: '/inventory-planner', name: 'InventoryPlanner', component: () => import('../views/InventoryPlanner.vue') },

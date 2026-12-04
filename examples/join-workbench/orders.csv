@@ -1,0 +1,5 @@
+order_id,customer_id,order_date,status
+101,1,2026-01-03,paid
+102,2,2026-01-04,paid
+103,2,2026-01-05,cancelled
+104,99,2026-01-06,paid

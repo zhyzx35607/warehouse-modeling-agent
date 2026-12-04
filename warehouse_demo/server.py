@@ -10,6 +10,7 @@ from urllib.parse import parse_qs, urlparse
 import uuid
 from .pipeline import run
 from . import history, studio
+from . import join_workbench
 from .column_lineage import ecommerce_lineage
 from .sources import COLUMNS, MAX_SOURCE_BYTES, parse_sources
 from .serialization import browser_safe
@@ -55,6 +56,24 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_bytes(database.read_bytes(), 'application/vnd.sqlite3', filename='warehouse.sqlite')
             if path == '/api/demo/info':
                 return self.send_json({'mode': 'offline-demo', 'planner': 'deterministic', 'live_engine': False, 'csv_schema': COLUMNS})
+            if path == '/api/demo/join/datasets':
+                return self.send_json({'datasets': join_workbench.list_datasets(studio.data_directory(ROOT))})
+            if path == '/api/demo/join/examples':
+                examples = join_workbench.load_examples(
+                    studio.data_directory(ROOT), ROOT / 'examples' / 'join-workbench'
+                )
+                return self.send_json(examples)
+            if path.startswith('/api/demo/join/datasets/'):
+                parts = path[len('/api/demo/join/datasets/'):].split('/')
+                identifier = parts[0]
+                if len(parts) == 1:
+                    return self.send_json(join_workbench.get_dataset(studio.data_directory(ROOT), identifier))
+                if len(parts) == 2 and parts[1] == 'csv':
+                    metadata, content = join_workbench.dataset_csv(studio.data_directory(ROOT), identifier)
+                    return self.send_bytes(
+                        content, 'text/csv; charset=utf-8', filename=metadata['name']
+                    )
+                return self.send_json({'detail': 'Unknown route'}, 404)
             if path.startswith('/api/demo/revenue-drivers/'):
                 return self.send_json({'detail': 'Revenue driver requests must use POST'}, 405)
             if path.startswith('/api/demo/customer-segments/'):
@@ -100,6 +119,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({'detail': 'Same-origin requests only'}, 403)
             size = int(self.headers.get('Content-Length', '0'))
             version_two = path in {'/api/demo/v2/profile', '/api/demo/v2/compile', '/api/demo/v2/scd2'}
+            join_workbench_request = path.startswith('/api/demo/join/')
             revenue_drivers = path.startswith('/api/demo/revenue-drivers/')
             inventory_analysis = path == '/api/demo/inventory-planner/analyze'
             customer_segments = path.startswith('/api/demo/customer-segments/')
@@ -109,6 +129,8 @@ class Handler(SimpleHTTPRequestHandler):
             maximum = (
                 studio.MAX_REQUEST
                 if version_two or inventory_analysis or customer_segments or cohort_analysis or retention_analysis or revenue_analysis
+                else MAX_SOURCE_BYTES * 2 + 65536 if path == '/api/demo/join/datasets'
+                else 65536 if join_workbench_request
                 else MAX_SOURCE_BYTES * 2 if path == '/api/demo/import' else 4096
             )
             if not 0 <= size <= maximum:
@@ -116,6 +138,19 @@ class Handler(SimpleHTTPRequestHandler):
             payload = json.loads(self.rfile.read(size) or '{}')
             if not isinstance(payload, dict):
                 raise ValueError('Request body must be a JSON object')
+            if join_workbench_request:
+                data_directory = studio.data_directory(ROOT)
+                if path == '/api/demo/join/datasets':
+                    if set(payload) != {'name', 'csv_text'}:
+                        raise ValueError('Provide a dataset name and CSV text')
+                    return self.send_json(join_workbench.upload_dataset(
+                        data_directory, payload['name'], payload['csv_text']
+                    ))
+                if path == '/api/demo/join/preview':
+                    return self.send_json(join_workbench.preview_join(data_directory, payload))
+                if path == '/api/demo/join/save':
+                    return self.send_json(join_workbench.save_join(data_directory, payload))
+                return self.send_json({'detail': 'Unknown join workbench route'}, 404)
             if revenue_drivers:
                 csv_text = payload.get('csv')
                 if not isinstance(csv_text, str) or len(csv_text.encode('utf-8')) > MAX_SOURCE_BYTES:

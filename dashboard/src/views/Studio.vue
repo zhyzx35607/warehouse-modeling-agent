@@ -128,12 +128,14 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import StudioGraph from '../components/StudioGraph.vue'
 import StudioRows from '../components/StudioRows.vue'
 import { DIALECTS, LAYERS, MAX_UPLOAD_BYTES, importPayload, parseBlueprint, traceField, studioRequest, makeLineageNodes } from '../utils/studio.js'
 
 const mode = ref('csv')
+const route = useRoute()
 const files = ref([])
 const profile = ref(null)
 const payload = ref(null)
@@ -152,6 +154,7 @@ const lineageLoading = ref(false)
 const lineageError = ref('')
 let importVersion = 0
 let exampleVersion = 0
+let handoffVersion = 0
 
 const erLayers = ['维度', '事实', '未分类']
 const erNodes = computed(() => (profile.value?.tables || []).map(table => ({
@@ -223,6 +226,24 @@ async function profileInput() {
     if (version === importVersion) loading.value = ''
   }
 }
+
+watch(() => route.query.dataset_id, async datasetId => {
+  const version = ++handoffVersion
+  if (typeof datasetId !== 'string' || !datasetId) return
+  resetImport()
+  try {
+    const response = await fetch(`/api/demo/join/datasets/${encodeURIComponent(datasetId)}`)
+    const result = await response.json().catch(() => null)
+    if (!response.ok) throw new Error(result?.detail || `Could not load saved dataset (HTTP ${response.status})`)
+    if (version !== handoffVersion || typeof result?.csv_text !== 'string') return
+    const name = String(result.dataset?.name || 'joined_dataset').replace(/[^A-Za-z0-9_]/g, '_')
+    files.value = [new File([result.csv_text], `${name}.csv`, {type: 'text/csv'})]
+    mode.value = 'csv'
+    await profileInput()
+  } catch (exception) {
+    if (version === handoffVersion) error.value = exception.message
+  }
+}, {immediate: true})
 
 async function compileInput() {
   if (!payload.value || loading.value) return

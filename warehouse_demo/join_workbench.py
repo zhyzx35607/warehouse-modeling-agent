@@ -1,0 +1,202 @@
+"""Saved CSV datasets and join operations for the offline warehouse lab."""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from uuid import NAMESPACE_URL, uuid4, uuid5
+
+from warehouse_modeling_agent.join_workbench import export_csv, join_csv
+from warehouse_modeling_agent.join_workbench.core import _read_csv
+from warehouse_demo.sources import MAX_SOURCE_BYTES
+
+_IDENTIFIER = re.compile(r"^[a-f0-9]{32}$")
+
+
+def _paths(data_directory: Path, identifier: str) -> tuple[Path, Path]:
+    if not _IDENTIFIER.fullmatch(identifier):
+        raise ValueError("Invalid dataset ID")
+    directory = data_directory / "join-workbench" / "datasets"
+    return directory / f"{identifier}.csv", directory / f"{identifier}.json"
+
+
+def _csv_details(csv_text: str, label: str) -> tuple[list[str], int]:
+    columns, rows = _read_csv(csv_text, label)
+    return columns, len(rows)
+
+
+def _safe_name(name: str) -> str:
+    if not isinstance(name, str) or not name.strip() or len(name) > 256:
+        raise ValueError("Dataset name must be 1 to 256 characters")
+    name = name.strip().replace("\\", "/").rsplit("/", 1)[-1]
+    if '"' in name or any(ord(character) < 32 for character in name):
+        raise ValueError("Dataset name contains unsupported characters")
+    if not name.lower().endswith(".csv"):
+        name += ".csv"
+    return name
+
+
+def _save_dataset(
+    data_directory: Path,
+    name: str,
+    csv_text: str,
+    *,
+    identifier: str | None = None,
+) -> dict:
+    name = _safe_name(name)
+    columns, row_count = _csv_details(csv_text, name)
+    identifier = identifier or uuid4().hex
+    csv_path, metadata_path = _paths(data_directory, identifier)
+    csv_path.parent.mkdir(parents=True, exist_ok=True)
+    metadata = {
+        "id": identifier,
+        "name": name,
+        "columns": columns,
+        "row_count": row_count,
+    }
+    write_id = uuid4().hex
+    csv_temp = csv_path.with_name(f"{csv_path.name}.{write_id}.tmp")
+    metadata_temp = metadata_path.with_name(f"{metadata_path.name}.{write_id}.tmp")
+    csv_temp.write_text(csv_text, encoding="utf-8", newline="")
+    metadata_temp.write_text(json.dumps(metadata, ensure_ascii=False), encoding="utf-8")
+    csv_temp.replace(csv_path)
+    metadata_temp.replace(metadata_path)
+    return {key: metadata[key] for key in ("id", "name", "columns", "row_count")}
+
+
+def _read_metadata(metadata_path: Path) -> dict:
+    try:
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise FileNotFoundError("Dataset not found") from exc
+    if not isinstance(metadata, dict):
+        raise FileNotFoundError("Dataset not found")
+    return metadata
+
+
+def list_datasets(data_directory: Path) -> list[dict]:
+    directory = data_directory / "join-workbench" / "datasets"
+    if not directory.exists():
+        return []
+    datasets = []
+    for metadata_path in directory.glob("*.json"):
+        try:
+            metadata = _read_metadata(metadata_path)
+            csv_path, _ = _paths(data_directory, metadata.get("id", ""))
+            if csv_path.is_file():
+                datasets.append({
+                    key: metadata[key]
+                    for key in ("id", "name", "columns", "row_count")
+                    if key in metadata
+                })
+        except (FileNotFoundError, ValueError):
+            continue
+    return sorted(datasets, key=lambda dataset: (dataset["name"].casefold(), dataset["id"]))
+
+
+def _dataset_paths(data_directory: Path, identifier: str) -> tuple[dict, Path]:
+    csv_path, metadata_path = _paths(data_directory, identifier)
+    metadata = _read_metadata(metadata_path)
+    if metadata.get("id") != identifier or not csv_path.is_file():
+        raise FileNotFoundError("Dataset not found")
+    return metadata, csv_path
+
+
+def get_dataset(data_directory: Path, identifier: str) -> dict:
+    metadata, csv_path = _dataset_paths(data_directory, identifier)
+    return {
+        "dataset": {key: metadata[key] for key in ("id", "name", "columns", "row_count")},
+        "csv_text": csv_path.read_text(encoding="utf-8"),
+    }
+
+
+def dataset_csv(data_directory: Path, identifier: str) -> tuple[dict, bytes]:
+    metadata, csv_path = _dataset_paths(data_directory, identifier)
+    return metadata, csv_path.read_bytes()
+
+
+def upload_dataset(data_directory: Path, name: str, csv_text: str) -> dict:
+    if not isinstance(csv_text, str):
+        raise ValueError("CSV content must be text")
+    if len(csv_text.encode("utf-8")) > MAX_SOURCE_BYTES:
+        raise ValueError("CSV must be UTF-8 text no larger than 4 MiB")
+    return {"dataset": _save_dataset(data_directory, name, csv_text)}
+
+
+def load_examples(data_directory: Path, examples_directory: Path) -> dict:
+    datasets = {}
+    for key in ("customers", "orders"):
+        name = f"{key}.csv"
+        example_id = uuid5(NAMESPACE_URL, f"warehouse-lab/join-workbench/{key}").hex
+        csv_text = (examples_directory / name).read_text(encoding="utf-8")
+        datasets[key] = _save_dataset(
+            data_directory,
+            name,
+            csv_text,
+            identifier=example_id,
+        )
+    return datasets
+
+
+def _joined_result(data_directory: Path, payload: dict) -> dict:
+    expected = {
+        "left_dataset_id", "right_dataset_id", "key_pairs", "join_type", "suffixes",
+    }
+    if set(payload) - expected or not {"left_dataset_id", "right_dataset_id", "key_pairs"} <= set(payload):
+        raise ValueError("Provide two dataset IDs and at least one key pair")
+    if not isinstance(payload["left_dataset_id"], str) or not isinstance(payload["right_dataset_id"], str):
+        raise ValueError("Dataset IDs must be text")
+    if not isinstance(payload["key_pairs"], list):
+        raise ValueError("Key pairs must be a list")
+    join_type = payload.get("join_type", "inner")
+    suffixes = payload.get("suffixes", {"left": "_left", "right": "_right"})
+    if not isinstance(join_type, str) or not isinstance(suffixes, dict):
+        raise ValueError("Join type and suffixes have invalid types")
+
+    left = get_dataset(data_directory, payload["left_dataset_id"])
+    right = get_dataset(data_directory, payload["right_dataset_id"])
+    return join_csv(
+        left["csv_text"],
+        right["csv_text"],
+        left_name=left["dataset"]["name"],
+        right_name=right["dataset"]["name"],
+        key_pairs=payload["key_pairs"],
+        join_type=join_type,
+        suffixes=suffixes,
+        preview_limit=100,
+    )
+
+
+def preview_join(data_directory: Path, payload: dict) -> dict:
+    result = _joined_result(data_directory, payload)
+    return {
+        "columns": result["columns"],
+        "rows": result["preview_rows"],
+        "preview_rows": result["preview_rows"],
+        "stats": result["stats"],
+        "expansion_examples": result["expansion_examples"],
+        "unmatched_left_examples": result["unmatched_left_examples"],
+        "unmatched_right_examples": result["unmatched_right_examples"],
+        "key_pairs": result["key_pairs"],
+        "output_key_pairs": result["output_key_pairs"],
+        "suffixes": result["suffixes"],
+        "join_type": result["join_type"],
+    }
+
+
+def save_join(data_directory: Path, payload: dict) -> dict:
+    allowed = {
+        "left_dataset_id", "right_dataset_id", "key_pairs", "join_type", "suffixes", "name",
+    }
+    required = {"left_dataset_id", "right_dataset_id", "key_pairs", "name"}
+    if set(payload) - allowed or not required <= set(payload):
+        raise ValueError("Provide join settings and a name for the saved dataset")
+    result = _joined_result(data_directory, {key: value for key, value in payload.items() if key != "name"})
+    if not result["rows"]:
+        raise ValueError("The join has no rows to save")
+    dataset = _save_dataset(
+        data_directory,
+        payload["name"],
+        export_csv(result),
+    )
+    return {"dataset": dataset}
