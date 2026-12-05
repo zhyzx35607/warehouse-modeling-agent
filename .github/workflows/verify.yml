@@ -45,6 +45,7 @@ jobs:
       - run: python3 ../scripts/smoke-customer-segments.py
       - run: python3 ../scripts/smoke-join-workbench.py
       - run: python3 ../scripts/smoke-retention-cohorts.py
+      - run: python3 ../scripts/smoke-conversion-funnels.py
   docker:
     runs-on: ubuntu-latest
     env:

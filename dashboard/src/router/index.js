@@ -9,6 +9,7 @@ const routes = [
   { path: '/inventory-planner', name: 'InventoryPlanner', component: () => import('../views/InventoryPlanner.vue') },
   { path: '/customer-segments', name: 'CustomerSegments', component: () => import('../views/CustomerSegments.vue') },
   { path: '/cohort-explorer', name: 'CohortExplorer', component: () => import('../views/CohortExplorer.vue') },
+  { path: '/conversion-funnels', name: 'ConversionFunnels', component: () => import('../views/ConversionFunnels.vue') },
   { path: '/live', name: 'LiveHome', component: () => import('../views/Home.vue') },
   {
     path: '/',
