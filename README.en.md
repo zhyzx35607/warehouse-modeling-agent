@@ -18,6 +18,10 @@ Live mode is separate: install `vendor/cli-anything-dolphinscheduler`, then `pip
 
 Open `/inventory-planner` in the local dashboard, upload sales and stock CSVs, and map SKU, date, quantity, on-hand stock and optional on-order, supplier, lead-time and pack-size columns. The worksheet shows observed daily sales, days of cover and a per-SKU calculation. It estimates target stock from average daily sales × (lead time + target cover days), subtracts on-hand and on-order stock, then rounds the remaining need up to a pack multiple. A SKU without matching sales history is marked for review with no suggested quantity; recorded zero sales is shown as zero demand. Edit supplier lead times and worksheet quantities, then download a draft CSV. Downloading does not submit a purchase order. Synthetic examples are in `examples/inventory_planner/`.
 
+## Retention Cohorts
+
+Open `/cohort-explorer`, upload a customer activity CSV, and map customer ID, signup date, and activity date. Choose weekly or monthly intervals to see a signup-cohort heatmap with distinct active customer counts or retention percentages. Click cells to inspect source rows and download cohort counts and percentages as CSV. See the [walkthrough](docs/retention-cohorts.md) and [sample dataset](examples/retention_cohorts/README.md).
+
 ## CSV Data Quality Before Modeling
 
 Run the CSV star-schema workflow on a directory to see a concise quality summary for each selected file before reviewing the model proposal:

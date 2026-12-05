@@ -40,6 +40,10 @@
 
 在 `/join-datasets` 上传 `examples/pivot-explorer/sales.csv`，再打开 `/pivot-explorer`，从共享的已保存数据集中选择它。按地区和月份汇总销售额，可设置渠道筛选，保存并重新加载透视表，再下载显示结果的 CSV。精确的本地运行步骤、预期结果和 smoke 命令见 [Pivot Explorer walkthrough](examples/pivot-explorer/README.md)；此工作区可用 `python3` 启动服务。
 
+## Retention Cohorts
+
+打开 `/cohort-explorer` 上传客户活动 CSV，映射客户 ID、注册日期和活动日期，按周或月查看注册 cohort 的留存热图。单元格显示去重后的活跃客户数或留存比例，可查看来源行并下载 cohort 人数、各期人数和留存百分比。完整操作和预期结果见 [Retention Cohorts walkthrough](docs/retention-cohorts.md) 与 [sample dataset](examples/retention_cohorts/README.md)。
+
 ## 导入 CSV 与复现异常
 
 看板点击“下载五表模板 ZIP”，或使用仓库内 `examples/ecommerce-csv/` 的五份合成样例。网页选择“导入 CSV”并一次选中五份文件，点击“导入并建模”。也可以执行：

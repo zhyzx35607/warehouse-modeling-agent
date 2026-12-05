@@ -324,22 +324,24 @@ class Handler(SimpleHTTPRequestHandler):
                     raise
                 return self.send_json(result)
             if retention_analysis:
-                allowed = {'csv_text', 'user_column', 'timestamp_column', 'period', 'timezone_name', 'source_name'}
+                allowed = {'csv_text', 'user_column', 'signup_column', 'timestamp_column', 'period', 'timezone_name', 'source_name'}
                 required = {'csv_text', 'user_column', 'timestamp_column'}
                 if not required <= set(payload) or set(payload) - allowed:
                     raise ValueError('Provide CSV text and user and timestamp column mappings')
                 if (not isinstance(payload['csv_text'], str)
                         or not isinstance(payload['user_column'], str)
                         or not isinstance(payload['timestamp_column'], str)
+                        or ('signup_column' in payload and not isinstance(payload['signup_column'], str))
                         or not isinstance(payload.get('period', 'week'), str)
                         or not isinstance(payload.get('timezone_name', 'UTC'), str)
                         or not isinstance(payload.get('source_name', 'activity.csv'), str)):
                     raise ValueError('CSV, column mappings, period, timezone and source name must be text')
-                from warehouse_modeling_agent.cohort_retention import analyze_csv as analyze_retention_csv
+                from warehouse_modeling_agent.retention_cohorts import analyze_csv as analyze_retention_csv
                 return self.send_json(analyze_retention_csv(
                     payload['csv_text'], payload['user_column'], payload['timestamp_column'],
                     period=payload.get('period', 'week'), timezone_name=payload.get('timezone_name', 'UTC'),
                     source_name=payload.get('source_name', 'activity.csv'),
+                    signup_column=payload.get('signup_column'),
                 ))
             if conversion_funnel_request:
                 from warehouse_modeling_agent.conversion_funnels import (

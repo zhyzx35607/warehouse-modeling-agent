@@ -68,7 +68,7 @@ def main() -> None:
         bundle = "\n".join(call(f"/assets/{asset.name}", binary=True)[0].decode("utf-8") for asset in assets)
         for marker in (
             "Retention Cohorts", "Saved CSV dataset", "Customer identifier column", "Activity timestamp column",
-            "Week (Monday start)", "Timezone", "Interpreted date preview", "earliest observed activity period",
+            "Signup date", "Signup period", "Week (Monday start)", "Timezone", "Interpreted date preview",
             "Retained customers", "Retention percentage", "Not observed", "Partial", "Contributing customers",
             "Contributing source rows", "/api/demo/retention-cohorts/analyze", "Download counts",
             "Download calculation summary", "retention-matrix.csv",
@@ -86,6 +86,7 @@ def main() -> None:
             return call("/api/demo/retention-cohorts/analyze", {
                 "csv_text": csv_text,
                 "user_column": "user_id",
+                "signup_column": "signup_date",
                 "timestamp_column": "event_at",
                 "period": period,
                 "timezone_name": "UTC",
@@ -131,7 +132,7 @@ def main() -> None:
         assert cells["2024-02", 1]["observed"] is False
         assert cells["2024-02", 1]["period_status"] == "future"
         assert cells["2024-02", 1]["retained_users"] is None
-        assert "earliest observed activity" in monthly["summary"]["cohort_definition"]
+        assert "signup_date" in monthly["summary"]["cohort_definition"]
         assert "Observation cutoff" in monthly["summary_text"]
         monthly_matrix = list(csv.DictReader(io.StringIO(monthly["matrix_csv"])))
         january = next(row for row in monthly_matrix if row["cohort_period"] == "2024-01")
