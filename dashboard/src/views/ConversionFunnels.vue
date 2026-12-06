@@ -91,7 +91,7 @@
       <section class="summary-grid" aria-label="漏斗概览">
         <article class="summary-card"><span>进入漏斗</span><strong>{{ analysis.entry_users }}</strong><small>{{ analysis.steps[0]?.event }}</small></article>
         <article class="summary-card"><span>完成全部步骤</span><strong>{{ finalStep?.reached_users ?? 0 }}</strong><small>{{ formatPercent(finalStep?.overall_conversion_rate) }} 首步转化</small></article>
-        <article class="summary-card loss-card"><span>流失最多的步骤</span><strong>{{ largestDropoff?.dropoff_users ?? 0 }}</strong><small>{{ largestDropoff ? `第 ${largestDropoff.step - 1} 步 → 第 ${largestDropoff.step} 步` : '各步骤均无流失' }}</small></article>
+        <article class="summary-card loss-card"><span>流失最多的步骤</span><strong>{{ largestDropoffs[0]?.dropoff_users ?? 0 }}</strong><small>{{ largestDropoffs.length ? largestDropoffs.map(step => `第 ${step.step - 1} 步 → 第 ${step.step} 步`).join('、') : '各步骤均无流失' }}</small></article>
       </section>
 
       <section class="panel result-panel">
@@ -165,10 +165,11 @@ const canAnalyze = computed(() => Boolean(
   Number.isInteger(windowHours.value) && windowHours.value >= 1
 ))
 const finalStep = computed(() => analysis.value?.steps?.at(-1))
-const largestDropoff = computed(() => {
-  if (!analysis.value) return null
-  return analysis.value.steps.slice(1).reduce((largest, step) =>
-    step.dropoff_users > 0 && (!largest || step.dropoff_users > largest.dropoff_users) ? step : largest, null)
+const largestDropoffs = computed(() => {
+  if (!analysis.value) return []
+  const transitions = analysis.value.steps.slice(1)
+  const largest = Math.max(0, ...transitions.map(step => step.dropoff_users))
+  return largest ? transitions.filter(step => step.dropoff_users === largest) : []
 })
 
 watch(() => [
