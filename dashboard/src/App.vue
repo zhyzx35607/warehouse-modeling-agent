@@ -24,6 +24,7 @@
           <router-link to="/join-datasets" class="nav-link" active-class="nav-link-active">Join datasets</router-link>
           <router-link to="/pivot-explorer" class="nav-link" active-class="nav-link-active">Pivot explorer</router-link>
           <router-link to="/cohort-explorer" class="nav-link" active-class="nav-link-active">{{ $t('nav.cohorts') }}</router-link>
+          <router-link to="/conversion-funnels" class="nav-link" active-class="nav-link-active">Conversion Funnels</router-link>
           <router-link v-if="health?.mode !== 'offline-demo'" to="/live" class="nav-link" active-class="nav-link-active">Live</router-link>
           <router-link v-if="health?.mode !== 'offline-demo'" to="/tasks" class="nav-link" active-class="nav-link-active">
             {{ $t('nav.tasks') }}

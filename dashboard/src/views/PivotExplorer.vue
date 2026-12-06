@@ -8,7 +8,7 @@
       <div class="section-heading">
         <div>
           <h2>Choose a dataset</h2>
-          <p>Select an existing CSV dataset or start with the sales example.</p>
+          <p>Select a saved CSV dataset. Upload the sales example from Join datasets first.</p>
         </div>
         <button class="secondary" :disabled="busy" @click="loadDatasets(true)">Refresh datasets</button>
       </div>
@@ -241,7 +241,7 @@ async function loadDatasets(refresh = false) {
   loading.value = true
   error.value = ''
   try {
-    const response = await requestJson('/api/v1/pivot/datasets')
+    const response = await requestJson('/api/demo/pivot/datasets')
     datasets.value = response.datasets || []
     if (refresh) await loadViews()
   } catch (exception) {
@@ -261,7 +261,7 @@ async function selectDataset() {
   error.value = ''
   if (!id) return
   try {
-    const response = await requestJson(`/api/v1/pivot/datasets/${encodeURIComponent(id)}/columns`)
+    const response = await requestJson(`/api/demo/pivot/datasets/${encodeURIComponent(id)}/columns`)
     columns.value = response.columns || []
     if (!Array.isArray(selectedDataset.value?.columns) || !selectedDataset.value.columns.length) {
       datasets.value = datasets.value.map(dataset => dataset.id === id ? {...dataset, columns: columns.value} : dataset)
@@ -282,7 +282,7 @@ async function selectDataset() {
 async function loadViews() {
   if (!datasetId.value) return
   try {
-    const response = await requestJson(`/api/v1/pivot/views?dataset_id=${encodeURIComponent(datasetId.value)}`)
+    const response = await requestJson(`/api/demo/pivot/views?dataset_id=${encodeURIComponent(datasetId.value)}`)
     views.value = response.views || []
   } catch (exception) {
     error.value = exception.message
@@ -316,7 +316,7 @@ async function runPivot() {
   error.value = ''
   savedViewId.value = ''
   try {
-    result.value = await requestJson('/api/v1/pivot/query', {
+    result.value = await requestJson('/api/demo/pivot/query', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({dataset_id: datasetId.value, ...payloadDefinition()}),
     })
@@ -335,9 +335,9 @@ async function saveView() {
   busy.value = 'save'
   error.value = ''
   try {
-    const response = await requestJson('/api/v1/pivot/views', {
+    const response = await requestJson('/api/demo/pivot/views', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({dataset_id: datasetId.value, name: viewName.value, definition: payloadDefinition()}),
+      body: JSON.stringify({id: savedViewId.value || undefined, dataset_id: datasetId.value, name: viewName.value, definition: payloadDefinition()}),
     })
     const view = response.view || response
     savedViewId.value = view.id
@@ -356,11 +356,11 @@ async function loadSelectedView() {
   busy.value = 'load'
   error.value = ''
   try {
-    const view = await requestJson(`/api/v1/pivot/views/${encodeURIComponent(selectedViewId.value)}`)
+    const view = await requestJson(`/api/demo/pivot/views/${encodeURIComponent(selectedViewId.value)}`)
     const saved = view.view || view
     datasetId.value = saved.dataset_id
     if (!columns.value.length || selectedDataset.value?.id !== datasetId.value) {
-      const response = await requestJson(`/api/v1/pivot/datasets/${encodeURIComponent(datasetId.value)}/columns`)
+      const response = await requestJson(`/api/demo/pivot/datasets/${encodeURIComponent(datasetId.value)}/columns`)
       columns.value = response.columns || []
     }
     const values = saved.definition || {}
@@ -372,7 +372,7 @@ async function loadSelectedView() {
     presentation.value = values.presentation || 'table'
     viewName.value = saved.name || ''
     savedViewId.value = saved.id
-    result.value = await requestJson('/api/v1/pivot/query', {
+    result.value = await requestJson('/api/demo/pivot/query', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({dataset_id: datasetId.value, ...payloadDefinition()}),
     })
@@ -390,7 +390,7 @@ async function exportResult() {
   error.value = ''
   try {
     if (savedViewId.value) {
-      const response = await fetch(`/api/v1/pivot/views/${encodeURIComponent(savedViewId.value)}/export.csv`)
+      const response = await fetch(`/api/demo/pivot/views/${encodeURIComponent(savedViewId.value)}/export.csv`)
       if (!response.ok) {
         const body = await response.json().catch(() => null)
         throw new Error(body?.detail || `Export failed (HTTP ${response.status})`)

@@ -1,0 +1,9 @@
+Month,Region,Channel,Sales
+2025-01,North,Online,120
+2025-01,North,In-store,80
+2025-01,South,Online,80
+2025-01,South,In-store,100
+2025-02,North,Online,150
+2025-02,North,In-store,90
+2025-02,South,Online,90
+2025-02,South,In-store,110

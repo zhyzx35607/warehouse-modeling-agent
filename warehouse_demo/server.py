@@ -11,6 +11,7 @@ import uuid
 from .pipeline import run
 from . import history, studio
 from . import join_workbench
+from . import pivot_explorer
 from .column_lineage import ecommerce_lineage
 from .sources import COLUMNS, MAX_SOURCE_BYTES, parse_sources
 from .serialization import browser_safe
@@ -74,6 +75,33 @@ class Handler(SimpleHTTPRequestHandler):
                         content, 'text/csv; charset=utf-8', filename=metadata['name']
                     )
                 return self.send_json({'detail': 'Unknown route'}, 404)
+            if path == '/api/demo/pivot/datasets':
+                return self.send_json({'datasets': pivot_explorer.datasets(studio.data_directory(ROOT))})
+            if path.startswith('/api/demo/pivot/datasets/'):
+                parts = path[len('/api/demo/pivot/datasets/'):].split('/')
+                if len(parts) == 2 and parts[1] == 'columns':
+                    return self.send_json({
+                        'columns': pivot_explorer.columns(studio.data_directory(ROOT), parts[0])
+                    })
+                return self.send_json({'detail': 'Unknown route'}, 404)
+            if path == '/api/demo/pivot/views':
+                dataset_id = query.get('dataset_id', [''])[0]
+                return self.send_json({
+                    'views': pivot_explorer.list_views(studio.data_directory(ROOT), dataset_id)
+                })
+            if path.startswith('/api/demo/pivot/views/'):
+                parts = path[len('/api/demo/pivot/views/'):].split('/')
+                if len(parts) == 1:
+                    return self.send_json({'view': pivot_explorer.get_view(studio.data_directory(ROOT), parts[0])})
+                if len(parts) == 2 and parts[1] == 'export.csv':
+                    data = pivot_explorer.export_csv(studio.data_directory(ROOT), parts[0])
+                    return self.send_bytes(data, 'text/csv; charset=utf-8', filename='pivot-result.csv')
+                return self.send_json({'detail': 'Unknown route'}, 404)
+            if path == '/api/demo/conversion-funnels/definitions':
+                from warehouse_modeling_agent.conversion_funnels.storage import list_definitions
+                return self.send_json({'definitions': list_definitions(studio.data_directory(ROOT))})
+            if path.startswith('/api/demo/conversion-funnels/'):
+                return self.send_json({'detail': 'Conversion funnel requests must use POST'}, 405)
             if path.startswith('/api/demo/revenue-drivers/'):
                 return self.send_json({'detail': 'Revenue driver requests must use POST'}, 405)
             if path.startswith('/api/demo/customer-segments/'):
@@ -122,18 +150,20 @@ class Handler(SimpleHTTPRequestHandler):
             size = int(self.headers.get('Content-Length', '0'))
             version_two = path in {'/api/demo/v2/profile', '/api/demo/v2/compile', '/api/demo/v2/scd2'}
             join_workbench_request = path.startswith('/api/demo/join/')
+            pivot_explorer_request = path.startswith('/api/demo/pivot/')
             revenue_drivers = path.startswith('/api/demo/revenue-drivers/')
             inventory_analysis = path == '/api/demo/inventory-planner/analyze'
             customer_segments = path.startswith('/api/demo/customer-segments/')
             conversion_funnels = path.startswith('/api/demo/conversion-funnels/')
             cohort_analysis = path == '/api/demo/cohorts/analyze'
             retention_analysis = path == '/api/demo/retention-cohorts/analyze'
+            conversion_funnel_request = path.startswith('/api/demo/conversion-funnels/')
             revenue_analysis = path.startswith('/api/demo/revenue-drivers/')
             maximum = (
                 studio.MAX_REQUEST
                 if version_two or inventory_analysis or customer_segments or conversion_funnels or cohort_analysis or retention_analysis or revenue_analysis
                 else MAX_SOURCE_BYTES * 2 + 65536 if path == '/api/demo/join/datasets'
-                else 65536 if join_workbench_request
+                else 65536 if join_workbench_request or pivot_explorer_request
                 else MAX_SOURCE_BYTES * 2 if path == '/api/demo/import' else 4096
             )
             if not 0 <= size <= maximum:
@@ -154,6 +184,12 @@ class Handler(SimpleHTTPRequestHandler):
                 if path == '/api/demo/join/save':
                     return self.send_json(join_workbench.save_join(data_directory, payload))
                 return self.send_json({'detail': 'Unknown join workbench route'}, 404)
+            if pivot_explorer_request:
+                if path == '/api/demo/pivot/query':
+                    return self.send_json(pivot_explorer.query(studio.data_directory(ROOT), payload))
+                if path == '/api/demo/pivot/views':
+                    return self.send_json({'view': pivot_explorer.save_view(studio.data_directory(ROOT), payload)})
+                return self.send_json({'detail': 'Unknown pivot route'}, 404)
             if revenue_drivers:
                 csv_text = payload.get('csv')
                 if not isinstance(csv_text, str) or len(csv_text.encode('utf-8')) > MAX_SOURCE_BYTES:
@@ -347,23 +383,79 @@ class Handler(SimpleHTTPRequestHandler):
                     raise
                 return self.send_json(result)
             if retention_analysis:
-                allowed = {'csv_text', 'user_column', 'timestamp_column', 'period', 'timezone_name', 'source_name'}
+                allowed = {'csv_text', 'user_column', 'signup_column', 'timestamp_column', 'period', 'timezone_name', 'source_name'}
                 required = {'csv_text', 'user_column', 'timestamp_column'}
                 if not required <= set(payload) or set(payload) - allowed:
                     raise ValueError('Provide CSV text and user and timestamp column mappings')
                 if (not isinstance(payload['csv_text'], str)
                         or not isinstance(payload['user_column'], str)
                         or not isinstance(payload['timestamp_column'], str)
+                        or ('signup_column' in payload and not isinstance(payload['signup_column'], str))
                         or not isinstance(payload.get('period', 'week'), str)
                         or not isinstance(payload.get('timezone_name', 'UTC'), str)
                         or not isinstance(payload.get('source_name', 'activity.csv'), str)):
                     raise ValueError('CSV, column mappings, period, timezone and source name must be text')
-                from warehouse_modeling_agent.cohort_retention import analyze_csv as analyze_retention_csv
+                from warehouse_modeling_agent.retention_cohorts import analyze_csv as analyze_retention_csv
                 return self.send_json(analyze_retention_csv(
                     payload['csv_text'], payload['user_column'], payload['timestamp_column'],
                     period=payload.get('period', 'week'), timezone_name=payload.get('timezone_name', 'UTC'),
                     source_name=payload.get('source_name', 'activity.csv'),
+                    signup_column=payload.get('signup_column'),
                 ))
+            if conversion_funnel_request:
+                from warehouse_modeling_agent.conversion_funnels import (
+                    analyze_funnel, export_counts_csv, export_journey_csv, preview_csv as preview_funnel_csv,
+                )
+                from warehouse_modeling_agent.conversion_funnels.storage import save_definition
+
+                if path == '/api/demo/conversion-funnels/definitions':
+                    if set(payload) != {'name', 'definition'}:
+                        raise ValueError('Provide a funnel name and definition')
+                    return self.send_json({
+                        'saved': save_definition(studio.data_directory(ROOT), payload['name'], payload['definition'])
+                    })
+
+                action = path.removeprefix('/api/demo/conversion-funnels/')
+                if action == 'preview':
+                    if set(payload) != {'csv_text'} or not isinstance(payload['csv_text'], str):
+                        raise ValueError('Provide CSV text to preview')
+                    if len(payload['csv_text'].encode('utf-8')) > MAX_SOURCE_BYTES:
+                        raise ValueError('CSV must be UTF-8 text no larger than 4 MiB')
+                    return self.send_json(preview_funnel_csv(payload['csv_text']))
+                allowed = {
+                    'csv_text', 'user_column', 'event_column', 'timestamp_column', 'steps',
+                    'start_date', 'end_date', 'completion_window_days', 'source_name',
+                }
+                required = {'csv_text', 'user_column', 'event_column', 'timestamp_column', 'steps', 'start_date', 'end_date'}
+                export_fields = {'export/counts', 'export/journeys'}
+                expected_fields = allowed | ({'step_number', 'journey_type'} if action == 'export/journeys' else set())
+                if action not in {'analyze', *export_fields} or not required <= set(payload) or set(payload) - expected_fields:
+                    raise ValueError('Provide CSV text, column mappings, ordered steps and an observation date range')
+                if (not isinstance(payload['csv_text'], str)
+                        or not all(isinstance(payload[key], str) for key in ('user_column', 'event_column', 'timestamp_column', 'start_date', 'end_date'))
+                        or not isinstance(payload['steps'], list)
+                        or not all(isinstance(step, str) for step in payload['steps'])
+                        or not isinstance(payload.get('source_name', 'upload.csv'), str)):
+                    raise ValueError('CSV, column mappings, steps, dates and source name must be text')
+                csv_text = payload['csv_text']
+                if len(csv_text.encode('utf-8')) > MAX_SOURCE_BYTES:
+                    raise ValueError('CSV must be UTF-8 text no larger than 4 MiB')
+                window = payload.get('completion_window_days')
+                if window is not None and type(window) is not int:
+                    raise ValueError('Completion window must be a whole number of days or empty')
+                result = analyze_funnel(
+                    csv_text, payload['user_column'], payload['event_column'], payload['timestamp_column'],
+                    payload['steps'], payload['start_date'], payload['end_date'], window,
+                    source_name=payload.get('source_name', 'upload.csv'),
+                )
+                if action == 'analyze':
+                    return self.send_json(result)
+                if action == 'export/counts':
+                    return self.send_bytes(export_counts_csv(result).encode('utf-8'), 'text/csv; charset=utf-8', filename='conversion-funnel-counts.csv')
+                if not isinstance(payload.get('step_number'), int) or not isinstance(payload.get('journey_type'), str):
+                    raise ValueError('Choose a funnel step and converted or dropped-off users')
+                content = export_journey_csv(result, payload['step_number'], payload['journey_type'])
+                return self.send_bytes(content.encode('utf-8'), 'text/csv; charset=utf-8', filename='conversion-funnel-journeys.csv')
             if revenue_analysis:
                 action = path.removeprefix('/api/demo/revenue-drivers/')
                 if action not in {'preview', 'analyze', 'export/csv', 'export/html'}:

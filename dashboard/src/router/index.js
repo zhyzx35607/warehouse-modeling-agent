@@ -10,6 +10,7 @@ const routes = [
   { path: '/customer-segments', name: 'CustomerSegments', component: () => import('../views/CustomerSegments.vue') },
   { path: '/conversion-funnels', name: 'ConversionFunnels', component: () => import('../views/ConversionFunnels.vue') },
   { path: '/cohort-explorer', name: 'CohortExplorer', component: () => import('../views/CohortExplorer.vue') },
+  { path: '/conversion-funnels', name: 'ConversionFunnels', component: () => import('../views/ConversionFunnels.vue') },
   { path: '/live', name: 'LiveHome', component: () => import('../views/Home.vue') },
   {
     path: '/',
