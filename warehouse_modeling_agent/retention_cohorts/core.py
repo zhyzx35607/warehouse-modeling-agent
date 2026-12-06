@@ -61,22 +61,28 @@ def _time_key(value: datetime) -> float:
 
 def _period_start(value: datetime, period: str) -> date:
     day = value.date()
+    if period == "day":
+        return day
     if period == "week":
         return day - timedelta(days=day.weekday())
     return date(day.year, day.month, 1)
 
 
 def _period_label(value: date, period: str) -> str:
-    return value.isoformat() if period == "week" else value.strftime("%Y-%m")
+    return value.strftime("%Y-%m") if period == "month" else value.isoformat()
 
 
 def _period_age(start: date, end: date, period: str) -> int:
+    if period == "day":
+        return (end - start).days
     if period == "week":
         return (end - start).days // 7
     return (end.year - start.year) * 12 + end.month - start.month
 
 
 def _period_at(start: date, age: int, period: str) -> date:
+    if period == "day":
+        return start + timedelta(days=age)
     if period == "week":
         return start + timedelta(weeks=age)
     index = start.year * 12 + start.month - 1 + age
@@ -87,30 +93,64 @@ def summarize(result: dict[str, Any]) -> dict[str, Any]:
     """Return the definition and observation bounds for an analysis."""
     timezone_name = result["timezone_name"]
     signup_column = result.get("signup_column")
-    cohort_definition = (
-        f"Each customer's cohort is the calendar period containing their signup timestamp in "
-        f"the {signup_column!r} column, interpreted in {timezone_name}."
-        if signup_column else
-        "Each customer's cohort is the calendar period containing their earliest observed "
-        f"activity timestamp in this file, interpreted in {timezone_name}."
-    )
-    return {
+    new_user_event = result.get("new_user_event")
+    if new_user_event is not None:
+        cohort_definition = (
+            f"每位用户首次发生事件字段 {result['event_column']!r}={new_user_event!r} 的日期所属周期，"
+            f"时间按 {timezone_name} 解释。"
+        )
+        retained_definition = (
+            f"每位用户在新增事件之后，每个周期内至少发生一次 {result['return_event']!r} 回访事件时计数一次。"
+        )
+    else:
+        cohort_definition = (
+            f"Each customer's cohort is the calendar period containing their signup timestamp in "
+            f"the {signup_column!r} column, interpreted in {timezone_name}."
+            if signup_column else
+            "Each customer's cohort is the calendar period containing their earliest observed "
+            f"activity timestamp in this file, interpreted in {timezone_name}."
+        )
+        retained_definition = "A customer is counted once in a period when they have one or more activity rows in that period."
+    summary = {
         "source_name": result["source_name"],
         "period": result["period"],
         "period_label": result["period_label"],
         "timezone_name": timezone_name,
         "cohort_definition": cohort_definition,
         "signup_column": signup_column,
-        "retained_user_definition": "A customer is counted once in a period when they have one or more activity rows in that period.",
+        "retained_user_definition": retained_definition,
         "user_count": result["user_count"],
         "cohort_count": len(result["cohort_periods"]),
         "cutoff": result["cutoff"],
         "cutoff_period": result["cutoff_period"],
         "source_row_count": result["source_row_count"],
     }
+    if new_user_event is not None:
+        summary.update({
+            "event_column": result["event_column"],
+            "new_user_event": new_user_event,
+            "return_event": result["return_event"],
+        })
+    return summary
 
 
 def _summary_text(summary: dict[str, Any]) -> str:
+    if summary.get("new_user_event") is not None:
+        period_label = "每日" if summary["period"] == "day" else "每周（周一开始）"
+        return "\n".join([
+            "留存队列计算说明",
+            f"数据文件：{summary['source_name']}",
+            f"新增用户事件：{summary['new_user_event']}（字段 {summary['event_column']}）",
+            f"回访事件：{summary['return_event']}",
+            f"队列规则：每位用户首次发生新增用户事件的日期所属{period_label}队列",
+            f"回访口径：每位用户在每个观察期内最多计数一次",
+            f"时区：{summary['timezone_name']}",
+            f"用户数：{summary['user_count']}",
+            f"队列数：{summary['cohort_count']}",
+            f"观察截止：{summary['cutoff']}（{summary['cutoff_period']}）",
+            f"事件明细行数：{summary['source_row_count']}",
+            "观察截止期之后的单元格尚未到期；截止期为部分观察期。",
+        ])
     return "\n".join([
         "Retention cohort calculation",
         f"Source: {summary['source_name']}",
@@ -166,6 +206,98 @@ def export_summary_csv(result: dict[str, Any]) -> str:
     return output.getvalue()
 
 
+def _sql_identifier(value: str) -> str:
+    return '"' + value.replace('"', '""') + '"'
+
+
+def _sql_literal(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _retention_sql(
+    user_column: str,
+    timestamp_column: str,
+    event_column: str,
+    new_user_event: str,
+    return_event: str,
+    period: str,
+    timezone_name: str,
+) -> str:
+    """Render the DuckDB query that corresponds to the event-based cohort calculation."""
+    grain = "day" if period == "day" else "week"
+    interval = "day" if period == "day" else "week"
+    user = _sql_identifier(user_column)
+    timestamp = _sql_identifier(timestamp_column)
+    event = _sql_identifier(event_column)
+    zone = _sql_literal(timezone_name)
+    has_offset = "regexp_matches(CAST(" + timestamp + " AS VARCHAR), '([Zz]|[+-][0-9]{2}(:?[0-9]{2})?)$')"
+    local_timestamp = (
+        "TIMEZONE(" + zone + ", CASE WHEN " + has_offset
+        + " THEN CAST(" + timestamp + " AS TIMESTAMPTZ)"
+        + " ELSE CAST(" + timestamp + " AS TIMESTAMP) AT TIME ZONE " + zone + " END)"
+    )
+    new_event = _sql_literal(new_user_event)
+    returning_event = _sql_literal(return_event)
+    age_unit = _sql_literal(grain)
+    return f"""-- 以 activity_csv 表示已导入的 CSV；按所选时区解释无时区时间，并将带偏移时间换算到该时区。
+WITH source_events AS (
+    SELECT CAST({user} AS VARCHAR) AS user_id,
+           {local_timestamp} AS event_at,
+           CAST({event} AS VARCHAR) AS event_type
+    FROM activity_csv
+), first_new_event AS (
+    SELECT user_id, MIN(event_at) AS cohort_at
+    FROM source_events
+    WHERE event_type = {new_event}
+    GROUP BY user_id
+), cohort_users AS (
+    SELECT user_id, cohort_at,
+           DATE_TRUNC('{grain}', cohort_at) AS cohort_period
+    FROM first_new_event
+), cohort_sizes AS (
+    SELECT cohort_period, COUNT(DISTINCT user_id) AS cohort_size
+    FROM cohort_users
+    GROUP BY cohort_period
+), cutoff AS (
+    SELECT DATE_TRUNC('{grain}', MAX(event_at)) AS cutoff_period
+    FROM source_events
+), max_age AS (
+    SELECT COALESCE(DATE_DIFF({age_unit}, MIN(cohort_period), cutoff_period), 0) AS age_period
+    FROM cohort_sizes CROSS JOIN cutoff
+    GROUP BY cutoff_period
+), period_grid AS (
+    SELECT s.cohort_period, ages.age_period,
+           s.cohort_period + ages.age_period * INTERVAL '1 {interval}' AS activity_period,
+           s.cohort_size
+    FROM cohort_sizes AS s
+    CROSS JOIN max_age AS m
+    CROSS JOIN generate_series(0, m.age_period) AS ages(age_period)
+), return_counts AS (
+    SELECT c.cohort_period,
+           DATE_DIFF({age_unit}, c.cohort_period, DATE_TRUNC('{grain}', e.event_at)) AS age_period,
+           COUNT(DISTINCT c.user_id) AS retained_users
+    FROM cohort_users AS c
+    JOIN source_events AS e
+      ON e.user_id = c.user_id
+     AND e.event_type = {returning_event}
+     AND e.event_at > c.cohort_at
+    GROUP BY c.cohort_period, age_period
+)
+SELECT g.cohort_period, g.age_period, g.cohort_size,
+       CASE WHEN g.activity_period > c.cutoff_period THEN NULL
+            ELSE COALESCE(r.retained_users, 0) END AS retained_users,
+       CASE WHEN g.activity_period > c.cutoff_period THEN NULL
+            ELSE COALESCE(r.retained_users, 0)::DOUBLE / g.cohort_size END AS retention_rate,
+       CASE WHEN g.activity_period > c.cutoff_period THEN '尚未到期'
+            WHEN g.activity_period < c.cutoff_period THEN '已完成'
+            ELSE '观察中' END AS period_status
+FROM period_grid AS g
+CROSS JOIN cutoff AS c
+LEFT JOIN return_counts AS r
+  ON r.cohort_period = g.cohort_period AND r.age_period = g.age_period
+ORDER BY g.cohort_period, g.age_period;"""
+
+
 def analyze_csv(
     csv_text: str,
     user_column: str,
@@ -174,9 +306,14 @@ def analyze_csv(
     source_name: str = "activity.csv",
     timezone_name: str = "UTC",
     signup_column: str | None = None,
+    event_column: str | None = None,
+    new_user_event: str | None = None,
+    return_event: str | None = None,
 ) -> dict[str, Any]:
     """Build a long-form retention grid from an activity CSV.
 
+    If event mappings are provided, the earliest ``new_user_event`` per customer
+    defines their cohort and distinct ``return_event`` users populate each period.
     If ``signup_column`` is provided, its calendar period defines each customer's
     cohort and ``timestamp_column`` supplies their activity timestamps. Signup
     values must map a customer to one consistent period, and no activity can
@@ -187,8 +324,24 @@ def analyze_csv(
     values are interpreted there. CSV source row numbers count from the first
     data row as row 2.
     """
-    if period not in {"week", "month"}:
-        raise ValueError("Period must be 'week' or 'month'")
+    if period not in {"day", "week", "month"}:
+        raise ValueError("Period must be 'day', 'week', or 'month'")
+    event_mode = any(value is not None for value in (event_column, new_user_event, return_event))
+    if event_mode:
+        if period not in {"day", "week"}:
+            raise ValueError("事件留存仅支持日粒度或周粒度")
+        if not all(value is not None for value in (event_column, new_user_event, return_event)):
+            raise ValueError("请选择事件类型字段、新增用户事件和回访事件")
+        if signup_column is not None:
+            raise ValueError("请使用事件类型生成队列，不要同时指定注册时间字段")
+        if not isinstance(new_user_event, str) or not new_user_event.strip():
+            raise ValueError("请选择新增用户事件")
+        if not isinstance(return_event, str) or not return_event.strip():
+            raise ValueError("请选择回访事件")
+        new_user_event = new_user_event.strip()
+        return_event = return_event.strip()
+        if new_user_event == return_event:
+            raise ValueError("新增用户事件和回访事件必须选择不同的事件类型")
     if not isinstance(timezone_name, str) or not timezone_name.strip():
         raise ValueError("Choose an IANA timezone such as UTC or America/Los_Angeles")
     timezone_name = timezone_name.strip()
@@ -204,6 +357,11 @@ def analyze_csv(
         raise ValueError(f"Unknown timestamp column: {timestamp_column}")
     if user_column == timestamp_column:
         raise ValueError("User and timestamp columns must be different")
+    if event_mode:
+        if event_column not in columns:
+            raise ValueError(f"找不到事件类型字段：{event_column}")
+        if event_column in {user_column, timestamp_column}:
+            raise ValueError("用户标识、事件时间和事件类型必须映射到不同字段")
     if signup_column is not None:
         if signup_column not in columns:
             raise ValueError(f"Unknown signup column: {signup_column}")
@@ -246,6 +404,7 @@ def analyze_csv(
             "signup_period": signup_start,
             "row_number": row_number,
             "record": record,
+            "event_type": record[event_column].strip() if event_mode else None,
         }
         activities.append(activity)
         if len(date_preview) < 12:
@@ -262,6 +421,8 @@ def analyze_csv(
                     "interpreted_signup_timestamp": signup_timestamp.isoformat(),
                     "cohort_period": _period_label(signup_start, period),
                 })
+            if event_mode:
+                preview_row["event_type"] = activity["event_type"]
             date_preview.append(preview_row)
         key = _time_key(timestamp)
         if latest is None or key > latest[0]:
@@ -269,19 +430,45 @@ def analyze_csv(
 
     assert latest is not None
     cohort_start: dict[str, date] = {}
+    cohort_timestamp: dict[str, datetime] = {}
     cohort_users: dict[date, set[str]] = {}
     period_user_rows: dict[tuple[str, date], list[int]] = {}
     records_by_row: dict[int, dict[str, str]] = {}
-    for activity in activities:
-        user = activity["user_id"]
-        start = activity["period_start"]
-        candidate_cohort = activity["signup_period"] or start
-        if signup_column:
-            cohort_start[user] = candidate_cohort
-        else:
-            cohort_start[user] = min(start, cohort_start.get(user, start))
-        period_user_rows.setdefault((user, start), []).append(activity["row_number"])
-        records_by_row[activity["row_number"]] = activity["record"]
+    if event_mode:
+        for activity in activities:
+            if activity["event_type"] != new_user_event:
+                continue
+            user = activity["user_id"]
+            current = cohort_timestamp.get(user)
+            if current is None or _time_key(activity["timestamp"]) < _time_key(current):
+                cohort_timestamp[user] = activity["timestamp"]
+        if not cohort_timestamp:
+            raise ValueError(f"没有用户发生所选新增用户事件：{new_user_event}")
+        if not any(activity["event_type"] == return_event for activity in activities):
+            raise ValueError(f"没有明细行包含所选回访事件：{return_event}")
+        for user, timestamp in cohort_timestamp.items():
+            cohort_start[user] = _period_start(timestamp, period)
+        for activity in activities:
+            user = activity["user_id"]
+            if user not in cohort_timestamp:
+                continue
+            if activity["event_type"] != return_event:
+                continue
+            if _time_key(activity["timestamp"]) <= _time_key(cohort_timestamp[user]):
+                continue
+            period_user_rows.setdefault((user, activity["period_start"]), []).append(activity["row_number"])
+            records_by_row[activity["row_number"]] = activity["record"]
+    else:
+        for activity in activities:
+            user = activity["user_id"]
+            start = activity["period_start"]
+            candidate_cohort = activity["signup_period"] or start
+            if signup_column:
+                cohort_start[user] = candidate_cohort
+            else:
+                cohort_start[user] = min(start, cohort_start.get(user, start))
+            period_user_rows.setdefault((user, start), []).append(activity["row_number"])
+            records_by_row[activity["row_number"]] = activity["record"]
     for user, start in cohort_start.items():
         cohort_users.setdefault(start, set()).add(user)
 
@@ -336,7 +523,7 @@ def analyze_csv(
         "timestamp_column": timestamp_column,
         "signup_column": signup_column,
         "period": period,
-        "period_label": "Weekly (Monday start)" if period == "week" else "Monthly",
+        "period_label": "Daily" if period == "day" else "Weekly (Monday start)" if period == "week" else "Monthly",
         "timezone_name": timezone_name,
         "user_count": len(cohort_start),
         "cutoff": latest[1].isoformat(),
@@ -344,8 +531,16 @@ def analyze_csv(
         "cutoff_period": _period_label(cutoff_start, period),
         "cohort_periods": [_period_label(start, period) for start in starts],
         "source_row_count": len(activities),
+        "event_column": event_column,
+        "new_user_event": new_user_event,
+        "return_event": return_event,
         "rows": rows,
     }
+    if event_mode:
+        result["sql"] = _retention_sql(
+            user_column, timestamp_column, event_column, new_user_event,
+            return_event, period, timezone_name,
+        )
     result["matrix_csv"] = export_matrix_csv(result)
     result["csv"] = result["matrix_csv"]
     result["summary"] = summarize(result)

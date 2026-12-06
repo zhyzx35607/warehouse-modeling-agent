@@ -37,7 +37,7 @@ def test_distinct_weekly_returners_and_source_row_drillthrough():
     assert (first["cohort_size"], first["retained_users"], first["retention_rate"]) == (2, 2, 1.0)
     week_one = _cell(result, "2024-01-01", 1)
     assert week_one["retained_users"] == 2  # repeated activity still counts each customer once
-    assert week_one["source_rows"] == [4, 6]
+    assert week_one["source_rows"] == [4, 6, 14]
     assert week_one["source_row_details"][0] == {
         "row_number": 4,
         "values": {
@@ -127,3 +127,98 @@ def test_invalid_timezone_mapping_and_timestamps_are_clear():
     )
     with pytest.raises(ValueError, match="signup period that conflicts"):
         analyze_csv(conflicting_signups, "user", "activity", signup_column="signup")
+
+
+def test_event_retention_uses_first_acquisition_distinct_returns_and_unmatured_days():
+    source = (
+        "user,at,event\n"
+        "alice,2025-01-02T08:00:00,signup\n"
+        "alice,2025-01-01T08:00:00,signup\n"
+        "alice,2025-01-01T09:00:00,return\n"
+        "alice,2025-01-02T09:00:00,return\n"
+        "alice,2025-01-02T09:00:00,return\n"
+        "bob,2025-01-01T23:00:00,return\n"
+        "bob,2025-01-02T08:00:00,signup\n"
+        "bob,2025-01-02T09:00:00,return\n"
+        "carol,2025-01-01,return\n"
+        "dave,2025-01-05,signup\n"
+    )
+    result = analyze_csv(
+        source, "user", "at", "day", event_column="event",
+        new_user_event="signup", return_event="return",
+    )
+    jan1_age0 = _cell(result, "2025-01-01", 0)
+    jan1_age1 = _cell(result, "2025-01-01", 1)
+    jan2_age0 = _cell(result, "2025-01-02", 0)
+    jan5_age0 = _cell(result, "2025-01-05", 0)
+    assert result["user_count"] == 3  # Carol has no acquisition event.
+    assert (jan1_age0["cohort_size"], jan1_age0["retained_users"]) == (1, 1)
+    assert jan1_age1["retained_users"] == 1  # Alice's duplicate return is de-duplicated.
+    assert jan1_age1["source_rows"] == [5, 6]  # Both rows are drillable even though one user is counted.
+    assert (jan2_age0["cohort_size"], jan2_age0["retained_users"]) == (1, 1)
+    assert jan5_age0["cohort_size"] == 1 and jan5_age0["retained_users"] == 0
+    assert jan5_age0["retention_rate"] == 0
+    future = _cell(result, "2025-01-05", 1)
+    assert future["period_status"] == "future" and future["retained_users"] is None
+    exported = list(csv.DictReader(StringIO(result["matrix_csv"])))
+    dave = next(row for row in exported if row["cohort_period"] == "2025-01-05")
+    assert dave["cohort_size"] == "1" and dave["period_0_users"] == "0"
+    assert dave["period_0_retention_pct"] == "0.0" and dave["period_1_users"] == ""
+    assert "event_type = 'signup'" in result["sql"]
+    assert "event_type = 'return'" in result["sql"]
+    assert "COUNT(DISTINCT c.user_id)" in result["sql"]
+    assert "尚未到期" in result["sql"]
+    assert "新增用户事件：signup" in result["summary_text"]
+
+
+def test_event_retention_weekly_counts_selected_return_events_only():
+    source = (
+        "user,at,event\n"
+        "alice,2025-01-06,signup\n"
+        "alice,2025-01-07,return\n"
+        "alice,2025-01-08,return\n"
+        "alice,2025-01-13,return\n"
+        "bob,2025-01-06,signup\n"
+        "bob,2025-01-08,return\n"
+        "bob,2025-01-08,view\n"
+        "carol,2025-01-20,signup\n"
+    )
+    result = analyze_csv(
+        source, "user", "at", "week", event_column="event",
+        new_user_event="signup", return_event="return",
+    )
+    first_week = _cell(result, "2025-01-06", 0)
+    second_week = _cell(result, "2025-01-06", 1)
+    assert (first_week["cohort_size"], first_week["retained_users"]) == (2, 2)
+    assert second_week["retained_users"] == 1
+    assert second_week["retention_rate"] == 0.5
+    assert second_week["source_rows"] == [5]
+    assert _cell(result, "2025-01-20", 1)["period_status"] == "future"
+    with pytest.raises(ValueError, match="必须选择不同"):
+        analyze_csv(
+            source, "user", "at", "week", event_column="event",
+            new_user_event="signup", return_event="signup",
+        )
+
+
+def test_displayed_duckdb_sql_matches_daily_and_weekly_event_grids():
+    import duckdb
+
+    with duckdb.connect() as connection:
+        connection.register("activity_csv", connection.read_csv(str(EXAMPLE.resolve())))
+        for period in ("day", "week"):
+            result = analyze_csv(
+                EXAMPLE.read_text(), "user_id", "event_at", period,
+                event_column="event", new_user_event="signup", return_event="open",
+            )
+            sql_rows = connection.execute(result["sql"]).fetchall()
+            sql_grid = {
+                (cohort_period.date().isoformat(), age_period): (size, users, rate)
+                for cohort_period, age_period, size, users, rate, _ in sql_rows
+            }
+            assert len(sql_grid) == len(result["rows"])
+            for row in result["rows"]:
+                key = (row["cohort_period"], row["age_period"])
+                assert sql_grid[key] == (
+                    row["cohort_size"], row["retained_users"], row["retention_rate"]
+                )

@@ -38,6 +38,7 @@ def main() -> None:
 
     source = ROOT / "examples" / "retention_cohorts" / "activity.csv"
     csv_text = source.read_text(encoding="utf-8")
+    analysis_csv_text = csv_text
     server = ThreadingHTTPServer(("127.0.0.1", 0), module.Handler)
     worker = threading.Thread(target=server.serve_forever, daemon=True)
     worker.start()
@@ -67,11 +68,10 @@ def main() -> None:
         assert assets, "Built dashboard has no JavaScript entry asset"
         bundle = "\n".join(call(f"/assets/{asset.name}", binary=True)[0].decode("utf-8") for asset in assets)
         for marker in (
-            "Retention Cohorts", "Saved CSV dataset", "Customer identifier column", "Activity timestamp column",
-            "Signup date", "Signup period", "Week (Monday start)", "Timezone", "Interpreted date preview",
-            "Retained customers", "Retention percentage", "Not observed", "Partial", "Contributing customers",
-            "Contributing source rows", "/api/demo/retention-cohorts/analyze", "Download counts",
-            "Download calculation summary", "retention-matrix.csv",
+            "用户留存队列", "已导入的 CSV 数据", "用户标识字段", "事件时间字段", "事件类型字段",
+            "新增用户事件", "回访事件", "按日", "按周（周一开始）", "时间解释预览",
+            "队列人数（分母）", "尚未到期", "进行中", "查看本次计算 SQL", "下载计算 SQL",
+            "下载人数与留存率 CSV", "/api/demo/retention-cohorts/analyze", "用户留存队列.csv",
         ):
             assert marker in bundle, f"Dashboard bundle is missing {marker!r}"
 
@@ -84,10 +84,12 @@ def main() -> None:
 
         def analyze(period: str) -> dict:
             return call("/api/demo/retention-cohorts/analyze", {
-                "csv_text": csv_text,
+                "csv_text": analysis_csv_text,
                 "user_column": "user_id",
-                "signup_column": "signup_date",
                 "timestamp_column": "event_at",
+                "event_column": "event",
+                "new_user_event": "signup",
+                "return_event": "open",
                 "period": period,
                 "timezone_name": "UTC",
                 "source_name": source.name,
@@ -97,52 +99,50 @@ def main() -> None:
         assert weekly["user_count"] == 5
         assert weekly["timezone_name"] == "UTC"
         assert weekly["cutoff"] == "2024-02-12T14:00:00+00:00"
+        assert weekly["new_user_event"] == "signup" and weekly["return_event"] == "open"
         assert weekly["date_preview"][0]["period"] == "2024-01-01"
-        boundary = weekly["date_preview"][-1]
-        assert boundary["original_timestamp"] == "2024-02-01T00:30:00+02:00"
+        boundary = next(row for row in weekly["date_preview"] if row["original_timestamp"] == "2024-02-01T00:30:00+02:00")
         assert boundary["interpreted_timestamp"] == "2024-01-31T22:30:00+00:00"
         assert boundary["period"] == "2024-01-29"
-        week_boundary = weekly["date_preview"][-2]
+        week_boundary = next(row for row in weekly["date_preview"] if row["original_timestamp"] == "2024-01-08T00:30:00+02:00")
         assert week_boundary["interpreted_timestamp"] == "2024-01-07T22:30:00+00:00"
         assert week_boundary["period"] == "2024-01-01"
         cells = {(row["cohort_period"], row["age_period"]): row for row in weekly["rows"]}
         assert (cells["2024-01-01", 0]["cohort_size"], cells["2024-01-01", 0]["retained_users"]) == (2, 2)
+        assert cells["2024-01-01", 0]["users"] == ["alice", "bob"]
+        assert cells["2024-01-01", 0]["retention_rate"] == 1.0
         assert cells["2024-01-01", 1]["users"] == ["alice", "bob"]
-        assert cells["2024-01-01", 1]["source_rows"] == [4, 6]
-        assert cells["2024-01-01", 1]["source_row_details"][0]["values"]["event"] == "open"
-        assert (cells["2024-01-29", 0]["cohort_size"], cells["2024-01-29", 0]["retained_users"]) == (2, 2)
-        assert cells["2024-01-29", 1]["retained_users"] == 0
+        assert cells["2024-01-01", 1]["retained_users"] == 2  # Alice's repeated event still counts once
+        assert len(cells["2024-01-01", 1]["source_rows"]) == 3
+        assert cells["2024-01-01", 1]["retention_rate"] == 1.0
+        assert (cells["2024-01-29", 0]["cohort_size"], cells["2024-01-29", 0]["retained_users"]) == (2, 0)
         assert cells["2024-01-29", 2]["period_status"] == "incomplete"
         assert cells["2024-01-15", 5]["observed"] is False
         assert cells["2024-01-15", 5]["retained_users"] is None
+        assert all(token in weekly["sql"] for token in ("user_id", "event_at", "event", "signup", "open"))
         weekly_matrix = list(csv.DictReader(io.StringIO(weekly["matrix_csv"])))
         january = next(row for row in weekly_matrix if row["cohort_period"] == "2024-01-01")
         assert january["period_0_users"] == "2" and january["period_1_users"] == "2"
         assert january["period_0_retention_pct"] == "100.0"
+        assert january["cohort_size"] == "2"
         assert january["period_1_status"] == "complete"
 
-        monthly = analyze("month")
-        cells = {(row["cohort_period"], row["age_period"]): row for row in monthly["rows"]}
-        assert (cells["2024-01", 0]["cohort_size"], cells["2024-01", 0]["retained_users"]) == (4, 4)
-        assert cells["2024-01", 1]["retained_users"] == 3
-        assert cells["2024-01", 1]["retention_rate"] == 0.75
-        assert cells["2024-02", 0]["observed"] is True
-        assert cells["2024-02", 0]["period_status"] == "incomplete"
-        assert cells["2024-02", 0]["retained_users"] == 1
-        assert cells["2024-02", 1]["observed"] is False
-        assert cells["2024-02", 1]["period_status"] == "future"
-        assert cells["2024-02", 1]["retained_users"] is None
-        assert "signup_date" in monthly["summary"]["cohort_definition"]
-        assert "Observation cutoff" in monthly["summary_text"]
-        monthly_matrix = list(csv.DictReader(io.StringIO(monthly["matrix_csv"])))
-        january = next(row for row in monthly_matrix if row["cohort_period"] == "2024-01")
-        february = next(row for row in monthly_matrix if row["cohort_period"] == "2024-02")
-        assert january["cohort_size"] == "4" and january["period_1_users"] == "3"
-        assert january["period_1_status"] == "incomplete"
-        assert february["period_0_users"] == "1" and february["period_0_status"] == "incomplete"
-        assert february["period_1_users"] == "" and february["period_1_status"] == "future"
+        daily = analyze("day")
+        cells = {(row["cohort_period"], row["age_period"]): row for row in daily["rows"]}
+        assert (cells["2024-01-01", 7]["cohort_size"], cells["2024-01-01", 7]["retained_users"]) == (1, 1)
+        assert (cells["2024-01-07", 1]["cohort_size"], cells["2024-01-07", 1]["retained_users"]) == (1, 1)
+        assert cells["2024-01-07", 1]["retention_rate"] == 1.0
+        assert cells["2024-01-07", 37]["observed"] is False
+        assert cells["2024-01-07", 37]["retained_users"] is None
+        daily_matrix = list(csv.DictReader(io.StringIO(daily["matrix_csv"])))
+        jan7 = next(row for row in daily_matrix if row["cohort_period"] == "2024-01-07")
+        assert jan7["cohort_size"] == "1" and jan7["period_1_users"] == "1"
+        assert jan7["period_1_retention_pct"] == "100.0"
+        jan7_future = next(row for row in daily["rows"] if row["cohort_period"] == "2024-01-07" and row["age_period"] == 37)
+        assert jan7_future["period_status"] == "future"
         call("/api/demo/retention-cohorts/analyze", {
-            "csv_text": csv_text, "user_column": "user_id", "timestamp_column": "event_at", "period": "year",
+            "csv_text": analysis_csv_text, "user_column": "missing", "timestamp_column": "event_at",
+            "event_column": "event", "new_user_event": "signup", "return_event": "open", "period": "week",
         }, expected=400)
     finally:
         server.shutdown()
@@ -153,7 +153,7 @@ def main() -> None:
             csv_path.unlink(missing_ok=True)
             metadata_path.unlink(missing_ok=True)
 
-    print("PASS: saved CSV flow, weekly/monthly mapping, timezone preview, unique returners, source-row details, incomplete/future cells, and count/percentage export")
+    print("PASS: 已导入 CSV 流程、日周队列、时区换算、去重回访人数、SQL 展示、未到期单元格和人数留存率导出")
 
 
 if __name__ == "__main__":

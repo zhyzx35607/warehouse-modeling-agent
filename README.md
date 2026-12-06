@@ -42,6 +42,12 @@
 
 样例位于 `examples/conversion_funnels/events.csv`，包括重复访问和注册、窗口外付费事件以及自然流量、广告和推荐渠道。按“访问 → 注册 → 付费”设置 24 小时窗口时，人数为 6、4、2；改为 72 小时后为 6、4、3；改为“注册 → 访问 → 付费”后为 5、1、1。执行 `python3 scripts/smoke_conversion_funnels.py` 会构建看板并通过本地 HTTP 服务检查上传、预览、顺序和窗口变化、渠道对比，以及分析表与 CSV 导出的一致性。样例字段与计算规则见[转化漏斗样例说明](examples/conversion_funnels/README.md)。
 
+## 用户事件留存队列
+
+打开 `/cohort-explorer`，上传事件 CSV，或从“数据集连接”中选取已保存的 CSV。映射用户标识、事件时间和事件类型列，再选择新增用户事件、回访事件以及“日”或“周”粒度。每位用户首次发生新增事件的周期确定其队列；分母是该队列去重后的用户数，分子是该队列中在相应观察期至少发生一次回访事件的去重用户数。重复回访不会重复计数，新增事件本身不会作为回访事件。页面同时展示队列规模、回访人数和留存率，并提供本次计算 SQL 与人数、比例 CSV 下载。
+
+以样例中的 `signup` 作为新增事件、`open` 作为回访事件时，Alice 与 Bob 的首次新增事件都落在周队列 `2024-01-01`，该队列规模为 2；在同周和下一周分别有 2 人回访，在 `2024-02-05` 周有 1 人回访。日粒度下，Alice 的 `2024-01-07` 回访属于新增后第 6 天；Bob 在 `2024-01-07` 同日回访属于第 0 天。重复事件只计一人。最后一个观察周期可能尚未结束，会标为未完整；之后的周期显示“尚未到期”，人数和留存率留空而不是按零处理。样例轨迹、预期结果及核算方法见[留存队列样例说明](examples/retention_cohorts/README.md)，端到端上传和导出检查可运行 `python3 scripts/smoke-retention-cohorts.py`。
+
 ## 导入 CSV 与复现异常
 
 看板点击“下载五表模板 ZIP”，或使用仓库内 `examples/ecommerce-csv/` 的五份合成样例。网页选择“导入 CSV”并一次选中五份文件，点击“导入并建模”。也可以执行：
@@ -155,21 +161,25 @@ Live 工作台位于 `/live`，原有任务监控、人工澄清、审批、设�
 
 ## 验证
 
-```powershell
-.\.venv\Scripts\python -m pytest tests -q
-python scripts/verify_demo.py
+```bash
+python -S scripts/verify_demo.py
+python -S scripts/verify_lab.py
+python -S -m warehouse_demo.evaluate
+python -m pytest tests -q
 cd dashboard
-npm ci
+npm ci --ignore-scripts
 npm run build
+node --test tests/*.test.mjs
+python3 ../scripts/smoke-retention-cohorts.py
 ```
 
-测试使用本地占位配置和模拟适配器。离线验证还会故意篡改汇总金额，确认质量检查能够发现失败。CI 分开验证无第三方依赖的演示、Python 单元测试和 Vue 构建。
+持续集成的完整命令及 Python 编译、SCD2 验证、其他 HTTP 冒烟和 Docker 检查见 [`.github/workflows/verify.yml`](.github/workflows/verify.yml)；上面的本地命令与工作流中的演示、看板构建和留存冒烟检查一致。测试使用本地占位配置和模拟适配器。离线验证还会故意篡改汇总金额，确认质量检查能够发现失败。
 
 本地验证：815 项 Python、5 项 JavaScript 测试通过；离线演示 10 个模型、26 项质量检查通过；Vue 生产构建通过。范围、依赖版本与未验证项见 [验证记录](docs/verification.md)。[简历与面试演示](docs/resume.md) 包含项目描述、架构图与三分钟演示步骤。
 
 [英文版说明](README.en.md)
 
-## 相关个人 Agent 项目（Portfolio）
+## 相关项目
 
 - [Warehouse Modeling Agent](https://github.com/zhyzx35607/warehouse-modeling-agent) — LangGraph 数仓分层建模、SQL 编译校验与本地 CSV 实验室
 - [Knowledge Navigator Agent](https://github.com/zhyzx35607/knowledge-navigator-agent) — 有界搜索/阅读工具、SQLite FTS5 + 混合召回与实时过期引用核验

@@ -1,31 +1,29 @@
-# Customer retention cohorts
+# 用户事件留存队列
 
-The Retention Cohorts screen accepts an uploaded activity CSV or a saved dataset from **Join datasets**. Map the customer identifier, signup date, and activity timestamp, choose week or month, and select an IANA timezone. Offset timestamps are converted to that timezone before assigning calendar periods; timestamps without an offset are interpreted in the selected timezone. The date preview shows source timestamps and their interpreted periods.
+留存队列分析从事件明细中找出每批新增用户，并观察他们之后是否回来。分析使用 CSV 的用户标识、事件时间和事件类型三列，不依赖转化漏斗。
 
-A customer's cohort is the calendar period containing their **signup date**. The cohort size is the denominator. Each customer counts once per cohort-period cell, regardless of repeated activity. Weeks begin Monday; months use calendar boundaries. Periods before the latest activity timestamp's period are complete, that latest period is marked partial, and later periods are future/unobserved. An observed period with no active customers is zero; future cells remain blank in the CSV export.
+## 操作步骤
 
-## Walkthrough with the sample
+1. 启动应用：`python -m warehouse_demo --serve`。
+2. 打开 `http://127.0.0.1:8000/cohort-explorer`，直接上传事件 CSV，或选择“数据集连接”中已保存的 CSV。
+3. 将用户标识、事件时间和事件类型映射到对应列。
+4. 选择一种新增用户事件和一种回访事件，例如新增事件 `signup`、回访事件 `open`。
+5. 选择日或周粒度并运行分析。查看留存热力表、对应 SQL，或下载人数与留存率 CSV。
 
-Use `examples/retention_cohorts/activity.csv` from **Join datasets** (upload it as a saved CSV) or select the file directly on the Cohort Retention screen. Map `user_id`, `signup_date`, and `event_at`, then keep the timezone at UTC. The 12 activity rows cover five invented customers and include week- and month-boundary offset timestamps. The [sample walkthrough](../examples/retention_cohorts/README.md) gives exact upload steps and expected matrices.
+## 指标口径
 
-- In weekly view, `2024-01-01` starts a cohort of two customers, Alice and Bob. Both return in the week of `2024-01-08`; only Alice returns in the week of `2024-02-05`. Carol starts in the week of `2024-01-15`. Dave and Eve start in the week of `2024-01-29` and have no later activity. The week of `2024-02-12` is marked partial because the file ends during that week.
-- In monthly view, Alice, Bob, Carol, and Eve form the `2024-01` signup cohort. Three of those four customers have February activity. Dave starts the `2024-02` cohort and has one activity in its partial February period. March cells are future and blank in the export.
+每位用户第一次发生所选新增事件的时间决定其所属队列；之后同一用户的新增事件不再建立新队列。周队列从周一开始。分母是队列中的去重用户数；某观察期内至少发生一次所选回访事件的队列用户计入分子。同一用户同一观察期内出现多次回访只计一次。回访须发生在首次新增事件之后；若回访在新增事件所在日或周内发生，则计入第 0 期。
 
-Click a heatmap cell to see the distinct contributing customers and their source CSV rows. Download the matrix CSV for signup cohort sizes, counts, and retention percentages; its future cells are empty instead of zero.
+期间状态分为：
 
-The calculation is available to Python integrations:
+- **已完整**：观察期结束时间不晚于数据的最后事件时间所在观察期之前，可按实际回访数计算，包括零留存。
+- **未完整**：数据的最后一个日或周仍在进行，已看到的事件可参与计算，但这个观察期可能还会继续发生回访。
+- **尚未到期**：观察数据尚未进入该期间。此时回访人数和留存率为空，不能解释为零留存。
 
-```python
-from pathlib import Path
-from warehouse_modeling_agent.retention_cohorts import analyze_csv
+CSV 中的队列规模是分母；每期同时导出不同回访用户数和留存率。查看 SQL 可核对首次新增事件选取、用户去重和周期边界。
 
-result = analyze_csv(
-    Path("examples/retention_cohorts/activity.csv").read_text(),
-    user_column="user_id",
-    timestamp_column="event_at",
-    signup_column="signup_date",
-    period="week",
-    timezone_name="UTC",
-)
-print(result["matrix_csv"])
-```
+## 用样例核对
+
+使用 [`examples/retention_cohorts/activity.csv`](../examples/retention_cohorts/activity.csv)，映射 `user_id`、`event_at`、`event`，选择 `signup` 作为新增事件、`open` 作为回访事件，并使用 UTC。Alice 和 Bob 属于周 `2024-01-01` 队列，规模为 2；该周及下一周各有 2 人回访，周 `2024-02-05` 有 1 人回访，周 `2024-02-12` 有 1 人回访且该周尚未完整。周 `2024-01-15` 队列的 Carol 在第 4 周回访。样例的日队列、详细预期表、重复事件和时区边界说明见[留存队列事件样例](../examples/retention_cohorts/README.md)。
+
+运行 `python3 scripts/smoke-retention-cohorts.py` 会构建看板并通过本地 HTTP 服务核对实际上传、分析、SQL/CSV 数据和页面结果。

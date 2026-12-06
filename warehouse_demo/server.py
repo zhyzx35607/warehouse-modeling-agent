@@ -377,7 +377,11 @@ class Handler(SimpleHTTPRequestHandler):
                     raise
                 return self.send_json(result)
             if retention_analysis:
-                allowed = {'csv_text', 'user_column', 'signup_column', 'timestamp_column', 'period', 'timezone_name', 'source_name'}
+                allowed = {
+                    'csv_text', 'user_column', 'signup_column', 'timestamp_column',
+                    'event_column', 'new_user_event', 'return_event', 'period',
+                    'timezone_name', 'source_name',
+                }
                 required = {'csv_text', 'user_column', 'timestamp_column'}
                 if not required <= set(payload) or set(payload) - allowed:
                     raise ValueError('Provide CSV text and user and timestamp column mappings')
@@ -385,6 +389,8 @@ class Handler(SimpleHTTPRequestHandler):
                         or not isinstance(payload['user_column'], str)
                         or not isinstance(payload['timestamp_column'], str)
                         or ('signup_column' in payload and not isinstance(payload['signup_column'], str))
+                        or any(key in payload and not isinstance(payload[key], str)
+                               for key in ('event_column', 'new_user_event', 'return_event'))
                         or not isinstance(payload.get('period', 'week'), str)
                         or not isinstance(payload.get('timezone_name', 'UTC'), str)
                         or not isinstance(payload.get('source_name', 'activity.csv'), str)):
@@ -395,6 +401,9 @@ class Handler(SimpleHTTPRequestHandler):
                     period=payload.get('period', 'week'), timezone_name=payload.get('timezone_name', 'UTC'),
                     source_name=payload.get('source_name', 'activity.csv'),
                     signup_column=payload.get('signup_column'),
+                    event_column=payload.get('event_column'),
+                    new_user_event=payload.get('new_user_event'),
+                    return_event=payload.get('return_event'),
                 ))
             if revenue_analysis:
                 action = path.removeprefix('/api/demo/revenue-drivers/')

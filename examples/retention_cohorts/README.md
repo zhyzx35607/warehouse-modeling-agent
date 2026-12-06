@@ -1,45 +1,48 @@
-# Customer retention cohort walkthrough
+# 留存队列事件样例
 
-Use the checked-in [`activity.csv`](activity.csv) to reproduce a small retention analysis. It has 12 activity rows for five invented customers, a stable signup date on every customer row, repeat activity, one-time customers, partial and future periods, and offset timestamps near week and month boundaries.
+使用仓库中的 [`activity.csv`](activity.csv) 手工核对事件留存计算。文件有 13 条事件记录、5 位虚构用户，列为 `user_id`、`signup_date`、`event_at` 和 `event`。其中 `event` 为 `signup` 的行表示新增用户事件，`open` 表示回访事件；Alice 在 1 月 8 日的两条打开记录用于确认同一用户在一个观察期只计一次。`signup_date` 保留为轨迹说明列，分析时按首次 `signup` 事件的时间确定队列。
 
-## Run the analysis
+## 在看板中运行
 
-From the repository root:
+在仓库根目录启动本地看板：
 
-1. Start the local dashboard with `python -m warehouse_demo --serve`.
-2. Open `http://127.0.0.1:8000/cohort-explorer` and upload `examples/retention_cohorts/activity.csv`.
-3. Map `user_id` to **Customer identifier column**, `signup_date` to **Signup date**, and `event_at` to **Activity timestamp column**. Choose **UTC**.
-4. Choose **Week (Monday start)** and click **Analyze retention**. Record the weekly results below.
-5. Change **Period** to **Month**, click **Analyze retention** again, and compare the monthly results.
+```bash
+python -m warehouse_demo --serve
+```
 
-For both views, each customer's cohort is the period containing their signup date after converting timestamps to UTC. Each customer counts once per period, even with repeated rows. The last activity is `2024-02-12T14:00:00Z`; its week and month are partial. A `—` below means the period is future and unobserved, not zero. A `*` marks an observed but partial period. Counts are distinct active customers; percentages use the signup cohort size as the denominator.
+打开 `http://127.0.0.1:8000/cohort-explorer`，上传 `examples/retention_cohorts/activity.csv`，并设置：
 
-Two offset rows make timezone conversion visible. Bob's `2024-01-08T00:30:00+02:00` is Sunday `2024-01-07T22:30:00+00:00` in UTC, so it belongs to the week starting `2024-01-01`. Eve's signup `2024-02-01T00:30:00+02:00` is `2024-01-31T22:30:00+00:00`, so her cohort is the week starting `2024-01-29` and the month `2024-01`. Dave and Eve each have no activity after their signup row. Alice and Bob have repeated activity, but repeats still count once in a cell.
+| 设置 | 样例列或选项 |
+|---|---|
+| 用户标识 | `user_id` |
+| 事件时间 | `event_at` |
+| 事件类型 | `event` |
+| 新增用户事件 | `signup` |
+| 回访事件 | `open` |
+| 时区 | `UTC` |
+| 粒度 | 分别运行“日”和“周” |
 
-## Expected weekly results
+队列按每位用户首次 `signup` 事件的日历日或周归属。一个周期中出现多条 `open` 记录，也只将该用户计为一名回访用户。回访事件必须晚于该用户首次 `signup` 的时间戳；恰好同一时间的事件不算回访。如果回访发生在新增事件所在的同一天或同一周，仍记在第 0 期。分母是队列内不同用户数，留存率为回访人数除以队列规模。
 
-Each age is one Monday-start week after that row's cohort week. Cells show `active customers / cohort size (retention %)`. For example, Alice and Bob's cohort returns in the week of January 8, while only Alice is active the week of February 5.
+## 周留存的预期结果
 
-| Cohort week | Size | Age 0 | Age 1 | Age 2 | Age 3 | Age 4 | Age 5 | Age 6 |
+周从周一开始。队列规模和以下已核对观察期应与页面、人数 CSV 和留存率 CSV 一致：
+
+| 新增队列周 | 队列规模 | 第 0 周 | 第 1 周 | 第 2 周 | 第 3 周 | 第 4 周 | 第 5 周 | 第 6 周 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 2024-01-01 | 2 | 2/2 (100%) | 2/2 (100%) | 0/2 (0%) | 0/2 (0%) | 0/2 (0%) | 1/2 (50%) | 1/2 (50%)* |
-| 2024-01-15 | 1 | 1/1 (100%) | 0/1 (0%) | 0/1 (0%) | 0/1 (0%) | 1/1 (100%)* | — | — |
-| 2024-01-29 | 2 | 2/2 (100%) | 0/2 (0%) | 0/2 (0%)* | — | — | — | — |
+| 2024-01-01 | 2 | 2 / 100% | 2 / 100% | 0 / 0% | 0 / 0% | 0 / 0% | 1 / 50% | 1 / 50%（未完整） |
+| 2024-01-15 | 1 | 0 / 0% | 0 / 0% | 0 / 0% | 0 / 0% | 1 / 100%（未完整） | 尚未到期 | 尚未到期 |
+| 2024-01-29 | 2 | 0 / 0% | 0 / 0% | 0 / 0%（未完整） | 尚未到期 | 尚未到期 | 尚未到期 | 尚未到期 |
 
-The age-0 activity weeks are the cohort weeks shown in the first column. Each later age advances one week: for the January 1 cohort, age 5 is February 5 and age 6 is February 12. The final observed week is partial; after it, blank cells are future.
+Alice 和 Bob 的首次新增事件都在周 `2024-01-01`，所以该队列规模为 2。二人都在同周发生过新增之后的 `open`，也都在下一周打开；同周重复事件不会让人数超过 2。Alice 在第 5 周回访，Bob 在第 6 周回访。Carol 属于 `2024-01-15` 队列，并在第 4 周回访。Dave 与 Eve 属于 `2024-01-29` 周队列，没有 `open` 事件。
 
-## Expected monthly results
+## 日留存的手工核算点
 
-Each age advances one calendar month from that row's cohort month.
+日队列以首次新增事件所在日为第 0 天。UTC 下的队列及规模为：`2024-01-01`、`2024-01-07`、`2024-01-15`、`2024-01-31`、`2024-02-01`，各 1 人。Alice 在 `2024-01-07`（第 6 天）、`2024-01-08`（第 7 天）和 `2024-02-05`（第 35 天）回访；Bob 在 `2024-01-07`（第 0 天）、`2024-01-08`（第 1 天）和 `2024-02-12`（第 36 天）回访；Carol 在 `2024-02-12`（第 28 天）回访。Dave 和 Eve 没有回访。`2024-02-12` 是文件中最后一天，属于未完整观察期。
 
-| Cohort month | Size | Age 0 | Age 1 | Age 2 |
-|---|---:|---:|---:|---:|
-| 2024-01 | 4 | 4/4 (100%) | 3/4 (75%)* | — |
-| 2024-02 | 1 | 1/1 (100%)* | — | — |
+样例中的 Bob 有一条 `2024-01-08T00:30:00+02:00` 事件，它换算为 UTC 的 `2024-01-07T22:30:00+00:00`。这条 `open` 在其 `signup` 之后，按 UTC 归入 `2024-01-07`，因而在周粒度是第 0 周回访。该记录也能核对带时区偏移的时间戳归期。
 
-The January cohort contains Alice, Bob, Carol, and Eve; Alice, Bob, and Carol have February activity. January is complete, February is partial at the cutoff, and March and later periods are future. The February cohort has Dave alone; his February cell is partial and March is future.
-
-Click an observed heatmap cell to inspect its contributing customers and source CSV rows. **Download matrix CSV** exports signup cohort sizes, counts, percentages, and status. Future periods have blank count and percentage fields. To exercise the checked-in file through the upload/API/export flow, run this smoke command from the repository root:
+最后一个有数据的日或周可能只观察到部分时间，页面会标记为未完整；之后尚未观察的格子标为“尚未到期”，导出的回访人数与留存率字段为空。已观察但无人回访的格子则是 0。点击格子可以查看计数依据，页面可查看本次分析 SQL，并下载人数与留存率 CSV。端到端检查上传、日／周计算、去重、未到期状态和导出：
 
 ```bash
 python3 scripts/smoke-retention-cohorts.py
