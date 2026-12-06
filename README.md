@@ -1,4 +1,4 @@
-# Warehouse Modeling Agent
+# 数仓建模 Agent
 
 从源数据探查、分层建模到质量诊断的个人数仓 Agent 工作台。Live 路径保留 LangGraph、结构化 SQL 编译器、人工确认和数据库/调度适配器；**本地数据实验室可直接导入 CSV，实际落表、对账、比较运行并导出产物，无需模型或外部数据库。**
 
@@ -22,19 +22,25 @@
 
 这里的 CSV 导入服从明确的五表电商契约，不是任意领域的自动建模；本地诊断来自 SQL 证据，不声称已经识别所有业务根因。完整操作与面试能力对应见 [功能与验证地图](docs/capabilities.md)。
 
-## Revenue Drivers
+## 收入变化拆解
 
-在 `/revenue-drivers` 上传收入 CSV，映射金额和期间列，选定两个期间与一个地区、产品或渠道维度。页面展示 CSV 预览、贡献瀑布图、排序表格，并可导出 CSV 或 HTML。各组贡献会与总变化对账，结果是期间变化的算术拆解，不构成因果解释。样例和浏览器/CLI 操作见 [Revenue Drivers walkthrough](docs/revenue-drivers.md)。
+在 `/revenue-drivers` 上传收入 CSV，映射金额和期间列，选定两个期间与一个地区、产品或渠道维度。页面展示 CSV 预览、贡献瀑布图、排序表格，并可导出 CSV 或 HTML。各组贡献会与总变化对账，结果是期间变化的算术拆解，不构成因果解释。样例和浏览器/CLI 操作见[收入变化拆解操作指南](docs/revenue-drivers.md)。
 
-## Inventory Planner
+## 库存补货计划
 
 在 `/inventory-planner` 上传销售和库存 CSV，映射 SKU、日期、销量、现有库存及可选的在途数量、供应商、交期和包装规格。页面按 SKU 连接数据，展示日均销量、库存覆盖天数和逐项计算过程；建议量按「日均销量 ×（交期 + 目标覆盖天数）− 现有库存 − 在途库存」计算，再向上取整到包装规格。没有匹配销售历史的 SKU 会留空并提示复核，观察到零销量则显示零需求。可按供应商调整交期、编辑建议量并下载草稿工作表；下载不会提交采购订单。合成样例位于 `examples/inventory_planner/`。
 
-## Customer Segments
+## 客户分群
 
 打开 `/customer-segments` 上传订单 CSV，映射客户 ID、订单 ID、订单日期和订单金额。设置分析日期，以及近期天数、频繁订单数和高价值金额阈值。看板显示客户级 RFM 指标、互斥分群数量、净金额贡献、可搜索的客户明细，以及所选分群的 CSV 下载。高价值要求三个 RFM 条件同时满足；流失客户优先归入 Lapsed，因此分群数量会与分析日期内的客户数对账。负金额会降低客户金额，用于表示退款。[合成订单样例](examples/customer_segments/README.md) 说明了净订单金额字段和退款列的处理方式。
 
 运行 `python3 scripts/smoke-customer-segments.py` 会在需要时构建看板，通过本地 dashboard server 上传样例，并检查修改分析日期和金额阈值会改变导出的高价值客户。
+
+## 转化漏斗分析
+
+在 `/conversion-funnels` 上传用户事件 CSV，映射用户标识、事件名和事件时间列，按发生顺序选择漏斗步骤，并设置转化时间窗口。页面展示各步骤人数、相邻步骤和首步转化率、流失人数及漏斗图；可选择一个分类列比较渠道等分组，并导出包含总览和分组结果的 CSV。每位用户每个步骤最多计数一次，重复事件不会增加人数；后续事件需在首步时间窗口内依次发生。
+
+样例位于 `examples/conversion_funnels/events.csv`，包括重复访问和注册、窗口外付费事件以及自然流量、广告和推荐渠道。按“访问 → 注册 → 付费”设置 24 小时窗口时，人数为 6、4、2；改为 72 小时后为 6、4、3；改为“注册 → 访问 → 付费”后为 5、1、1。执行 `python3 scripts/smoke_conversion_funnels.py` 会构建看板并通过本地 HTTP 服务检查上传、预览、顺序和窗口变化、渠道对比，以及分析表与 CSV 导出的一致性。样例字段与计算规则见[转化漏斗样例说明](examples/conversion_funnels/README.md)。
 
 ## 导入 CSV 与复现异常
 
@@ -161,7 +167,7 @@ npm run build
 
 本地验证：815 项 Python、5 项 JavaScript 测试通过；离线演示 10 个模型、26 项质量检查通过；Vue 生产构建通过。范围、依赖版本与未验证项见 [验证记录](docs/verification.md)。[简历与面试演示](docs/resume.md) 包含项目描述、架构图与三分钟演示步骤。
 
-[English overview](README.en.md)
+[英文版说明](README.en.md)
 
 ## 相关个人 Agent 项目（Portfolio）
 

@@ -78,6 +78,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({'detail': 'Revenue driver requests must use POST'}, 405)
             if path.startswith('/api/demo/customer-segments/'):
                 return self.send_json({'detail': 'Customer segment requests must use POST'}, 405)
+            if path.startswith('/api/demo/conversion-funnels/'):
+                return self.send_json({'detail': '转化漏斗接口请使用 POST'}, 405)
             if path == '/api/demo/template.zip':
                 return self.send_bytes(history.zip_template(), 'application/zip', filename='warehouse-csv-template.zip')
             if path == '/api/demo/runs':
@@ -123,12 +125,13 @@ class Handler(SimpleHTTPRequestHandler):
             revenue_drivers = path.startswith('/api/demo/revenue-drivers/')
             inventory_analysis = path == '/api/demo/inventory-planner/analyze'
             customer_segments = path.startswith('/api/demo/customer-segments/')
+            conversion_funnels = path.startswith('/api/demo/conversion-funnels/')
             cohort_analysis = path == '/api/demo/cohorts/analyze'
             retention_analysis = path == '/api/demo/retention-cohorts/analyze'
             revenue_analysis = path.startswith('/api/demo/revenue-drivers/')
             maximum = (
                 studio.MAX_REQUEST
-                if version_two or inventory_analysis or customer_segments or cohort_analysis or retention_analysis or revenue_analysis
+                if version_two or inventory_analysis or customer_segments or conversion_funnels or cohort_analysis or retention_analysis or revenue_analysis
                 else MAX_SOURCE_BYTES * 2 + 65536 if path == '/api/demo/join/datasets'
                 else 65536 if join_workbench_request
                 else MAX_SOURCE_BYTES * 2 if path == '/api/demo/import' else 4096
@@ -264,6 +267,62 @@ class Handler(SimpleHTTPRequestHandler):
                     slug = payload['segment'].lower().replace(' ', '-')
                     return self.send_bytes(content.encode('utf-8'), 'text/csv; charset=utf-8', filename=f'customer-segments-{slug}.csv')
                 return self.send_json({'detail': 'Unknown customer segment route'}, 404)
+            if conversion_funnels:
+                action = path.removeprefix('/api/demo/conversion-funnels/')
+                if action not in {'preview', 'analyze', 'export/csv'}:
+                    return self.send_json({'detail': '未知的转化漏斗接口'}, 404)
+                from warehouse_modeling_agent.conversion_funnels import (
+                    analyze_csv as analyze_conversion_funnel,
+                    export_csv as export_conversion_funnel,
+                    preview_csv as preview_conversion_funnel,
+                )
+                if action == 'preview':
+                    if set(payload) - {'csv_text', 'event_column'} or not isinstance(payload.get('csv_text'), str):
+                        raise ValueError('请提供 CSV 文本和可选事件列')
+                    if len(payload['csv_text'].encode('utf-8')) > MAX_SOURCE_BYTES:
+                        raise ValueError('CSV 不得超过 4 MiB')
+                    event_column = payload.get('event_column')
+                    if event_column is not None and not isinstance(event_column, str):
+                        raise ValueError('事件列映射必须是文本')
+                    return self.send_json(preview_conversion_funnel(payload['csv_text'], event_column))
+
+                required_fields = {
+                    'csv_text', 'user_column', 'event_column', 'timestamp_column',
+                    'steps', 'window_hours', 'dimension_column',
+                }
+                if not required_fields <= set(payload) or set(payload) - (required_fields | {'source_name'}):
+                    raise ValueError('请提供 CSV、用户/事件/时间列、漏斗步骤、转化窗口和可选分组列')
+                csv_text = payload['csv_text']
+                if not isinstance(csv_text, str) or len(csv_text.encode('utf-8')) > MAX_SOURCE_BYTES:
+                    raise ValueError('CSV 不得超过 4 MiB')
+                if any(not isinstance(payload[key], str) for key in (
+                    'user_column', 'event_column', 'timestamp_column',
+                )):
+                    raise ValueError('用户、事件和时间列映射必须是文本')
+                if (not isinstance(payload['steps'], list)
+                        or any(not isinstance(step, str) for step in payload['steps'])):
+                    raise ValueError('漏斗步骤必须是事件名列表')
+                window_hours = payload['window_hours']
+                if isinstance(window_hours, bool) or not isinstance(window_hours, (int, float)):
+                    raise ValueError('转化窗口必须是小时数')
+                dimension_column = payload['dimension_column']
+                if dimension_column is not None and not isinstance(dimension_column, str):
+                    raise ValueError('分组列必须是文本或空值')
+                source_name = payload.get('source_name', 'events.csv')
+                if not isinstance(source_name, str):
+                    raise ValueError('文件名必须是文本')
+                arguments = (
+                    csv_text, payload['user_column'], payload['event_column'],
+                    payload['timestamp_column'], payload['steps'], window_hours,
+                    dimension_column, source_name,
+                )
+                if action == 'analyze':
+                    return self.send_json(analyze_conversion_funnel(*arguments))
+                content = export_conversion_funnel(analyze_conversion_funnel(*arguments))
+                return self.send_bytes(
+                    content.encode('utf-8-sig'), 'text/csv; charset=utf-8',
+                    filename='conversion-funnel.csv',
+                )
             if cohort_analysis:
                 if not {'csv_text', 'customer_column', 'date_column', 'value_column'} <= set(payload) or set(payload) - {'csv_text', 'customer_column', 'date_column', 'value_column', 'source_name'}:
                     raise ValueError('Provide CSV text and customer, date and value column mappings')
