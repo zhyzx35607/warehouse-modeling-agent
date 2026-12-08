@@ -71,7 +71,14 @@ def main() -> None:
             assert fields["paid_at"]["data_type"] == "datetime"
             assert fields["paid_at"]["null_count"] == 1
             assert fields["paid_at"]["null_ratio"] == 0.25
+            assert fields["paid_at"]["examples"] == [
+                "2025-03-01T09:00:00Z",
+                "2025-03-03T12:30:00Z",
+                "2025-03-04T16:45:00Z",
+            ]
             assert fields["amount_cents"]["data_type"] == "integer"
+            assert fields["amount_cents"]["null_count"] == 1
+            assert fields["amount_cents"]["null_ratio"] == 0.25
             assert fields["amount_cents"]["examples"] == ["1250", "2450", "800"]
 
             notes = [
@@ -104,7 +111,11 @@ def main() -> None:
             else:
                 os.environ["WAREHOUSE_STUDIO_DATA"] = previous_data_directory
 
-    print("PASS: 看板 HTTP 入口导入原创 CSV、编辑并持久化字段说明、导出 CSV 和 Markdown")
+    print(
+        "PASS: 导入 4 行原创 CSV；paid_at=datetime、空值 1/4（25%）、示例 3 个；"
+        "amount_cents=integer、空值 1/4（25%）、示例 1250/2450/800；"
+        "字段说明已保存，并核对 CSV 与 Markdown 导出。"
+    )
 
 
 if __name__ == "__main__":
