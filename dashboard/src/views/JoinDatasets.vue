@@ -6,7 +6,7 @@
 
     <section class="panel">
       <div class="section-heading">
-        <div><h2>业务数据表</h2><p>上传 CSV，或载入包含未匹配客户、重复关联键和复合键的原创订单示例。</p></div>
+        <div><h2>业务数据表</h2><p>上传 CSV，或载入订单示例；载入后会自动选择 tenant_id + customer_id 复合键。</p></div>
         <button class="secondary" :disabled="busy" @click="loadExamples">载入订单与客户示例</button>
       </div>
       <label class="file-picker">选择 CSV 文件
@@ -143,7 +143,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 const router = useRouter()
@@ -246,7 +246,11 @@ async function loadExamples() {
     await loadDatasets()
     leftId.value = result.customers.id
     rightId.value = result.orders.id
-    keyPairs.value = [{left: 'customer_id', right: 'customer_id'}]
+    await nextTick()
+    keyPairs.value = [
+      {left: 'tenant_id', right: 'tenant_id'},
+      {left: 'customer_id', right: 'customer_id'},
+    ]
   } catch (exception) {
     error.value = exception.message
   } finally {
