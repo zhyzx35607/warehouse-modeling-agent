@@ -48,19 +48,24 @@ def _read_csv(csv_text: str, label: str) -> tuple[list[str], list[dict[str, str]
 def _unique_column_names(
     left_columns: Sequence[str], right_columns: Sequence[str], suffixes: Mapping[str, str]
 ) -> tuple[list[str], list[str]]:
-    overlap = set(left_columns) & set(right_columns)
+    # SQLite resolves identifiers without case sensitivity, so output aliases
+    # must be unique under casefold even when the source CSV headers differ
+    # only by capitalization.
+    left_folded = {column.casefold() for column in left_columns}
+    right_folded = {column.casefold() for column in right_columns}
+    overlap = left_folded & right_folded
     used: set[str] = set()
 
     def allocate(columns: Sequence[str], side: str) -> list[str]:
         names = []
         for column in columns:
-            candidate = column + suffixes[side] if column in overlap else column
+            candidate = column + suffixes[side] if column.casefold() in overlap else column
             base = candidate
             index = 2
-            while candidate in used:
+            while candidate.casefold() in used:
                 candidate = f"{base}_{index}"
                 index += 1
-            used.add(candidate)
+            used.add(candidate.casefold())
             names.append(candidate)
         return names
 

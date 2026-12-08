@@ -47,6 +47,31 @@ def test_same_name_output_headers_remain_distinct():
     assert result["rows"] == [{"value_left": "left", "value_right": "right"}]
 
 
+def test_sql_output_aliases_are_case_insensitive_and_suffix_collisions_are_avoided():
+    result = preview_csv(
+        "id,value,value_right\n1,left,kept\n",
+        "ID,value\n1,right\n",
+        left_name="left.csv",
+        right_name="right.csv",
+        key_pairs=[{"left": "id", "right": "ID"}],
+    )
+    assert result["columns"] == [
+        "id_left", "value_left", "value_right", "ID_right", "value_right_2"
+    ]
+
+    with sqlite3.connect(":memory:") as db:
+        db.executescript(
+            'CREATE TABLE "left" (id TEXT, value TEXT, value_right TEXT);'
+            'CREATE TABLE "right" (ID TEXT, value TEXT);'
+            'INSERT INTO "left" VALUES ("1", "left", "kept");'
+            'INSERT INTO "right" VALUES ("1", "right");'
+        )
+        assert db.execute(export_sql(result)).fetchall() == [
+            tuple(row[column] for column in result["columns"])
+            for row in result["rows"]
+        ]
+
+
 def test_sql_preserves_source_headers_with_surrounding_spaces():
     result = preview_csv(
         '" customer_id ",amount\nc1,12\n',
