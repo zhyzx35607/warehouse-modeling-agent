@@ -16,3 +16,5 @@ test-results*.txt
 .DS_Store
 .idea/
 .vscode/
+
+dashboard/.npm-cache/

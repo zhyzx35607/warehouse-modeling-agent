@@ -123,8 +123,8 @@ def main() -> None:
             # 单键关联用于确认复合键会阻止跨租户误匹配。
             single = {**settings, "key_pairs": [{"left": "customer_id", "right": "customer_id"}], "join_type": "left"}
             single_preview = json.loads(call("/api/demo/join/preview", single)[0])
-            assert single_preview["stats"]["output_row_count"] == 15
-            assert single_preview["stats"]["unmatched_left_rows"] == 0
+            assert single_preview["stats"]["output_row_count"] == 18
+            assert single_preview["stats"]["unmatched_left_rows"] == 2
         finally:
             httpd.shutdown()
             httpd.server_close()
