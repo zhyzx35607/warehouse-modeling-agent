@@ -48,4 +48,4 @@ def test_demo_runs_with_no_site_packages(tmp_path):
     script=Path(__file__).resolve().parents[1]/'scripts'/'run_demo.py'
     result=subprocess.run([sys.executable,'-S',str(script),'--output',str(tmp_path),'--orders','12'],capture_output=True,text=True)
     assert result.returncode == 0, result.stderr
-    assert 'PASSED' in result.stdout
+    assert '通过：' in result.stdout

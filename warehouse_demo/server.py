@@ -75,6 +75,46 @@ class Handler(SimpleHTTPRequestHandler):
                         content, 'text/csv; charset=utf-8', filename=metadata['name']
                     )
                 return self.send_json({'detail': 'Unknown route'}, 404)
+            if path.startswith('/api/demo/data-dictionary/'):
+                from warehouse_modeling_agent.data_dictionary import (
+                    build_dictionary,
+                    export_csv as export_dictionary_csv,
+                    export_markdown,
+                )
+
+                parts = path[len('/api/demo/data-dictionary/'):].split('/')
+                identifier = parts[0]
+                if len(parts) == 1:
+                    data_directory = studio.data_directory(ROOT)
+                    source = join_workbench.get_dataset(data_directory, identifier)
+                    _, metadata_path = join_workbench._paths(data_directory, identifier)
+                    metadata = join_workbench._read_metadata(metadata_path)
+                    dictionary = build_dictionary(
+                        source['csv_text'], source['dataset'], metadata.get('field_notes')
+                    )
+                    return self.send_json(dictionary)
+                if len(parts) == 2 and parts[1] in {'export.csv', 'export.md'}:
+                    data_directory = studio.data_directory(ROOT)
+                    source = join_workbench.get_dataset(data_directory, identifier)
+                    _, metadata_path = join_workbench._paths(data_directory, identifier)
+                    metadata = join_workbench._read_metadata(metadata_path)
+                    dictionary = build_dictionary(
+                        source['csv_text'], source['dataset'], metadata.get('field_notes')
+                    )
+                    if parts[1] == 'export.csv':
+                        content = export_dictionary_csv(dictionary)
+                        if isinstance(content, str):
+                            content = content.encode('utf-8-sig')
+                        return self.send_bytes(
+                            content, 'text/csv; charset=utf-8', filename='data-dictionary.csv'
+                        )
+                    content = export_markdown(dictionary)
+                    if isinstance(content, str):
+                        content = content.encode('utf-8')
+                    return self.send_bytes(
+                        content, 'text/markdown; charset=utf-8', filename='data-dictionary.md'
+                    )
+                return self.send_json({'detail': 'Unknown route'}, 404)
             if path == '/api/demo/pivot/datasets':
                 return self.send_json({'datasets': pivot_explorer.datasets(studio.data_directory(ROOT))})
             if path.startswith('/api/demo/pivot/datasets/'):
@@ -145,6 +185,7 @@ class Handler(SimpleHTTPRequestHandler):
             size = int(self.headers.get('Content-Length', '0'))
             version_two = path in {'/api/demo/v2/profile', '/api/demo/v2/compile', '/api/demo/v2/scd2'}
             join_workbench_request = path.startswith('/api/demo/join/')
+            data_dictionary_request = path.startswith('/api/demo/data-dictionary/')
             pivot_explorer_request = path.startswith('/api/demo/pivot/')
             revenue_drivers = path.startswith('/api/demo/revenue-drivers/')
             inventory_analysis = path == '/api/demo/inventory-planner/analyze'
@@ -157,7 +198,7 @@ class Handler(SimpleHTTPRequestHandler):
                 studio.MAX_REQUEST
                 if version_two or inventory_analysis or customer_segments or conversion_funnels or cohort_analysis or retention_analysis or revenue_analysis
                 else MAX_SOURCE_BYTES * 2 + 65536 if path == '/api/demo/join/datasets'
-                else 65536 if join_workbench_request or pivot_explorer_request
+                else 65536 if join_workbench_request or pivot_explorer_request or data_dictionary_request
                 else MAX_SOURCE_BYTES * 2 if path == '/api/demo/import' else 4096
             )
             if not 0 <= size <= maximum:
@@ -192,6 +233,26 @@ class Handler(SimpleHTTPRequestHandler):
                 if path == '/api/demo/join/save':
                     return self.send_json(join_workbench.save_join(data_directory, payload))
                 return self.send_json({'detail': 'Unknown join workbench route'}, 404)
+            if data_dictionary_request:
+                from warehouse_modeling_agent.data_dictionary import build_dictionary, normalize_fields
+
+                parts = path[len('/api/demo/data-dictionary/'):].split('/')
+                if len(parts) == 2 and parts[1] in {'export.csv', 'export.md'}:
+                    return self.send_json({'detail': '该数据字典接口只支持 GET'}, 405)
+                if len(parts) != 1:
+                    return self.send_json({'detail': 'Unknown route'}, 404)
+                if set(payload) != {'fields'} or not isinstance(payload['fields'], list):
+                    raise ValueError('Provide field notes as a list')
+                data_directory = studio.data_directory(ROOT)
+                source = join_workbench.get_dataset(data_directory, parts[0])
+                _, metadata_path = join_workbench._paths(data_directory, parts[0])
+                metadata = join_workbench._read_metadata(metadata_path)
+                fields = normalize_fields(payload['fields'], source['dataset']['columns'])
+                metadata['field_notes'] = fields
+                temporary = metadata_path.with_name(f'{metadata_path.name}.{uuid.uuid4().hex}.tmp')
+                temporary.write_text(json.dumps(metadata, ensure_ascii=False), encoding='utf-8')
+                temporary.replace(metadata_path)
+                return self.send_json(build_dictionary(source['csv_text'], source['dataset'], fields))
             if pivot_explorer_request:
                 if path == '/api/demo/pivot/query':
                     return self.send_json(pivot_explorer.query(studio.data_directory(ROOT), payload))

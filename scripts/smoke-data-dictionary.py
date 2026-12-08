@@ -1,0 +1,111 @@
+"""通过本地看板 HTTP 入口验证 CSV 导入、字段说明保存和字典导出。"""
+from __future__ import annotations
+
+import csv
+import io
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import threading
+from http.server import ThreadingHTTPServer
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+
+def main() -> None:
+    previous_data_directory = os.environ.get("WAREHOUSE_STUDIO_DATA")
+    csv_text = (
+        "order_id,paid_at,amount_cents,channel\n"
+        "A-100,2025-03-01T09:00:00Z,1250,online\n"
+        "A-101,,2450,store\n"
+        "A-102,2025-03-03T12:30:00Z,,online\n"
+        "A-103,2025-03-04T16:45:00Z,800,\n"
+    )
+    with tempfile.TemporaryDirectory(prefix=".data-dictionary-smoke-", dir=ROOT) as data_directory:
+        os.environ["WAREHOUSE_STUDIO_DATA"] = data_directory
+        from warehouse_demo import server as module
+
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), module.Handler)
+        worker = threading.Thread(target=httpd.serve_forever, daemon=True)
+        worker.start()
+        base = f"http://127.0.0.1:{httpd.server_port}"
+
+        def call(path: str, payload: dict | None = None) -> tuple[bytes, object]:
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
+            request = Request(
+                base + path,
+                data=body,
+                headers={"Content-Type": "application/json"},
+            )
+            try:
+                response = urlopen(request, timeout=15)
+            except HTTPError as error:
+                response = error
+            with response:
+                response_body = response.read()
+                assert response.code == 200, (path, response.code, response_body[:500])
+                return response_body, response.headers
+
+        try:
+            page, _ = call("/data-dictionary")
+            assert b'<div id="app">' in page
+            assets = ROOT / "dashboard" / "dist" / "assets"
+            bundles = list(assets.glob("*.js"))
+            assert bundles, "请先运行 npm --prefix dashboard run build"
+            bundle = "\n".join(path.read_text(encoding="utf-8") for path in bundles)
+            assert "/api/demo/data-dictionary/" in bundle and "数据字典" in bundle
+
+            uploaded = json.loads(call("/api/demo/join/datasets", {
+                "name": "原创订单.csv",
+                "csv_text": csv_text,
+            })[0])["dataset"]
+            dataset_id = uploaded["id"]
+            dictionary = json.loads(call(f"/api/demo/data-dictionary/{dataset_id}")[0])
+            fields = {field["column"]: field for field in dictionary["fields"]}
+            assert dictionary["dataset"]["row_count"] == 4
+            assert fields["paid_at"]["data_type"] == "datetime"
+            assert fields["paid_at"]["null_count"] == 1
+            assert fields["paid_at"]["null_ratio"] == 0.25
+            assert fields["amount_cents"]["data_type"] == "integer"
+            assert fields["amount_cents"]["examples"] == ["1250", "2450", "800"]
+
+            notes = [
+                {"column": "amount_cents", "chinese_name": "实付金额（分）", "description": "订单实际支付金额，单位为分。"},
+                {"column": "channel", "chinese_name": "销售渠道", "description": "订单来源渠道。"},
+            ]
+            saved = json.loads(call(f"/api/demo/data-dictionary/{dataset_id}", {"fields": notes})[0])
+            assert next(field for field in saved["fields"] if field["column"] == "amount_cents")["description"] == "订单实际支付金额，单位为分。"
+            reloaded = json.loads(call(f"/api/demo/data-dictionary/{dataset_id}")[0])
+            assert next(field for field in reloaded["fields"] if field["column"] == "amount_cents")["chinese_name"] == "实付金额（分）"
+
+            csv_body, csv_headers = call(f"/api/demo/data-dictionary/{dataset_id}/export.csv")
+            assert csv_headers.get_content_type() == "text/csv"
+            rows = list(csv.DictReader(io.StringIO(csv_body.decode("utf-8-sig"))))
+            amount_row = next(row for row in rows if row["字段名"] == "amount_cents")
+            assert amount_row["中文名"] == "实付金额（分）"
+            assert amount_row["空值比例"] == "25.0%"
+            assert amount_row["业务说明"] == "订单实际支付金额，单位为分。"
+
+            markdown_body, markdown_headers = call(f"/api/demo/data-dictionary/{dataset_id}/export.md")
+            markdown = markdown_body.decode("utf-8")
+            assert markdown_headers.get_content_type() == "text/markdown"
+            assert "| 实付金额（分） | amount_cents | 整数 | 1 | 25.0% | 1250、2450、800 | 订单实际支付金额，单位为分。 |" in markdown
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            worker.join(timeout=5)
+            if previous_data_directory is None:
+                os.environ.pop("WAREHOUSE_STUDIO_DATA", None)
+            else:
+                os.environ["WAREHOUSE_STUDIO_DATA"] = previous_data_directory
+
+    print("PASS: 看板 HTTP 入口导入原创 CSV、编辑并持久化字段说明、导出 CSV 和 Markdown")
+
+
+if __name__ == "__main__":
+    main()
