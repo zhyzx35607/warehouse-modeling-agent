@@ -19,3 +19,4 @@ test-results*.txt
 
 dashboard/.npm-cache/
 dashboard/.join-browser-npm-cache/
+dashboard/.join-browser-cache/
