@@ -1,5 +1,7 @@
-customer_id,region
-1,East
-2,West
-2,South
-3,North
+tenant_id,customer_id,customer_name,region,segment
+north,1001,林岚,华东,普通
+north,1002,陈序,华北,企业
+north,1002,沈禾,华南,普通
+south,1002,唐宁,华西,企业
+south,1003,周远,华东,普通
+north,1004,许安,西南,新客

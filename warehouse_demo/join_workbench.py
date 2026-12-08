@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
-from warehouse_modeling_agent.join_workbench import export_csv, join_csv
+from warehouse_modeling_agent.join_preview import export_csv, export_sql, preview_csv
 from warehouse_modeling_agent.join_workbench.core import _read_csv
 from warehouse_demo.sources import MAX_SOURCE_BYTES
 
@@ -18,11 +18,6 @@ def _paths(data_directory: Path, identifier: str) -> tuple[Path, Path]:
         raise ValueError("Invalid dataset ID")
     directory = data_directory / "join-workbench" / "datasets"
     return directory / f"{identifier}.csv", directory / f"{identifier}.json"
-
-
-def _csv_details(csv_text: str, label: str) -> tuple[list[str], int]:
-    columns, rows = _read_csv(csv_text, label)
-    return columns, len(rows)
 
 
 def _safe_name(name: str) -> str:
@@ -44,7 +39,7 @@ def _save_dataset(
     identifier: str | None = None,
 ) -> dict:
     name = _safe_name(name)
-    columns, row_count = _csv_details(csv_text, name)
+    columns, rows = _read_csv(csv_text, name)
     identifier = identifier or uuid4().hex
     csv_path, metadata_path = _paths(data_directory, identifier)
     csv_path.parent.mkdir(parents=True, exist_ok=True)
@@ -52,7 +47,8 @@ def _save_dataset(
         "id": identifier,
         "name": name,
         "columns": columns,
-        "row_count": row_count,
+        "row_count": len(rows),
+        "sample_rows": rows[:3],
     }
     write_id = uuid4().hex
     csv_temp = csv_path.with_name(f"{csv_path.name}.{write_id}.tmp")
@@ -61,7 +57,7 @@ def _save_dataset(
     metadata_temp.write_text(json.dumps(metadata, ensure_ascii=False), encoding="utf-8")
     csv_temp.replace(csv_path)
     metadata_temp.replace(metadata_path)
-    return {key: metadata[key] for key in ("id", "name", "columns", "row_count")}
+    return metadata
 
 
 def _read_metadata(metadata_path: Path) -> dict:
@@ -84,9 +80,12 @@ def list_datasets(data_directory: Path) -> list[dict]:
             metadata = _read_metadata(metadata_path)
             csv_path, _ = _paths(data_directory, metadata.get("id", ""))
             if csv_path.is_file():
+                if "sample_rows" not in metadata:
+                    _, rows = _read_csv(csv_path.read_text(encoding="utf-8"), metadata["name"])
+                    metadata["sample_rows"] = rows[:3]
                 datasets.append({
                     key: metadata[key]
-                    for key in ("id", "name", "columns", "row_count")
+                    for key in ("id", "name", "columns", "row_count", "sample_rows")
                     if key in metadata
                 })
         except (FileNotFoundError, ValueError):
@@ -104,9 +103,13 @@ def _dataset_paths(data_directory: Path, identifier: str) -> tuple[dict, Path]:
 
 def get_dataset(data_directory: Path, identifier: str) -> dict:
     metadata, csv_path = _dataset_paths(data_directory, identifier)
+    csv_text = csv_path.read_text(encoding="utf-8")
+    if "sample_rows" not in metadata:
+        _, rows = _read_csv(csv_text, metadata["name"])
+        metadata["sample_rows"] = rows[:3]
     return {
-        "dataset": {key: metadata[key] for key in ("id", "name", "columns", "row_count")},
-        "csv_text": csv_path.read_text(encoding="utf-8"),
+        "dataset": {key: metadata[key] for key in ("id", "name", "columns", "row_count", "sample_rows")},
+        "csv_text": csv_text,
     }
 
 
@@ -138,9 +141,10 @@ def load_examples(data_directory: Path, examples_directory: Path) -> dict:
     return datasets
 
 
-def _joined_result(data_directory: Path, payload: dict) -> dict:
+def _joined_result(data_directory: Path, payload: dict, *, include_rows: bool = True) -> dict:
     expected = {
         "left_dataset_id", "right_dataset_id", "key_pairs", "join_type", "suffixes",
+        "output_columns",
     }
     if set(payload) - expected or not {"left_dataset_id", "right_dataset_id", "key_pairs"} <= set(payload):
         raise ValueError("Provide two dataset IDs and at least one key pair")
@@ -155,7 +159,7 @@ def _joined_result(data_directory: Path, payload: dict) -> dict:
 
     left = get_dataset(data_directory, payload["left_dataset_id"])
     right = get_dataset(data_directory, payload["right_dataset_id"])
-    return join_csv(
+    return preview_csv(
         left["csv_text"],
         right["csv_text"],
         left_name=left["dataset"]["name"],
@@ -163,12 +167,14 @@ def _joined_result(data_directory: Path, payload: dict) -> dict:
         key_pairs=payload["key_pairs"],
         join_type=join_type,
         suffixes=suffixes,
+        output_columns=payload.get("output_columns"),
         preview_limit=100,
+        include_rows=include_rows,
     )
 
 
 def preview_join(data_directory: Path, payload: dict) -> dict:
-    result = _joined_result(data_directory, payload)
+    result = _joined_result(data_directory, payload, include_rows=False)
     return {
         "columns": result["columns"],
         "rows": result["preview_rows"],
@@ -181,12 +187,15 @@ def preview_join(data_directory: Path, payload: dict) -> dict:
         "output_key_pairs": result["output_key_pairs"],
         "suffixes": result["suffixes"],
         "join_type": result["join_type"],
+        "selected_columns": result["selected_columns"],
+        "sql": export_sql(result),
     }
 
 
 def save_join(data_directory: Path, payload: dict) -> dict:
     allowed = {
         "left_dataset_id", "right_dataset_id", "key_pairs", "join_type", "suffixes", "name",
+        "output_columns",
     }
     required = {"left_dataset_id", "right_dataset_id", "key_pairs", "name"}
     if set(payload) - allowed or not required <= set(payload):
@@ -200,3 +209,11 @@ def save_join(data_directory: Path, payload: dict) -> dict:
         export_csv(result),
     )
     return {"dataset": dataset}
+
+
+def export_join_csv(data_directory: Path, payload: dict) -> str:
+    return export_csv(_joined_result(data_directory, payload))
+
+
+def export_join_sql(data_directory: Path, payload: dict) -> str:
+    return export_sql(_joined_result(data_directory, payload, include_rows=False))

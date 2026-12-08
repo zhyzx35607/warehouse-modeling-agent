@@ -1,123 +1,140 @@
 <template>
   <main class="join-page">
-    <p class="eyebrow">WAREHOUSE LAB / DATA PREPARATION</p>
-    <h1>Join datasets</h1>
-    <p class="intro">Choose two saved CSV datasets, match one or more key pairs, and inspect the output before using it in the modeling studio.</p>
+    <p class="eyebrow">仓库实验室 / 数据准备</p>
+    <h1>关联数据表</h1>
+    <p class="intro">导入订单表和客户表，选择一个或多个关联字段，检查匹配结果后下载完整 CSV 或可执行 SQL。</p>
 
     <section class="panel">
       <div class="section-heading">
-        <div><h2>Datasets</h2><p>Upload CSV files or start with the customers and orders example.</p></div>
-        <button class="secondary" :disabled="busy" @click="loadExamples">Load customers and orders example</button>
+        <div><h2>业务数据表</h2><p>上传 CSV，或载入包含未匹配客户、重复关联键和复合键的原创订单示例。</p></div>
+        <button class="secondary" :disabled="busy" @click="loadExamples">载入订单与客户示例</button>
       </div>
-      <label class="file-picker">Upload CSV datasets
-        <input type="file" accept=".csv,text/csv" multiple @change="uploadFiles">
+      <label class="file-picker">选择 CSV 文件
+        <input type="file" accept=".csv,text/csv" multiple @change="uploadFiles" aria-label="导入 CSV 数据表">
       </label>
-      <p v-if="uploading" class="hint" role="status">Uploading {{ uploading }}…</p>
-      <p v-if="datasets.length" class="hint">{{ datasets.length }} saved dataset{{ datasets.length === 1 ? '' : 's' }} available.</p>
+      <p v-if="uploading" class="hint" role="status">正在导入 {{ uploading }}…</p>
+      <p v-if="datasets.length" class="hint">已有 {{ datasets.length }} 张数据表。</p>
     </section>
 
     <section class="panel">
-      <h2>Join setup</h2>
+      <h2>关联设置</h2>
       <div class="selection-grid">
-        <label>Left dataset
+        <label>左表
           <select v-model="leftId" @change="resetPreview">
-            <option value="">Select a dataset</option>
-            <option v-for="dataset in datasets" :key="dataset.id" :value="dataset.id">{{ dataset.name }} · {{ dataset.row_count }} rows</option>
+            <option value="">选择数据表</option>
+            <option v-for="dataset in datasets" :key="dataset.id" :value="dataset.id">{{ dataset.name }} · {{ dataset.row_count }} 行</option>
           </select>
         </label>
-        <label>Right dataset
+        <label>右表
           <select v-model="rightId" @change="resetPreview">
-            <option value="">Select a dataset</option>
-            <option v-for="dataset in datasets" :key="dataset.id" :value="dataset.id">{{ dataset.name }} · {{ dataset.row_count }} rows</option>
+            <option value="">选择数据表</option>
+            <option v-for="dataset in datasets" :key="dataset.id" :value="dataset.id">{{ dataset.name }} · {{ dataset.row_count }} 行</option>
           </select>
         </label>
-        <label>Join type
-          <select v-model="joinType" @change="resetPreview"><option value="left">Left join</option><option value="inner">Inner join</option></select>
+        <label>关联方式
+          <select v-model="joinType" @change="resetPreview"><option value="left">左连接</option><option value="inner">内连接</option></select>
         </label>
       </div>
 
       <div v-if="leftDataset && rightDataset" class="key-section">
-        <div class="section-heading"><h3>Key pairs</h3><button class="text-button" :disabled="!canAddKey" @click="addKeyPair">Add key pair</button></div>
+        <div class="section-heading"><div><h3>关联字段</h3><p>每行是一组等值条件；全部字段都相同时才匹配。字段旁显示两侧样例值。</p></div><button class="text-button" :disabled="!canAddKey" @click="addKeyPair">添加字段</button></div>
         <div v-for="(pair, index) in keyPairs" :key="index" class="key-row">
-          <label>Left key
-            <select v-model="pair.left" @change="resetPreview"><option value="">Select a column</option><option v-for="column in leftDataset.columns" :key="column" :value="column">{{ column }}</option></select>
+          <label>左表字段
+            <select v-model="pair.left" @change="resetPreview"><option value="">选择字段</option><option v-for="column in leftDataset.columns" :key="column" :value="column">{{ fieldLabel(leftId, column) }}</option></select>
           </label>
-          <span class="equals">equals</span>
-          <label>Right key
-            <select v-model="pair.right" @change="resetPreview"><option value="">Select a column</option><option v-for="column in rightDataset.columns" :key="column" :value="column">{{ column }}</option></select>
+          <span class="equals">等于</span>
+          <label>右表字段
+            <select v-model="pair.right" @change="resetPreview"><option value="">选择字段</option><option v-for="column in rightDataset.columns" :key="column" :value="column">{{ fieldLabel(rightId, column) }}</option></select>
           </label>
-          <button v-if="keyPairs.length > 1" class="remove-button" :aria-label="`Remove key pair ${index + 1}`" @click="removeKeyPair(index)">Remove</button>
+          <button v-if="keyPairs.length > 1" class="remove-button" :aria-label="`删除第 ${index + 1} 组关联字段`" @click="removeKeyPair(index)">删除</button>
         </div>
       </div>
 
-      <details v-if="leftDataset && rightDataset" class="suffix-controls">
-        <summary>Overlapping column suffixes</summary>
-        <div class="selection-grid">
-          <label>Left suffix<input v-model="suffixes.left" @input="resetPreview" maxlength="20"></label>
-          <label>Right suffix<input v-model="suffixes.right" @input="resetPreview" maxlength="20"></label>
+      <div v-if="leftDataset && rightDataset" class="output-fields">
+        <div class="section-heading"><div><h3>输出字段</h3><p>默认保留两侧全部字段，可取消不需要的列；同名字段会自动加上左右表后缀。</p></div><button class="text-button" @click="selectAllFields">全选</button></div>
+        <div class="field-columns">
+          <fieldset><legend>左表 · {{ leftDataset.name }}</legend><label v-for="column in leftDataset.columns" :key="`left:${column}`" class="field-option"><input v-model="selectedOutputFields" type="checkbox" :value="fieldId('left', column)" @change="resetPreview"><span>{{ fieldLabel(leftId, column) }}</span></label></fieldset>
+          <fieldset><legend>右表 · {{ rightDataset.name }}</legend><label v-for="column in rightDataset.columns" :key="`right:${column}`" class="field-option"><input v-model="selectedOutputFields" type="checkbox" :value="fieldId('right', column)" @change="resetPreview"><span>{{ fieldLabel(rightId, column) }}</span></label></fieldset>
         </div>
-        <p class="hint">Suffixes are added only to column names that occur in both datasets.</p>
+        <p class="hint">已选择 {{ selectedOutputFields.length }} 个输出字段。</p>
+      </div>
+
+      <details v-if="leftDataset && rightDataset" class="suffix-controls">
+        <summary>同名字段后缀</summary>
+        <div class="selection-grid">
+          <label>左表后缀<input v-model="suffixes.left" @input="resetPreview" maxlength="20"></label>
+          <label>右表后缀<input v-model="suffixes.right" @input="resetPreview" maxlength="20"></label>
+        </div>
+        <p class="hint">仅当两张表都包含同名字段时，才会添加后缀。</p>
       </details>
 
-      <button class="primary" :disabled="busy || !canPreview" @click="previewJoin">{{ busy === 'preview' ? 'Building preview…' : 'Preview join' }}</button>
+      <button class="primary" :disabled="busy || !canPreview || !selectedOutputFields.length" @click="previewJoin">{{ busy === 'preview' ? '正在计算预览…' : '预览关联结果' }}</button>
     </section>
 
     <p v-if="error" class="error" role="alert">{{ error }}</p>
 
     <template v-if="preview">
-      <section class="summary-grid" aria-label="Join counts">
-        <article><span>Output rows</span><strong>{{ preview.stats.output_row_count }}</strong></article>
-        <article><span>Matched left rows</span><strong>{{ preview.stats.matched_left_rows }}</strong><small>{{ preview.stats.unmatched_left_rows }} unmatched</small></article>
-        <article><span>Matched right rows</span><strong>{{ preview.stats.matched_right_rows }}</strong><small>{{ preview.stats.unmatched_right_rows }} unmatched</small></article>
-        <article><span>Duplicate-key groups</span><strong>{{ preview.stats.left_duplicate_key_groups + preview.stats.right_duplicate_key_groups }}</strong><small>{{ preview.stats.left_duplicate_key_groups }} left · {{ preview.stats.right_duplicate_key_groups }} right</small></article>
+      <section class="summary-grid" aria-label="关联数量统计">
+        <article><span>输入行数</span><strong>{{ leftDataset.row_count }} + {{ rightDataset.row_count }}</strong><small>左表 + 右表</small></article>
+        <article><span>匹配行数</span><strong>{{ preview.stats.matched_left_rows }} / {{ preview.stats.matched_right_rows }}</strong><small>左表 / 右表</small></article>
+        <article><span>未匹配行数</span><strong>{{ preview.stats.unmatched_left_rows }} / {{ preview.stats.unmatched_right_rows }}</strong><small>左表 / 右表</small></article>
+        <article><span>输出行数</span><strong>{{ preview.stats.output_row_count }}</strong><small>{{ preview.stats.left_duplicate_key_groups + preview.stats.right_duplicate_key_groups }} 组重复键</small></article>
       </section>
 
       <section class="panel unmatched-panel">
-        <h2>Unmatched source rows</h2>
-        <p>Rows with missing or unmatched join keys remain unmatched. These examples show the original CSV row number and values.</p>
+        <h2>未匹配数据</h2>
+        <p>左连接会保留左表未匹配行；右表未匹配行不会进入左连接结果。示例显示原 CSV 行号和字段值。</p>
         <div class="example-columns">
-          <div><h3>Left · {{ preview.stats.unmatched_left_rows }} unmatched</h3><pre>{{ formatRows(preview.unmatched_left_examples || []) || 'No unmatched left rows.' }}</pre></div>
-          <div><h3>Right · {{ preview.stats.unmatched_right_rows }} unmatched</h3><pre>{{ formatRows(preview.unmatched_right_examples || []) || 'No unmatched right rows.' }}</pre></div>
+          <div><h3>左表 · {{ preview.stats.unmatched_left_rows }} 行未匹配</h3><pre>{{ formatRows(preview.unmatched_left_examples || []) || '左表没有未匹配行。' }}</pre></div>
+          <div><h3>右表 · {{ preview.stats.unmatched_right_rows }} 行未匹配</h3><pre>{{ formatRows(preview.unmatched_right_examples || []) || '右表没有未匹配行。' }}</pre></div>
         </div>
       </section>
 
       <section class="panel expansion-panel">
-        <h2>Duplicate-key row expansion</h2>
-        <p>{{ preview.stats.expanded_left_rows }} left rows match multiple right rows, adding {{ preview.stats.extra_output_rows_from_duplicates }} output rows from duplicate-key combinations across {{ preview.stats.many_to_many_key_groups }} many-to-many key groups.</p>
-        <p class="hint">Missing key rows are counted as unmatched. Left {{ preview.stats.missing_left_key_rows }} · right {{ preview.stats.missing_right_key_rows }}.</p>
+        <h2>重复键展开</h2>
+        <p>{{ preview.stats.expanded_left_rows }} 行左表数据匹配到多行右表数据；重复匹配额外产生 {{ preview.stats.extra_output_rows_from_duplicates }} 行结果，共有 {{ preview.stats.many_to_many_key_groups }} 组多对多关联键。</p>
+        <p class="hint">关联字段为空的记录视为未匹配：左表 {{ preview.stats.missing_left_key_rows }} 行，右表 {{ preview.stats.missing_right_key_rows }} 行。</p>
         <div v-if="preview.expansion_examples.length" class="expansion-list">
           <article v-for="(example, index) in preview.expansion_examples" :key="index" class="expansion-example">
-            <h3>Key {{ keyLabel(example.key) }}</h3>
+            <h3>关联键：{{ keyLabel(example.key) }}</h3>
             <div class="example-columns">
-              <div><h4>Left source rows · {{ example.left_count }}</h4><pre>{{ formatRows(example.left_rows) }}</pre></div>
-              <div><h4>Right source rows · {{ example.right_count }}</h4><pre>{{ formatRows(example.right_rows) }}</pre></div>
+              <div><h4>左表源行 · {{ example.left_count }}</h4><pre>{{ formatRows(example.left_rows) }}</pre></div>
+              <div><h4>右表源行 · {{ example.right_count }}</h4><pre>{{ formatRows(example.right_rows) }}</pre></div>
             </div>
-            <p>{{ example.output_row_count }} joined rows result from this key.</p>
-            <details><summary>Joined example rows</summary><pre class="joined-example-rows">{{ formatRows(example.joined_rows) }}</pre></details>
+            <p>该关联键展开为 {{ example.output_row_count }} 行结果。</p>
+            <details><summary>查看展开后的关联行</summary><pre class="joined-example-rows">{{ formatRows(example.joined_rows) }}</pre></details>
           </article>
         </div>
-        <p v-else class="hint">No left rows expand from duplicate matches with these keys.</p>
+        <p v-else class="hint">当前关联字段没有产生一对多展开。</p>
       </section>
 
       <section class="panel preview-panel">
-        <div class="section-heading"><div><h2>Joined rows</h2><p>Showing {{ previewRows.length }} of {{ preview.stats.output_row_count }} rows.</p></div></div>
+        <div class="section-heading"><div><h2>关联结果预览</h2><p>当前显示 {{ previewRows.length }} 行，共 {{ preview.stats.output_row_count }} 行；重复键对应的每组匹配都会展开为独立结果行。</p></div></div>
         <div class="table-scroll"><table>
           <thead><tr><th v-for="column in preview.columns" :key="column">{{ column }}</th></tr></thead>
           <tbody><tr v-for="(row, index) in previewRows" :key="index"><td v-for="column in preview.columns" :key="column">{{ row[column] ?? '' }}</td></tr></tbody>
         </table></div>
       </section>
 
-      <section class="panel save-panel">
-        <h2>Save joined dataset</h2>
-        <div class="save-controls">
-          <label>Dataset name<input v-model.trim="saveName" maxlength="100" placeholder="customers_orders_joined"></label>
-          <button class="primary" :disabled="busy || !saveName" @click="saveJoin">{{ busy === 'save' ? 'Saving…' : 'Save dataset' }}</button>
+      <section class="panel export-panel">
+        <h2>导出结果</h2>
+        <p>CSV 将包含全部 {{ preview.stats.output_row_count }} 行。SQL 可下载后复制到 SQLite 查询入口执行；数据表名使用已导入 CSV 文件名（不含 .csv）。</p>
+        <label class="export-name">输出数据表名称<input v-model.trim="saveName" maxlength="100" placeholder="orders_customers_joined"></label>
+        <div class="actions">
+          <button class="secondary" :disabled="busy" @click="downloadCsv">{{ busy === 'csv' ? '正在生成 CSV…' : '下载完整合并 CSV' }}</button>
+          <button class="primary" :disabled="busy" @click="downloadSql">{{ busy === 'sql' ? '正在生成 SQL…' : '下载可执行 SQL' }}</button>
+          <button class="secondary" :disabled="busy || !saveName" @click="saveJoin">{{ busy === 'save' ? '正在保存…' : '保存到数据表' }}</button>
         </div>
+        <p v-if="exportMessage" class="hint" role="status">{{ exportMessage }}</p>
+      </section>
+
+      <section v-if="savedDataset" class="panel save-panel">
+        <h2>已生成合并数据表</h2>
         <div v-if="savedDataset" class="saved-result" role="status">
-          <p><strong>{{ savedDataset.name }}</strong> · {{ savedDataset.row_count }} rows · {{ savedDataset.columns.length }} columns</p>
+          <p><strong>{{ savedDataset.name }}</strong> · {{ savedDataset.row_count }} 行 · {{ savedDataset.columns.length }} 列</p>
           <div class="actions">
-            <a class="button secondary" :href="`/api/demo/join/datasets/${encodeURIComponent(savedDataset.id)}/csv`">Download joined CSV</a>
-            <button class="primary" @click="openModeling">Open in modeling studio</button>
+            <a class="button secondary" :href="`/api/demo/join/datasets/${encodeURIComponent(savedDataset.id)}/csv`" :download="`${savedDataset.name}.csv`">下载合并 CSV</a>
+            <button class="primary" @click="openModeling">在建模工作台中打开</button>
           </div>
         </div>
       </section>
@@ -142,6 +159,8 @@ const saveName = ref('')
 const busy = ref('')
 const uploading = ref('')
 const error = ref('')
+const selectedOutputFields = ref([])
+const exportMessage = ref('')
 
 const leftDataset = computed(() => datasets.value.find(dataset => dataset.id === leftId.value))
 const rightDataset = computed(() => datasets.value.find(dataset => dataset.id === rightId.value))
@@ -164,7 +183,13 @@ watch([leftId, rightId], () => {
   saveName.value = leftDataset.value && rightDataset.value
     ? `${safeName(leftDataset.value.name)}_${safeName(rightDataset.value.name)}_joined`
     : ''
+  selectedOutputFields.value = leftDataset.value && rightDataset.value
+    ? [...leftDataset.value.columns.map(column => fieldId('left', column)), ...rightDataset.value.columns.map(column => fieldId('right', column))]
+    : []
+  resetPreview()
 })
+
+watch(joinType, resetPreview)
 
 function safeName(value) {
   return value.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '') || 'dataset'
@@ -173,8 +198,35 @@ function safeName(value) {
 async function requestJson(path, options) {
   const response = await fetch(path, options)
   const result = await response.json().catch(() => null)
-  if (!response.ok) throw new Error(result?.detail || `Request failed (HTTP ${response.status})`)
+  if (!response.ok) throw new Error(result?.detail || `请求失败（HTTP ${response.status}）`)
   return result
+}
+
+function fieldId(side, column) {
+  return `${side}::${column}`
+}
+
+function fieldLabel(datasetId, column) {
+  const dataset = datasets.value.find(item => item.id === datasetId)
+  const examples = (dataset?.sample_rows || []).map(row => row?.[column]).filter(value => value != null && String(value).trim() !== '')
+  const sampleText = [...new Set(examples.map(value => String(value)))].slice(0, 3).join('、')
+  return sampleText ? `${column}（示例：${sampleText}）` : column
+}
+
+function selectAllFields() {
+  if (!leftDataset.value || !rightDataset.value) return
+  selectedOutputFields.value = [
+    ...leftDataset.value.columns.map(column => fieldId('left', column)),
+    ...rightDataset.value.columns.map(column => fieldId('right', column)),
+  ]
+  resetPreview()
+}
+
+function outputColumns() {
+  return selectedOutputFields.value.map(value => {
+    const separator = value.indexOf('::')
+    return {side: value.slice(0, separator), column: value.slice(separator + 2)}
+  })
 }
 
 async function loadDatasets() {
@@ -210,7 +262,7 @@ async function uploadFiles(event) {
   busy.value = 'upload'
   try {
     for (const file of selected) {
-      if (!file.name.toLowerCase().endsWith('.csv')) throw new Error('Choose CSV files only.')
+      if (!file.name.toLowerCase().endsWith('.csv')) throw new Error('只能导入 CSV 文件。')
       const csvText = new TextDecoder('utf-8', {fatal: true}).decode(await file.arrayBuffer())
       uploading.value = file.name
       await requestJson('/api/demo/join/datasets', {
@@ -220,7 +272,7 @@ async function uploadFiles(event) {
     }
     await loadDatasets()
   } catch (exception) {
-    error.value = exception.message || 'Could not upload the CSV files.'
+    error.value = exception.message || 'CSV 文件导入失败。'
   } finally {
     busy.value = ''
     uploading.value = ''
@@ -250,6 +302,7 @@ function requestPayload() {
     key_pairs: keyPairs.value.map(pair => ({...pair})),
     join_type: joinType.value,
     suffixes: {...suffixes},
+    output_columns: outputColumns(),
   }
 }
 
@@ -257,6 +310,7 @@ async function previewJoin() {
   if (!canPreview.value || busy.value) return
   busy.value = 'preview'
   error.value = ''
+  exportMessage.value = ''
   savedDataset.value = null
   try {
     preview.value = await requestJson('/api/demo/join/preview', {
@@ -287,6 +341,44 @@ async function saveJoin() {
   }
 }
 
+async function downloadFile(path, filename, mode) {
+  if (!preview.value || busy.value) return
+  busy.value = mode
+  error.value = ''
+  exportMessage.value = ''
+  try {
+    const response = await fetch(path, {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(requestPayload()),
+    })
+    if (!response.ok) {
+      const result = await response.json().catch(() => null)
+      throw new Error(result?.detail || `导出失败（HTTP ${response.status}）`)
+    }
+    const blob = await response.blob()
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = filename
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+    URL.revokeObjectURL(url)
+    exportMessage.value = mode === 'csv' ? '合并 CSV 已开始下载。' : 'SQL 已开始下载，可复制到 SQLite 查询入口执行。'
+  } catch (exception) {
+    error.value = exception.message || '导出失败。'
+  } finally {
+    busy.value = ''
+  }
+}
+
+function downloadCsv() {
+  return downloadFile('/api/demo/join/export/csv', 'join-result.csv', 'csv')
+}
+
+function downloadSql() {
+  return downloadFile('/api/demo/join/export/sql', 'join-result.sql', 'sql')
+}
+
 function openModeling() {
   if (savedDataset.value) router.push({path: '/studio', query: {dataset_id: savedDataset.value.id}})
 }
@@ -294,7 +386,7 @@ function openModeling() {
 function formatRows(rows) {
   return rows.map(source => {
     const rowNumber = source.row_number ?? [source.left_row_number, source.right_row_number].filter(value => value != null).join('/')
-    const label = rowNumber ? `CSV row ${rowNumber}` : 'Joined row'
+    const label = rowNumber ? `CSV 第 ${rowNumber} 行` : '关联结果行'
     return `${label}: ${JSON.stringify(source.values ?? source.row ?? source)}`
   }).join('\n')
 }

@@ -21,7 +21,7 @@
           <router-link to="/customer-segments" class="nav-link" active-class="nav-link-active">客户分群</router-link>
           <router-link to="/conversion-funnels" class="nav-link" active-class="nav-link-active">转化漏斗</router-link>
           <router-link to="/studio" class="nav-link" active-class="nav-link-active">建模工作台</router-link>
-          <router-link to="/join-datasets" class="nav-link" active-class="nav-link-active">Join datasets</router-link>
+          <router-link to="/join-datasets" class="nav-link" active-class="nav-link-active">关联预览</router-link>
           <router-link to="/pivot-explorer" class="nav-link" active-class="nav-link-active">Pivot explorer</router-link>
           <router-link to="/cohort-explorer" class="nav-link" active-class="nav-link-active">{{ $t('nav.cohorts') }}</router-link>
           <router-link v-if="health?.mode !== 'offline-demo'" to="/live" class="nav-link" active-class="nav-link-active">Live</router-link>

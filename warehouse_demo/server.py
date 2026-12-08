@@ -175,6 +175,20 @@ class Handler(SimpleHTTPRequestHandler):
                     ))
                 if path == '/api/demo/join/preview':
                     return self.send_json(join_workbench.preview_join(data_directory, payload))
+                if path == '/api/demo/join/export/csv':
+                    content = join_workbench.export_join_csv(data_directory, payload)
+                    return self.send_bytes(
+                        content.encode('utf-8'),
+                        'text/csv; charset=utf-8',
+                        filename='join-result.csv',
+                    )
+                if path == '/api/demo/join/export/sql':
+                    content = join_workbench.export_join_sql(data_directory, payload)
+                    return self.send_bytes(
+                        content.encode('utf-8'),
+                        'text/plain; charset=utf-8',
+                        filename='join-result.sql',
+                    )
                 if path == '/api/demo/join/save':
                     return self.send_json(join_workbench.save_join(data_directory, payload))
                 return self.send_json({'detail': 'Unknown join workbench route'}, 404)

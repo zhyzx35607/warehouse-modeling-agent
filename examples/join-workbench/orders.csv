@@ -1,5 +1,8 @@
-order_id,customer_id,order_date,status
-101,1,2026-01-03,paid
-102,2,2026-01-04,paid
-103,2,2026-01-05,cancelled
-104,99,2026-01-06,paid
+tenant_id,customer_id,order_id,order_date,status,amount_cents
+north,1001,O-2026-001,2026-01-04,paid,12800
+north,1002,O-2026-002,2026-01-05,paid,7600
+north,1002,O-2026-003,2026-01-07,cancelled,4200
+south,1002,O-2026-004,2026-01-08,paid,11800
+north,9999,O-2026-005,2026-01-09,paid,9900
+south,1002,O-2026-006,2026-01-10,paid,15300
+south,1002,O-2026-007,2026-01-11,paid,8700

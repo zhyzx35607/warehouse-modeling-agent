@@ -1,9 +1,16 @@
-# Join workbench examples
+# 订单与客户关联示例
 
-Upload `customers.csv` as the left dataset and `orders.csv` as the right dataset, then join on `customer_id`.
+在关联预览中将 `customers.csv` 作为左表、`orders.csv` 作为右表，添加两组字段映射：`tenant_id` 对 `tenant_id`、`customer_id` 对 `customer_id`。这两个字段共同构成复合键；客户编号会在不同租户重复出现，只按客户编号关联会把不同租户的订单混在一起。
 
-- Customer 2 appears twice in `customers.csv`, and has two orders. The join produces four rows for that key.
-- Customer 3 has no orders.
-- Order 104 references customer 99, which is absent from the customer file.
+示例特意覆盖这些业务情况：
 
-The examples are intentionally small so each expanded and unmatched row is visible in the preview.
+- 北区租户的客户 `1002` 有两条客户记录，且各有两笔订单；这一复合键会展开为 4 行，帮助识别多对多数据。
+- 南区租户的客户 `1002` 有三笔订单；同一客户编号在不同租户中代表不同客户。
+- 客户 `1003` 和 `1004` 没有订单，左连接会保留这两位未下单客户。
+- 订单 `O-2026-005` 引用了不存在的客户 `9999`，不会出现在以客户表为左表的左连接中；它会计入未匹配右表行。
+
+以客户表为左表、按上述复合键关联时，左表有 6 行、右表有 7 行：左连接输出 10 行（未匹配左表 2 行、未匹配右表 1 行），内连接输出 8 行。关系展开示例会分别展示北区的 `2 × 2 = 4` 行和南区的 `1 × 3 = 3` 行。
+
+文件均为 UTF-8 文本，表头可直接用于页面的字段下拉框。可在表格预览中核对字段样例，选择输出列后下载完整 CSV 与 SQL。
+
+SQL 使用仓库现有的 SQLite 执行环境；表名取上传文件名去除 `.csv` 后缀，因此本例使用 `"customers"` 和 `"orders"`。执行前须将这两份 CSV 导入同名表并保留原字段名。生成的 SQL 会保留本次关联类型、复合键、输出列选择及重名列别名。
