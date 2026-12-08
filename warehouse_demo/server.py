@@ -19,6 +19,9 @@ from warehouse_modeling_agent.revenue_drivers import analyze_csv, export_csv, ex
 from warehouse_modeling_agent.customer_segments import analyze_orders as analyze_customer_segments
 from warehouse_modeling_agent.customer_segments import export_csv as export_customer_segments
 from warehouse_modeling_agent.customer_segments import preview_csv as preview_customer_segments
+from warehouse_modeling_agent.customer_rfm import analyze_orders as analyze_customer_rfm
+from warehouse_modeling_agent.customer_rfm import export_csv as export_customer_rfm
+from warehouse_modeling_agent.customer_rfm import preview_csv as preview_customer_rfm
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -103,6 +106,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({'detail': 'Revenue driver requests must use POST'}, 405)
             if path.startswith('/api/demo/customer-segments/'):
                 return self.send_json({'detail': 'Customer segment requests must use POST'}, 405)
+            if path.startswith('/api/demo/customer-rfm/'):
+                return self.send_json({'detail': '客户 RFM 请求请使用 POST'}, 405)
             if path == '/api/demo/template.zip':
                 return self.send_bytes(history.zip_template(), 'application/zip', filename='warehouse-csv-template.zip')
             if path == '/api/demo/runs':
@@ -149,13 +154,14 @@ class Handler(SimpleHTTPRequestHandler):
             revenue_drivers = path.startswith('/api/demo/revenue-drivers/')
             inventory_analysis = path == '/api/demo/inventory-planner/analyze'
             customer_segments = path.startswith('/api/demo/customer-segments/')
+            customer_rfm = path.startswith('/api/demo/customer-rfm/')
             conversion_funnels = path.startswith('/api/demo/conversion-funnels/')
             cohort_analysis = path == '/api/demo/cohorts/analyze'
             retention_analysis = path == '/api/demo/retention-cohorts/analyze'
             revenue_analysis = path.startswith('/api/demo/revenue-drivers/')
             maximum = (
                 studio.MAX_REQUEST
-                if version_two or inventory_analysis or customer_segments or conversion_funnels or cohort_analysis or retention_analysis or revenue_analysis
+                if version_two or inventory_analysis or customer_segments or customer_rfm or conversion_funnels or cohort_analysis or retention_analysis or revenue_analysis
                 else MAX_SOURCE_BYTES * 2 + 65536 if path == '/api/demo/join/datasets'
                 else 65536 if join_workbench_request or pivot_explorer_request
                 else MAX_SOURCE_BYTES * 2 if path == '/api/demo/import' else 4096
@@ -297,6 +303,42 @@ class Handler(SimpleHTTPRequestHandler):
                     slug = payload['segment'].lower().replace(' ', '-')
                     return self.send_bytes(content.encode('utf-8'), 'text/csv; charset=utf-8', filename=f'customer-segments-{slug}.csv')
                 return self.send_json({'detail': 'Unknown customer segment route'}, 404)
+            if customer_rfm:
+                if path == '/api/demo/customer-rfm/preview':
+                    if set(payload) != {'csv_text'} or not isinstance(payload['csv_text'], str):
+                        raise ValueError('请提供 CSV 文本以预览字段和订单行')
+                    return self.send_json(preview_customer_rfm(payload['csv_text']))
+                if path in {'/api/demo/customer-rfm/analyze', '/api/demo/customer-rfm/export/csv'}:
+                    required = {
+                        'csv_text', 'customer_column', 'order_column', 'date_column',
+                        'value_column', 'analysis_date', 'recency_days',
+                        'min_frequency', 'min_monetary_value',
+                    }
+                    export = path.endswith('/export/csv')
+                    expected = required | ({'segment'} if export else set())
+                    if set(payload) != expected:
+                        raise ValueError('请提供 CSV、客户/订单/日期/金额映射、统计日期和分组阈值')
+                    if any(not isinstance(payload[key], str) for key in (
+                        'csv_text', 'customer_column', 'order_column', 'date_column',
+                        'value_column', 'analysis_date', 'min_monetary_value',
+                    )):
+                        raise ValueError('CSV、字段映射、统计日期和金额阈值必须为文本')
+                    options = (
+                        payload['csv_text'], payload['customer_column'], payload['order_column'],
+                        payload['date_column'], payload['value_column'], payload['analysis_date'],
+                        payload['recency_days'], payload['min_frequency'], payload['min_monetary_value'],
+                    )
+                    if not export:
+                        return self.send_json(analyze_customer_rfm(*options))
+                    if not isinstance(payload['segment'], str):
+                        raise ValueError('请选择一个客户分组进行导出')
+                    csv_content = export_customer_rfm(*options[:6], payload['segment'], *options[6:])
+                    slug = payload['segment'].lower().replace(' ', '-')
+                    return self.send_bytes(
+                        csv_content.encode('utf-8-sig'), 'text/csv; charset=utf-8',
+                        filename=f'customer-rfm-{slug}.csv',
+                    )
+                return self.send_json({'detail': '未知的客户 RFM 接口'}, 404)
             if conversion_funnels:
                 action = path.removeprefix('/api/demo/conversion-funnels/')
                 if action not in {'preview', 'analyze', 'export/csv'}:
