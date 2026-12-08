@@ -7,7 +7,7 @@
     <section class="panel picker-panel" aria-label="选择数据表">
       <div class="picker-row">
         <label>已导入的数据表
-          <select v-model="datasetId" :disabled="loadingDatasets || !datasets.length" @change="loadDictionary">
+          <select v-model="datasetId" :disabled="loadingDatasets || saving || exporting || !datasets.length" @change="loadDictionary">
             <option value="">{{ loadingDatasets ? '正在读取数据表…' : '选择数据表' }}</option>
             <option v-for="dataset in datasets" :key="dataset.id" :value="String(dataset.id)">
               {{ dataset.name }}<template v-if="dataset.row_count != null"> · {{ dataset.row_count }} 行</template>
@@ -27,9 +27,9 @@
           <p v-if="fields.length">{{ fields.length }} 个字段<span v-if="selectedDataset?.row_count != null"> · {{ selectedDataset.row_count }} 行数据</span></p>
         </div>
         <div class="actions">
-          <button class="secondary" :disabled="loading || saving || !fields.length" @click="saveDictionary">{{ saving ? '正在保存…' : '保存字段说明' }}</button>
-          <a v-if="fields.length" class="secondary link-button" :href="exportUrl('csv')" :download="`${safeFilename}.csv`">导出 CSV</a>
-          <a v-if="fields.length" class="secondary link-button" :href="exportUrl('md')" :download="`${safeFilename}.md`">导出 Markdown</a>
+          <button class="secondary" :disabled="loading || saving || exporting || !fields.length" @click="saveDictionary">{{ saving ? '正在保存…' : '保存字段说明' }}</button>
+          <button v-if="fields.length" class="secondary" :disabled="loading || saving || exporting" @click="exportDictionary('csv')">{{ exporting === 'csv' ? '正在保存并导出…' : '导出 CSV' }}</button>
+          <button v-if="fields.length" class="secondary" :disabled="loading || saving || exporting" @click="exportDictionary('md')">{{ exporting === 'md' ? '正在保存并导出…' : '导出 Markdown' }}</button>
         </div>
       </div>
 
@@ -55,8 +55,8 @@
               <td>{{ dataTypeLabel(field.data_type) }}</td>
               <td>{{ formatNulls(field) }}</td>
               <td class="examples"><span v-if="field.examples?.length">{{ field.examples.join('、') }}</span><span v-else class="muted">暂无非空示例</span></td>
-              <td><input v-model="field.chinese_name" :aria-label="`${field.column} 的中文名`" placeholder="例如：订单金额" @input="saved = false"></td>
-              <td><textarea v-model="field.description" :aria-label="`${field.column} 的业务说明`" rows="2" placeholder="说明口径、来源或使用注意事项" @input="saved = false"></textarea></td>
+              <td><input v-model="field.chinese_name" :disabled="saving || exporting" :aria-label="`${field.column} 的中文名`" placeholder="例如：订单金额" @input="saved = false"></td>
+              <td><textarea v-model="field.description" :disabled="saving || exporting" :aria-label="`${field.column} 的业务说明`" rows="2" placeholder="说明口径、来源或使用注意事项" @input="saved = false"></textarea></td>
             </tr>
           </tbody>
         </table>
@@ -76,6 +76,7 @@ const fields = ref([])
 const loadingDatasets = ref(false)
 const loading = ref(false)
 const saving = ref(false)
+const exporting = ref('')
 const error = ref('')
 const saved = ref(false)
 const dataTypeLabels = {
@@ -138,7 +139,7 @@ async function loadDictionary() {
 }
 
 async function saveDictionary() {
-  if (!datasetId.value || saving.value || !fields.value.length) return
+  if (!datasetId.value || saving.value || !fields.value.length) return false
   saving.value = true
   saved.value = false
   error.value = ''
@@ -150,8 +151,10 @@ async function saveDictionary() {
     })
     await responseJson(response, '保存字段说明失败。')
     saved.value = true
+    return true
   } catch (exception) {
     error.value = exception.message || '保存字段说明失败。'
+    return false
   } finally {
     saving.value = false
   }
@@ -159,6 +162,31 @@ async function saveDictionary() {
 
 function exportUrl(format) {
   return `/api/demo/data-dictionary/${encodeURIComponent(datasetId.value)}/export.${format}`
+}
+
+async function exportDictionary(format) {
+  if (loading.value || saving.value || exporting.value || !fields.value.length) return
+  exporting.value = format
+  try {
+    if (!await saveDictionary()) return
+    const response = await fetch(exportUrl(format))
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}))
+      throw new Error(body.detail || '导出数据字典失败。')
+    }
+    const url = URL.createObjectURL(await response.blob())
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = `${safeFilename.value}.${format === 'md' ? 'md' : 'csv'}`
+    document.body.append(anchor)
+    anchor.click()
+    anchor.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  } catch (exception) {
+    error.value = exception.message || '导出数据字典失败。'
+  } finally {
+    exporting.value = ''
+  }
 }
 
 function formatNulls(field) {

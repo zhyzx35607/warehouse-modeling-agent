@@ -33,8 +33,11 @@ def _read_csv(csv_text: str) -> tuple[list[str], list[dict[str, str]]]:
     if header is None:
         raise ValueError("CSV 必须包含表头")
 
-    columns = [value.strip() for value in header]
-    if not columns or any(not column for column in columns):
+    # Keep the exact field names used by the importer and dataset metadata.
+    # Whitespace-only headers are still invalid, while meaningful surrounding
+    # whitespace is part of the column name and must remain addressable.
+    columns = header
+    if not columns or any(not column.strip() for column in columns):
         raise ValueError("CSV 字段名不能为空")
     if len(set(columns)) != len(columns):
         raise ValueError("CSV 字段名不能重复")
