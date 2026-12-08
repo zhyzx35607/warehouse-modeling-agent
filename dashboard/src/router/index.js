@@ -8,7 +8,6 @@ const routes = [
   { path: '/revenue-drivers', name: 'RevenueDrivers', component: () => import('../views/RevenueDrivers.vue') },
   { path: '/inventory-planner', name: 'InventoryPlanner', component: () => import('../views/InventoryPlanner.vue') },
   { path: '/customer-segments', name: 'CustomerSegments', component: () => import('../views/CustomerSegments.vue') },
-  { path: '/customer-rfm', name: 'CustomerRFM', component: () => import('../views/CustomerRFM.vue') },
   { path: '/cohort-explorer', name: 'CohortExplorer', component: () => import('../views/CohortExplorer.vue') },
   { path: '/conversion-funnels', name: 'ConversionFunnels', component: () => import('../views/ConversionFunnels.vue') },
   { path: '/live', name: 'LiveHome', component: () => import('../views/Home.vue') },
