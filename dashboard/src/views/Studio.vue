@@ -14,7 +14,7 @@
           <label>源文件
             <input :key="mode" type="file" :accept="mode === 'csv' ? '.csv' : '.db,.sqlite,.sqlite3'" :multiple="mode === 'csv'" @change="selectFiles($event.target.files)">
           </label>
-          <button :disabled="!files.length || !!loading" type="submit">{{ loading === 'profile' ? '正在探查…' : '探查源数据' }}</button>
+          <button :disabled="!files.length || !!loading || joinBusy" type="submit">{{ loading === 'profile' ? '正在探查…' : '探查源数据' }}</button>
         </div>
       </form>
       <p class="note">{{ mode === 'csv' ? '选择 UTF-8 CSV，文件名用作表名。' : '选择一个 SQLite 数据库文件。' }} 数据文件最多 10 MiB。</p>
@@ -31,6 +31,13 @@
         />
         <div v-if="activeTable">
           <h3>{{ activeTable.name }} · {{ activeTable.row_count }} 行 · {{ activeTable.kind }}</h3>
+          <div v-if="mode === 'csv' && payload?.tables" class="controls">
+            <button type="button" class="subtle" :disabled="!!loading || joinBusy" @click="openJoinWorkbench">
+              {{ joinBusy ? '正在导入关联数据表…' : '将 CSV 导入关联工作台' }}
+            </button>
+            <span class="note">会导入本次选择的全部 CSV，并预选前两张表。</span>
+          </div>
+          <p v-if="joinError" role="alert" class="error">{{ joinError }}</p>
           <p>主键候选：{{ activeTable.primary_key_columns?.join('、') || activeTable.primary_key || '未发现' }}</p>
           <div class="table-wrap"><table>
             <thead><tr><th>字段</th><th>推断类型</th><th>基数</th><th>空值率</th><th>空值</th><th>唯一度</th><th>时间粒度</th><th>值域 / 分布</th></tr></thead>
@@ -129,13 +136,14 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import StudioGraph from '../components/StudioGraph.vue'
 import StudioRows from '../components/StudioRows.vue'
 import { DIALECTS, LAYERS, MAX_UPLOAD_BYTES, importPayload, parseBlueprint, traceField, studioRequest, makeLineageNodes } from '../utils/studio.js'
 
 const mode = ref('csv')
 const route = useRoute()
+const router = useRouter()
 const files = ref([])
 const profile = ref(null)
 const payload = ref(null)
@@ -145,6 +153,8 @@ const compiled = ref(null)
 const compiledBlueprint = ref('')
 const compiledModel = ref(null)
 const loading = ref('')
+const joinBusy = ref(false)
+const joinError = ref('')
 const error = ref('')
 const compileError = ref('')
 const selectedTable = ref('')
@@ -196,6 +206,7 @@ function resetImport() {
   loading.value = ''
   error.value = ''
   compileError.value = ''
+  joinError.value = ''
 }
 
 function selectFiles(list) {
@@ -204,7 +215,7 @@ function selectFiles(list) {
 }
 
 async function profileInput() {
-  if (loading.value || !files.value.length) return
+  if (loading.value || joinBusy.value || !files.value.length) return
   const version = ++importVersion
   error.value = ''
   loading.value = 'profile'
@@ -224,6 +235,34 @@ async function profileInput() {
     if (version === importVersion) error.value = exc.message
   } finally {
     if (version === importVersion) loading.value = ''
+  }
+}
+
+async function openJoinWorkbench() {
+  const tables = Object.entries(payload.value?.tables || {})
+  if (!tables.length || joinBusy.value) return
+  joinBusy.value = true
+  joinError.value = ''
+  try {
+    const uploaded = await Promise.all(tables.map(async ([name, csv_text]) => {
+      const response = await fetch('/api/demo/join/datasets', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({name, csv_text}),
+      })
+      const result = await response.json().catch(() => null)
+      if (!response.ok) throw new Error(result?.detail || `导入 ${name} 失败（HTTP ${response.status}）`)
+      return result.dataset
+    }))
+    const query = {left_id: uploaded[0]?.id}
+    if (uploaded[1]?.id) query.right_id = uploaded[1].id
+    await router.push({
+      path: '/join-datasets',
+      query,
+    })
+  } catch (exception) {
+    joinError.value = exception.message || '导入关联数据表失败。'
+  } finally {
+    joinBusy.value = false
   }
 }
 

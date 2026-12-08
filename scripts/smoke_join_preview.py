@@ -77,6 +77,7 @@ def main() -> None:
         for route in (
             "/api/demo/join/datasets",
             "/api/demo/join/preview",
+            "/api/demo/join/execute",
             "/api/demo/join/export/csv",
             "/api/demo/join/export/sql",
         )
@@ -124,6 +125,7 @@ def main() -> None:
                 for route in (
                     "/api/demo/join/datasets",
                     "/api/demo/join/preview",
+                    "/api/demo/join/execute",
                     "/api/demo/join/export/csv",
                     "/api/demo/join/export/sql",
                 )
@@ -185,12 +187,26 @@ def main() -> None:
 
                 csv_body, csv_headers = call("/api/demo/join/export/csv", payload)
                 sql_body, sql_headers = call("/api/demo/join/export/sql", payload)
+                execution = json.loads(call("/api/demo/join/execute", payload)[0])
                 assert csv_headers.get_content_type() == "text/csv"
                 assert sql_headers.get_content_type() == "text/plain"
                 csv_columns, csv_result = _csv_rows(csv_body.decode("utf-8"))
                 sql = sql_body.decode("utf-8")
                 assert len(csv_result) == output_count and sql.endswith(";"), label
                 assert csv_columns == ["customer_id_customer", "order_id", "amount_cents"], (label, csv_columns)
+                assert execution["sql"] == sql, label
+                assert execution["columns"] == csv_columns, label
+                assert execution["stats"]["output_row_count"] == output_count, label
+                assert not execution["truncated"] and len(execution["rows"]) == output_count, label
+                executed_rows = Counter(
+                    tuple("" if row[column] is None else str(row[column]) for column in csv_columns)
+                    for row in execution["rows"]
+                )
+                downloaded_rows = Counter(
+                    tuple(row[column] for column in csv_columns)
+                    for row in csv_result
+                )
+                assert executed_rows == downloaded_rows, (label, execution)
 
                 # 通过仓库现有只读 SQLite 查询入口执行 SQL，核对完整列顺序和结果行。
                 with closing(history.readonly_database(Path(workspace), "join-preview-smoke")) as database:
@@ -216,7 +232,7 @@ def main() -> None:
             else:
                 os.environ["WAREHOUSE_STUDIO_DATA"] = previous_data_directory
 
-    print("PASS: HTTP CSV 上传、单/复合键 left/inner 连接、未匹配数、重复键展开及完整 CSV/SQLite SQL 结果一致")
+    print("PASS: HTTP CSV 上传、网页关联与 SQL 执行、单/复合键 left/inner、未匹配/重复键及完整 CSV 结果一致")
 
 
 if __name__ == "__main__":

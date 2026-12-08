@@ -118,14 +118,28 @@
 
       <section class="panel export-panel">
         <h2>导出结果</h2>
-        <p>CSV 将包含全部 {{ preview.stats.output_row_count }} 行。SQL 可下载后复制到 SQLite 查询入口执行；数据表名使用已导入 CSV 文件名（不含 .csv）。</p>
+        <p>CSV 将包含全部 {{ preview.stats.output_row_count }} 行。可在这里实际执行生成的 SQL 并查看结果；也可下载 SQL 到 SQLite 使用。数据表名使用已导入 CSV 文件名（不含 .csv）。</p>
         <label class="export-name">输出数据表名称<input v-model.trim="saveName" maxlength="100" placeholder="orders_customers_joined"></label>
         <div class="actions">
           <button class="secondary" :disabled="busy" @click="downloadCsv">{{ busy === 'csv' ? '正在生成 CSV…' : '下载完整合并 CSV' }}</button>
+          <button class="secondary" :disabled="busy" @click="executeSql">{{ busy === 'execute' ? '正在执行 SQL…' : '执行 SQL 并查看结果' }}</button>
           <button class="primary" :disabled="busy" @click="downloadSql">{{ busy === 'sql' ? '正在生成 SQL…' : '下载可执行 SQL' }}</button>
           <button class="secondary" :disabled="busy || !saveName" @click="saveJoin">{{ busy === 'save' ? '正在保存…' : '保存到数据表' }}</button>
         </div>
         <p v-if="exportMessage" class="hint" role="status">{{ exportMessage }}</p>
+      </section>
+
+      <section v-if="execution" class="panel execution-panel">
+        <div class="section-heading">
+          <div><h2>SQL 实际执行结果</h2><p>已使用已导入 CSV 数据在服务端执行生成的 SQL。</p></div>
+          <strong role="status">{{ execution.stats.output_row_count }} 行</strong>
+        </div>
+        <p v-if="execution.truncated" class="hint">下表显示前 {{ execution.rows.length }} 行；完整 {{ execution.stats.output_row_count }} 行可下载为 CSV。</p>
+        <div class="table-scroll"><table>
+          <thead><tr><th v-for="column in execution.columns" :key="column">{{ column }}</th></tr></thead>
+          <tbody><tr v-for="(row, index) in execution.rows" :key="index"><td v-for="column in execution.columns" :key="column">{{ row[column] ?? '' }}</td></tr></tbody>
+        </table></div>
+        <details><summary>查看已执行 SQL</summary><pre class="executed-sql">{{ execution.sql }}</pre></details>
       </section>
 
       <section v-if="savedDataset" class="panel save-panel">
@@ -143,9 +157,10 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 
+const route = useRoute()
 const router = useRouter()
 const datasets = ref([])
 const leftId = ref('')
@@ -154,6 +169,7 @@ const joinType = ref('left')
 const keyPairs = ref([{left: '', right: ''}])
 const suffixes = reactive({left: '_left', right: '_right'})
 const preview = ref(null)
+const execution = ref(null)
 const savedDataset = ref(null)
 const saveName = ref('')
 const busy = ref('')
@@ -161,6 +177,7 @@ const uploading = ref('')
 const error = ref('')
 const selectedOutputFields = ref([])
 const exportMessage = ref('')
+let resultVersion = 0
 
 const leftDataset = computed(() => datasets.value.find(dataset => dataset.id === leftId.value))
 const rightDataset = computed(() => datasets.value.find(dataset => dataset.id === rightId.value))
@@ -173,7 +190,13 @@ const canPreview = computed(() => Boolean(
   new Set(keyPairs.value.map(pair => pair.right)).size === keyPairs.value.length
 ))
 
-onMounted(loadDatasets)
+watch(() => [route.query.left_id, route.query.right_id], async () => {
+  await loadDatasets()
+  const requestedLeft = typeof route.query.left_id === 'string' ? route.query.left_id : ''
+  const requestedRight = typeof route.query.right_id === 'string' ? route.query.right_id : ''
+  leftId.value = datasets.value.some(dataset => dataset.id === requestedLeft) ? requestedLeft : ''
+  rightId.value = datasets.value.some(dataset => dataset.id === requestedRight) ? requestedRight : ''
+}, {immediate: true})
 
 watch([leftId, rightId], () => {
   keyPairs.value = [{
@@ -284,7 +307,9 @@ async function uploadFiles(event) {
 }
 
 function resetPreview() {
+  resultVersion++
   preview.value = null
+  execution.value = null
   savedDataset.value = null
   error.value = ''
 }
@@ -322,6 +347,25 @@ async function previewJoin() {
     })
   } catch (exception) {
     error.value = exception.message
+  } finally {
+    busy.value = ''
+  }
+}
+
+async function executeSql() {
+  if (!preview.value || busy.value) return
+  const version = ++resultVersion
+  const body = JSON.stringify(requestPayload())
+  busy.value = 'execute'
+  error.value = ''
+  execution.value = null
+  try {
+    const result = await requestJson('/api/demo/join/execute', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body,
+    })
+    if (version === resultVersion) execution.value = result
+  } catch (exception) {
+    if (version === resultVersion) error.value = exception.message
   } finally {
     busy.value = ''
   }
@@ -421,6 +465,7 @@ button:disabled{opacity:.5;cursor:default}.secondary{background:transparent;bord
 .expansion-example{border-top:1px solid #ccd4d6;padding:12px 0}.example-columns{display:grid;grid-template-columns:1fr 1fr;gap:14px}.example-columns h4{font-size:13px;margin:4px 0}.example-columns pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--color-bg-elevated,#f7fafb);padding:12px;border-radius:8px;margin:0;font-size:12px}
 .unmatched-panel .example-columns h3{font-size:14px}.unmatched-panel .example-columns pre,.joined-example-rows{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--color-bg-elevated,#f7fafb);padding:12px;border-radius:8px;margin:0;font-size:12px}
 .table-scroll{overflow:auto;margin-top:12px}table{border-collapse:collapse;width:100%;font-size:13px}td,th{border-bottom:1px solid #ccd4d6;padding:9px 11px;text-align:left;white-space:nowrap}td{max-width:280px;overflow:hidden;text-overflow:ellipsis}
+.executed-sql{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--color-bg-elevated,#f7fafb);padding:12px;border-radius:8px}
 .save-controls,.actions{display:flex;align-items:end;gap:12px;flex-wrap:wrap}.save-controls label{min-width:min(360px,100%);flex:1}.saved-result{margin-top:20px;padding-top:14px;border-top:1px solid #ccd4d6}.saved-result p{color:#546374}.actions{align-items:center}
 @media(max-width:760px){.join-page{padding:0 15px 48px}.panel{padding:15px}.section-heading{align-items:flex-start;flex-direction:column}.selection-grid,.summary-grid,.example-columns{grid-template-columns:1fr 1fr}.key-row{grid-template-columns:1fr 1fr}.equals{display:none}}
 @media(max-width:520px){.selection-grid,.summary-grid,.example-columns,.key-row{grid-template-columns:1fr}.file-picker input{max-width:100%}}

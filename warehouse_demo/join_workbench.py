@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from warehouse_modeling_agent.join_preview import export_csv, export_sql, preview_csv
-from warehouse_modeling_agent.join_workbench.core import _read_csv
+from warehouse_modeling_agent.join_workbench.core import MAX_JOIN_ROWS, _read_csv
 from warehouse_demo.sources import MAX_SOURCE_BYTES
 
 _IDENTIFIER = re.compile(r"^[a-f0-9]{32}$")
@@ -217,3 +218,83 @@ def export_join_csv(data_directory: Path, payload: dict) -> str:
 
 def export_join_sql(data_directory: Path, payload: dict) -> str:
     return export_sql(_joined_result(data_directory, payload, include_rows=False))
+
+
+def execute_join(data_directory: Path, payload: dict) -> dict:
+    """Execute the generated join SQL against the two uploaded CSV datasets.
+
+    SQL is built from validated join settings; callers cannot submit SQL. The
+    in-memory SQLite database is populated from the saved CSVs and switched to
+    query-only mode before the SELECT runs.
+    """
+    result = _joined_result(data_directory, payload, include_rows=False)
+    if result["stats"]["output_row_count"] > MAX_JOIN_ROWS:
+        raise ValueError(f"关联结果超过 {MAX_JOIN_ROWS:,} 行执行上限")
+
+    left = get_dataset(data_directory, payload["left_dataset_id"])
+    right = get_dataset(data_directory, payload["right_dataset_id"])
+    table_names = [
+        _sqlite_table_name(left["dataset"]["name"]),
+        _sqlite_table_name(right["dataset"]["name"]),
+    ]
+    if table_names[0].casefold() == table_names[1].casefold():
+        raise ValueError("两份 CSV 的文件名去掉 .csv 后必须不同，才能执行 SQL")
+
+    sources = [left, right]
+    connection = sqlite3.connect(":memory:")
+    try:
+        for table_name, source in zip(table_names, sources):
+            columns, rows = _read_csv(source["csv_text"], source["dataset"]["name"])
+            folded = [column.casefold() for column in columns]
+            if len(folded) != len(set(folded)):
+                raise ValueError(
+                    f"{source['dataset']['name']} 含有大小写不同但 SQLite 视为同名的字段，无法执行 SQL"
+                )
+            quoted_table = _quote_sqlite_identifier(table_name)
+            quoted_columns = ", ".join(
+                f"{_quote_sqlite_identifier(column)} TEXT" for column in columns
+            )
+            connection.execute(f"CREATE TABLE {quoted_table} ({quoted_columns})")
+            if rows:
+                placeholders = ", ".join("?" for _ in columns)
+                insert = (
+                    f"INSERT INTO {quoted_table} VALUES ({placeholders})"
+                )
+                connection.executemany(
+                    insert,
+                    [tuple(row[column] for column in columns) for row in rows],
+                )
+
+        connection.execute("PRAGMA query_only = ON")
+        sql = export_sql(result)
+        cursor = connection.execute(sql)
+        columns = [description[0] for description in cursor.description or ()]
+        rows = []
+        row_count = 0
+        for values in cursor:
+            if row_count < 100:
+                rows.append(dict(zip(columns, values)))
+            row_count += 1
+        if row_count != result["stats"]["output_row_count"]:
+            raise ValueError(
+                "SQL 执行结果行数与关联预览不一致，请检查当前 SQLite SQL 兼容性"
+            )
+        stats = dict(result["stats"])
+        stats["output_row_count"] = row_count
+        return {
+            "columns": columns,
+            "rows": rows,
+            "stats": stats,
+            "sql": sql,
+            "truncated": row_count > len(rows),
+        }
+    finally:
+        connection.close()
+
+
+def _sqlite_table_name(dataset_name: str) -> str:
+    return dataset_name[:-4] if dataset_name.lower().endswith(".csv") else dataset_name
+
+
+def _quote_sqlite_identifier(value: str) -> str:
+    return '"' + value.replace('"', '""') + '"'

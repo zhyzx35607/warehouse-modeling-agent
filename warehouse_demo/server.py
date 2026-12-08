@@ -216,6 +216,8 @@ class Handler(SimpleHTTPRequestHandler):
                     ))
                 if path == '/api/demo/join/preview':
                     return self.send_json(join_workbench.preview_join(data_directory, payload))
+                if path == '/api/demo/join/execute':
+                    return self.send_json(join_workbench.execute_join(data_directory, payload))
                 if path == '/api/demo/join/export/csv':
                     content = join_workbench.export_join_csv(data_directory, payload)
                     return self.send_bytes(
