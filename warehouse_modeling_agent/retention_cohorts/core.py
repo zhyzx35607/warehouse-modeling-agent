@@ -11,27 +11,27 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 def _read_csv(csv_text: str) -> tuple[list[str], list[tuple[int, dict[str, str]]]]:
     if not isinstance(csv_text, str) or not csv_text.strip():
-        raise ValueError("CSV content is required")
+        raise ValueError("请提供 CSV 数据")
     try:
         values = list(csv.reader(StringIO(csv_text.lstrip("\ufeff"), newline="")))
     except csv.Error as exc:
-        raise ValueError(f"Could not read CSV: {exc}") from exc
+        raise ValueError(f"CSV 解析失败：{exc}") from exc
     if not values:
-        raise ValueError("CSV must include a header row")
+        raise ValueError("CSV 必须包含表头")
     columns = [value.strip() for value in values[0]]
     if len(columns) < 2 or any(not value for value in columns):
-        raise ValueError("CSV column names must not be blank")
+        raise ValueError("CSV 列名不能为空")
     if len(set(columns)) != len(columns):
-        raise ValueError("CSV column names must be unique")
+        raise ValueError("CSV 列名不能重复")
     records = []
     for row_number, row in enumerate(values[1:], start=2):
         if not row or all(not value.strip() for value in row):
             continue
         if len(row) != len(columns):
-            raise ValueError(f"CSV row {row_number} has {len(row)} values, expected {len(columns)}")
+            raise ValueError(f"CSV 第 {row_number} 行有 {len(row)} 个字段，应为 {len(columns)} 个")
         records.append((row_number, dict(zip(columns, row))))
     if not records:
-        raise ValueError("CSV must include at least one activity row")
+        raise ValueError("CSV 至少需要一条事件记录")
     return columns, records
 
 
@@ -43,7 +43,7 @@ def _parse_timestamp(value: str, row_number: int) -> datetime:
         return datetime.fromisoformat(text)
     except ValueError as exc:
         raise ValueError(
-            f"Invalid timestamp in CSV row {row_number}: {text!r}; use an ISO date or timestamp"
+            f"CSV 第 {row_number} 行的时间格式无效：{text!r}；请使用 ISO 日期或时间戳"
         ) from exc
 
 
@@ -189,7 +189,9 @@ def export_matrix_csv(result: dict[str, Any]) -> str:
             if row["observed"]:
                 record[f"period_{row['age_period']}_users"] = row["retained_users"]
                 rate = row["retention_rate"]
-                record[f"period_{row['age_period']}_retention_pct"] = rate * 100 if rate is not None else ""
+                record[f"period_{row['age_period']}_retention_pct"] = (
+                    f"{rate * 100:.1f}" if rate is not None else ""
+                )
             else:
                 record[f"period_{row['age_period']}_users"] = ""
                 record[f"period_{row['age_period']}_retention_pct"] = ""
@@ -325,7 +327,7 @@ def analyze_csv(
     data row as row 2.
     """
     if period not in {"day", "week", "month"}:
-        raise ValueError("Period must be 'day', 'week', or 'month'")
+        raise ValueError("粒度必须为日、周或月")
     event_mode = any(value is not None for value in (event_column, new_user_event, return_event))
     if event_mode:
         if period not in {"day", "week"}:
@@ -343,20 +345,20 @@ def analyze_csv(
         if new_user_event == return_event:
             raise ValueError("新增用户事件和回访事件必须选择不同的事件类型")
     if not isinstance(timezone_name, str) or not timezone_name.strip():
-        raise ValueError("Choose an IANA timezone such as UTC or America/Los_Angeles")
+        raise ValueError("请选择有效时区，例如 UTC 或 Asia/Shanghai")
     timezone_name = timezone_name.strip()
     try:
         zone = ZoneInfo(timezone_name)
     except (ZoneInfoNotFoundError, ValueError) as exc:
-        raise ValueError(f"Unknown IANA timezone: {timezone_name}") from exc
+        raise ValueError(f"未知时区：{timezone_name}") from exc
 
     columns, records = _read_csv(csv_text)
     if user_column not in columns:
-        raise ValueError(f"Unknown user column: {user_column}")
+        raise ValueError(f"找不到用户标识字段：{user_column}")
     if timestamp_column not in columns:
-        raise ValueError(f"Unknown timestamp column: {timestamp_column}")
+        raise ValueError(f"找不到事件时间字段：{timestamp_column}")
     if user_column == timestamp_column:
-        raise ValueError("User and timestamp columns must be different")
+        raise ValueError("用户标识和事件时间必须映射到不同字段")
     if event_mode:
         if event_column not in columns:
             raise ValueError(f"找不到事件类型字段：{event_column}")
@@ -364,9 +366,9 @@ def analyze_csv(
             raise ValueError("用户标识、事件时间和事件类型必须映射到不同字段")
     if signup_column is not None:
         if signup_column not in columns:
-            raise ValueError(f"Unknown signup column: {signup_column}")
+            raise ValueError(f"找不到注册时间字段：{signup_column}")
         if signup_column in {user_column, timestamp_column}:
-            raise ValueError("Customer, signup, and activity columns must be different")
+            raise ValueError("用户标识、注册时间和活动时间必须映射到不同字段")
 
     activities: list[dict[str, Any]] = []
     date_preview = []
@@ -375,7 +377,7 @@ def analyze_csv(
     for row_number, record in records:
         user = record[user_column].strip()
         if not user:
-            raise ValueError(f"CSV row {row_number} has a blank user ID")
+            raise ValueError(f"CSV 第 {row_number} 行的用户标识为空")
         original_timestamp = record[timestamp_column]
         timestamp = _in_timezone(_parse_timestamp(original_timestamp, row_number), zone)
         start = _period_start(timestamp, period)
@@ -384,18 +386,17 @@ def analyze_csv(
         if signup_column is not None:
             original_signup = record[signup_column]
             if not original_signup.strip():
-                raise ValueError(f"CSV row {row_number} has a blank signup timestamp")
+                raise ValueError(f"CSV 第 {row_number} 行的注册时间为空")
             signup_timestamp = _in_timezone(_parse_timestamp(original_signup, row_number), zone)
             signup_start = _period_start(signup_timestamp, period)
             prior_signup_start = signup_periods.setdefault(user, signup_start)
             if prior_signup_start != signup_start:
                 raise ValueError(
-                    f"CSV row {row_number} gives customer {user!r} a signup period that "
-                    "conflicts with their earlier rows"
+                    f"CSV 第 {row_number} 行的用户 {user!r} 注册周期与该用户其他记录冲突"
                 )
             if _time_key(timestamp) < _time_key(signup_timestamp):
                 raise ValueError(
-                    f"CSV row {row_number} has activity before customer {user!r}'s signup timestamp"
+                    f"CSV 第 {row_number} 行的活动时间早于用户 {user!r} 的注册时间"
                 )
         activity = {
             "user_id": user,
@@ -523,7 +524,11 @@ def analyze_csv(
         "timestamp_column": timestamp_column,
         "signup_column": signup_column,
         "period": period,
-        "period_label": "Daily" if period == "day" else "Weekly (Monday start)" if period == "week" else "Monthly",
+        "period_label": (
+            "按日" if period == "day" else "按周（周一开始）" if period == "week" else "按月"
+        ) if event_mode else (
+            "Daily" if period == "day" else "Weekly (Monday start)" if period == "week" else "Monthly"
+        ),
         "timezone_name": timezone_name,
         "user_count": len(cohort_start),
         "cutoff": latest[1].isoformat(),

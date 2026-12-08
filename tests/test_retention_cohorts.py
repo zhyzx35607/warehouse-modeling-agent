@@ -114,18 +114,18 @@ def test_cutoff_period_is_partial_and_later_periods_are_unobserved():
 
 def test_invalid_timezone_mapping_and_timestamps_are_clear():
     source = "user,at\na,not-a-date\n"
-    with pytest.raises(ValueError, match="Unknown IANA timezone"):
+    with pytest.raises(ValueError, match="未知时区"):
         analyze_csv(source, "user", "at", timezone_name="Mars/Olympus")
-    with pytest.raises(ValueError, match="Unknown user column"):
+    with pytest.raises(ValueError, match="找不到用户标识字段"):
         analyze_csv(source, "missing", "at")
-    with pytest.raises(ValueError, match="Invalid timestamp in CSV row 2"):
+    with pytest.raises(ValueError, match="CSV 第 2 行的时间格式无效"):
         analyze_csv(source, "user", "at")
-    with pytest.raises(ValueError, match="Unknown signup column"):
+    with pytest.raises(ValueError, match="找不到注册时间字段"):
         analyze_csv(source, "user", "at", signup_column="missing")
     conflicting_signups = (
         "user,signup,activity\na,2025-01-01,2025-01-02\na,2025-02-01,2025-02-02\n"
     )
-    with pytest.raises(ValueError, match="signup period that conflicts"):
+    with pytest.raises(ValueError, match="注册周期与该用户其他记录冲突"):
         analyze_csv(conflicting_signups, "user", "activity", signup_column="signup")
 
 
@@ -199,6 +199,28 @@ def test_event_retention_weekly_counts_selected_return_events_only():
             source, "user", "at", "week", event_column="event",
             new_user_event="signup", return_event="signup",
         )
+
+
+def test_event_export_formats_percentages_like_the_heatmap():
+    source = (
+        "user,at,event\n"
+        "alice,2025-01-06,signup\n"
+        "alice,2025-01-13,return\n"
+        "bob,2025-01-06,signup\n"
+        "carol,2025-01-06,signup\n"
+    )
+    result = analyze_csv(
+        source, "user", "at", "week", event_column="event",
+        new_user_event="signup", return_event="return",
+    )
+    cell = _cell(result, "2025-01-06", 1)
+    exported = next(
+        row for row in csv.DictReader(StringIO(result["matrix_csv"]))
+        if row["cohort_period"] == "2025-01-06"
+    )
+    assert result["summary"]["period_label"] == "按周（周一开始）"
+    assert (cell["cohort_size"], cell["retained_users"], cell["retention_rate"]) == (3, 1, 1 / 3)
+    assert exported["period_1_retention_pct"] == "33.3"
 
 
 def test_displayed_duckdb_sql_matches_daily_and_weekly_event_grids():
