@@ -83,48 +83,67 @@ def main() -> None:
             settings = {
                 "left_dataset_id": left["id"],
                 "right_dataset_id": right["id"],
-                "key_pairs": [
-                    {"left": "tenant_id", "right": "tenant_id"},
-                    {"left": "customer_id", "right": "customer_id"},
-                ],
                 "suffixes": {"left": "_customer", "right": "_order"},
             }
+            composite_keys = [
+                {"left": "tenant_id", "right": "tenant_id"},
+                {"left": "customer_id", "right": "customer_id"},
+            ]
+            single_keys = [{"left": "customer_id", "right": "customer_id"}]
+            expected_common = {
+                "left_row_count": 6,
+                "right_row_count": 7,
+                "matched_left_rows": 4,
+                "unmatched_left_rows": 2,
+                "matched_right_rows": 6,
+                "unmatched_right_rows": 1,
+                "many_to_many_key_groups": 1,
+            }
+            scenarios = (
+                ("composite left", composite_keys, "left", 10,
+                 {"tenant_id": "north", "customer_id": "1002"}, 2, 2, 4),
+                ("composite inner", composite_keys, "inner", 8,
+                 {"tenant_id": "north", "customer_id": "1002"}, 2, 2, 4),
+                ("single left", single_keys, "left", 18,
+                 {"customer_id": "1002"}, 3, 5, 15),
+                ("single inner", single_keys, "inner", 16,
+                 {"customer_id": "1002"}, 3, 5, 15),
+            )
 
-            left_preview = json.loads(call("/api/demo/join/preview", {**settings, "join_type": "left"})[0])
-            inner_preview = json.loads(call("/api/demo/join/preview", {**settings, "join_type": "inner"})[0])
-            left_stats, inner_stats = left_preview["stats"], inner_preview["stats"]
-            assert left_stats["left_row_count"] == 6 and left_stats["right_row_count"] == 7
-            assert left_stats["output_row_count"] == 10 and left_stats["matched_left_rows"] == 4
-            assert left_stats["unmatched_left_rows"] == 2 and left_stats["matched_right_rows"] == 6
-            assert left_stats["unmatched_right_rows"] == 1 and left_stats["many_to_many_key_groups"] == 1
-            assert inner_stats["output_row_count"] == 8
-            expansion = left_preview["expansion_examples"][0]
-            assert (expansion["left_count"], expansion["right_count"], expansion["output_row_count"]) == (2, 2, 4)
+            # 通过网页 API 预览和导出四种连接；完整 CSV 与查询引擎执行 SQL 应逐行一致。
+            for label, key_pairs, join_type, output_count, expansion_key, left_count, right_count, expansion_rows in scenarios:
+                payload = {**settings, "key_pairs": key_pairs, "join_type": join_type}
+                preview = json.loads(call("/api/demo/join/preview", payload)[0])
+                stats = preview["stats"]
+                expected_stats = {**expected_common, "output_row_count": output_count}
+                assert {key: stats[key] for key in expected_stats} == expected_stats, (label, stats)
 
-            # 通过网页导出接口获取完整 CSV 与 SQL；二者应有同样的列顺序和行顺序。
-            left_payload = {**settings, "join_type": "left"}
-            csv_body, csv_headers = call("/api/demo/join/export/csv", left_payload)
-            sql_body, sql_headers = call("/api/demo/join/export/sql", left_payload)
-            assert csv_headers.get_content_type() == "text/csv"
-            assert sql_headers.get_content_type() == "text/plain"
-            csv_columns, csv_result = _csv_rows(csv_body.decode("utf-8"))
-            sql = sql_body.decode("utf-8")
-            assert len(csv_result) == left_stats["output_row_count"] and sql.endswith(";")
+                expansion = next(example for example in preview["expansion_examples"] if example["key"] == expansion_key)
+                assert (
+                    expansion["left_count"],
+                    expansion["right_count"],
+                    expansion["output_row_count"],
+                ) == (left_count, right_count, expansion_rows), (label, expansion)
 
-            # 只读打开仓库历史数据库，执行网页导出的 SQL，而不是另建连接绕过查询路径。
-            with closing(history.readonly_database(Path(workspace), "join-preview-smoke")) as database:
-                cursor = database.execute(sql)
-                sql_columns = [item[0] for item in cursor.description]
-                sql_rows = [dict(zip(sql_columns, row)) for row in cursor.fetchall()]
-            normalized_sql = [{key: "" if value is None else str(value) for key, value in row.items()} for row in sql_rows]
-            assert sql_columns == csv_columns
-            assert normalized_sql == csv_result
+                csv_body, csv_headers = call("/api/demo/join/export/csv", payload)
+                sql_body, sql_headers = call("/api/demo/join/export/sql", payload)
+                assert csv_headers.get_content_type() == "text/csv"
+                assert sql_headers.get_content_type() == "text/plain"
+                csv_columns, csv_result = _csv_rows(csv_body.decode("utf-8"))
+                sql = sql_body.decode("utf-8")
+                assert len(csv_result) == output_count and sql.endswith(";"), label
 
-            # 单键关联用于确认复合键会阻止跨租户误匹配。
-            single = {**settings, "key_pairs": [{"left": "customer_id", "right": "customer_id"}], "join_type": "left"}
-            single_preview = json.loads(call("/api/demo/join/preview", single)[0])
-            assert single_preview["stats"]["output_row_count"] == 18
-            assert single_preview["stats"]["unmatched_left_rows"] == 2
+                # 在仓库现有只读历史数据库执行导出的 SQL，核对完整列顺序和行顺序。
+                with closing(history.readonly_database(Path(workspace), "join-preview-smoke")) as database:
+                    cursor = database.execute(sql)
+                    sql_columns = [item[0] for item in cursor.description]
+                    sql_rows = [dict(zip(sql_columns, row)) for row in cursor.fetchall()]
+                normalized_sql = [
+                    {key: "" if value is None else str(value) for key, value in row.items()}
+                    for row in sql_rows
+                ]
+                assert sql_columns == csv_columns, label
+                assert normalized_sql == csv_result, label
         finally:
             httpd.shutdown()
             httpd.server_close()
@@ -134,7 +153,7 @@ def main() -> None:
             else:
                 os.environ["WAREHOUSE_STUDIO_DATA"] = previous_data_directory
 
-    print("PASS: HTTP 上传、复合键左右/内连接、重复键展开、CSV 导出及 SQLite SQL 结果一致")
+    print("PASS: HTTP CSV 上传、单/复合键 left/inner 连接、未匹配数、重复键展开及完整 CSV/SQLite SQL 结果一致")
 
 
 if __name__ == "__main__":
