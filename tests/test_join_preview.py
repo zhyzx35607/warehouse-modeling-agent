@@ -47,6 +47,27 @@ def test_same_name_output_headers_remain_distinct():
     assert result["rows"] == [{"value_left": "left", "value_right": "right"}]
 
 
+def test_sql_preserves_source_headers_with_surrounding_spaces():
+    result = preview_csv(
+        '" customer_id ",amount\nc1,12\n',
+        '" customer_id ",name\nc1,Ada\n',
+        left_name="orders.csv",
+        right_name="customers.csv",
+        key_pairs=[{"left": " customer_id ", "right": " customer_id "}],
+    )
+    with sqlite3.connect(":memory:") as db:
+        db.executescript(
+            'CREATE TABLE "orders" (" customer_id " TEXT, amount TEXT);'
+            'CREATE TABLE "customers" (" customer_id " TEXT, name TEXT);'
+            'INSERT INTO "orders" VALUES ("c1", "12");'
+            'INSERT INTO "customers" VALUES ("c1", "Ada");'
+        )
+        assert db.execute(export_sql(result)).fetchall() == [
+            tuple(row[column] for column in result["columns"])
+            for row in result["rows"]
+        ]
+
+
 def test_sql_matches_trimmed_and_missing_keys_and_preview_limit():
     result = preview_csv(
         'id,value\n"\t1\u3000",匹配\n"\u3000",空键\n',

@@ -20,8 +20,10 @@ def _read_csv(csv_text: str, label: str) -> tuple[list[str], list[dict[str, str]
     if header is None:
         raise ValueError(f"{label} CSV must include a header row")
 
-    columns = [value.strip() for value in header]
-    if not columns or any(not column for column in columns):
+    # Keep source identifiers intact so generated SQL addresses the same names
+    # that CSV importers create in the query engine.
+    columns = header
+    if not columns or any(not column.strip() for column in columns):
         raise ValueError(f"{label} CSV column names must not be blank")
     if len(set(columns)) != len(columns):
         raise ValueError(f"{label} CSV column names must be unique")
