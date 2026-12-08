@@ -34,9 +34,19 @@
 
 ## 数据字典
 
-先在“关联预览”（`/join-datasets`）导入一份业务 CSV，再打开“数据字典”（`/data-dictionary`）并选择该数据表。页面逐字段展示推断类型、空值比例和代表性示例值；填写字段中文名与业务说明后保存，即可下载包含字段画像和说明的 CSV 或 Markdown，供分析前核对字段口径。
+在仓库根目录构建并启动本地看板：
+
+```bash
+npm --prefix dashboard ci
+npm --prefix dashboard run build
+python3 -m warehouse_demo --serve
+```
+
+打开 `http://127.0.0.1:8000/join-datasets`，上传 UTF-8 业务 CSV；再从导航打开“数据字典”（`/data-dictionary`）并选择该数据表。页面逐字段展示推断类型、空值比例和代表性示例值；填写字段中文名与业务说明后保存，即可下载包含字段画像和说明的 CSV 或 Markdown，供分析前核对字段口径。
 
 字段说明保存在看板本地的数据目录中，默认位于 `.demo-data/`（也可通过 `WAREHOUSE_STUDIO_DATA` 指定目录），与已导入数据集一起持久保存；刷新或重启服务后仍可继续维护和导出。使用同一数据目录运行的看板分析入口都能复用这些数据集和说明。
+
+运行 `python3 scripts/smoke-data-dictionary.py` 可通过本地看板 HTTP 入口导入原创 CSV，检查日期和整数类型、空值比例及示例值，保存并重新读取中文名和业务说明，再核对 CSV 与 Markdown 下载内容。该命令也在 GitHub Actions 的 dashboard 检查中运行。
 
 ## 收入变化拆解
 
