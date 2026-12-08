@@ -20,7 +20,7 @@ jobs:
           python-version: '3.12'
       - run: pip install -e vendor/cli-anything-dolphinscheduler
       - run: pip install -e '.[live,dev]'
-      - run: python -m compileall -q warehouse_backend/scd2_compiler warehouse_modeling_agent/conversion_funnels
+      - run: python -m compileall -q warehouse_backend/scd2_compiler warehouse_modeling_agent/conversion_funnels warehouse_modeling_agent/event_funnel
       - run: python -m warehouse_backend.scd2_compiler.verify --seed 731 --keys 100 --changes 3000
       - run: python -m warehouse_backend.scd2_compiler.verify --scenario late-arrival --scenario duplicate-batch --scenario null-change --scenario tombstone --require-idempotence
       - run: python -m pytest tests -q

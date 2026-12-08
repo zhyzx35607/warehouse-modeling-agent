@@ -299,11 +299,13 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({'detail': 'Unknown customer segment route'}, 404)
             if conversion_funnels:
                 action = path.removeprefix('/api/demo/conversion-funnels/')
-                if action not in {'preview', 'analyze', 'export/csv'}:
+                if action not in {'preview', 'analyze', 'export/csv', 'export/users.csv', 'export/sql'}:
                     return self.send_json({'detail': '未知的转化漏斗接口'}, 404)
-                from warehouse_modeling_agent.conversion_funnels import (
+                from warehouse_modeling_agent.event_funnel import (
                     analyze_csv as analyze_conversion_funnel,
                     export_csv as export_conversion_funnel,
+                    export_sql as export_conversion_funnel_sql,
+                    export_users_csv as export_conversion_funnel_users,
                     preview_csv as preview_conversion_funnel,
                 )
                 if action == 'preview':
@@ -332,6 +334,8 @@ class Handler(SimpleHTTPRequestHandler):
                 if (not isinstance(payload['steps'], list)
                         or any(not isinstance(step, str) for step in payload['steps'])):
                     raise ValueError('漏斗步骤必须是事件名列表')
+                if not 2 <= len(payload['steps']) <= 5:
+                    raise ValueError('漏斗步骤必须为二至五步')
                 window_hours = payload['window_hours']
                 if isinstance(window_hours, bool) or not isinstance(window_hours, (int, float)):
                     raise ValueError('转化窗口必须是小时数')
@@ -348,10 +352,22 @@ class Handler(SimpleHTTPRequestHandler):
                 )
                 if action == 'analyze':
                     return self.send_json(analyze_conversion_funnel(*arguments))
-                content = export_conversion_funnel(analyze_conversion_funnel(*arguments))
+                if action == 'export/sql':
+                    content = export_conversion_funnel_sql(*arguments[:7])
+                    return self.send_bytes(
+                        content.encode('utf-8'), 'text/plain; charset=utf-8',
+                        filename='conversion-funnel.sql',
+                    )
+                result = analyze_conversion_funnel(*arguments)
+                if action == 'export/users.csv':
+                    content = export_conversion_funnel_users(result)
+                    filename = 'conversion-funnel-users.csv'
+                else:
+                    content = export_conversion_funnel(result)
+                    filename = 'conversion-funnel-summary.csv'
                 return self.send_bytes(
                     content.encode('utf-8-sig'), 'text/csv; charset=utf-8',
-                    filename='conversion-funnel.csv',
+                    filename=filename,
                 )
             if cohort_analysis:
                 if not {'csv_text', 'customer_column', 'date_column', 'value_column'} <= set(payload) or set(payload) - {'csv_text', 'customer_column', 'date_column', 'value_column', 'source_name'}:
@@ -475,7 +491,7 @@ class Handler(SimpleHTTPRequestHandler):
 
 def serve(port=8000, host='127.0.0.1'):
     server = ThreadingHTTPServer((host, port), Handler)
-    print(f'Warehouse Lab: http://127.0.0.1:{server.server_port}/demo', flush=True)
+    print(f'数据实验室：http://127.0.0.1:{server.server_port}/demo', flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

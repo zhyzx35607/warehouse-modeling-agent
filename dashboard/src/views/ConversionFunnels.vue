@@ -46,7 +46,7 @@
             <h3>漏斗步骤</h3>
             <p>按用户完成顺序排列事件，可使用右侧按钮调整顺序。</p>
           </div>
-          <button class="secondary add-step" :disabled="steps.length >= 8" @click="addStep">添加步骤</button>
+          <button class="secondary add-step" :disabled="steps.length >= 5" @click="addStep">添加步骤</button>
         </div>
         <ol class="step-list">
           <li v-for="(step, index) in steps" :key="step.id" class="step-row">
@@ -98,9 +98,18 @@
         <div class="section-heading">
           <div>
             <h2>总体转化漏斗</h2>
-            <p>{{ analysis.window_hours }} 小时窗口 · {{ analysis.analyzed_row_count }} 条有效事件 · 每位用户从最早的首步事件进入</p>
+            <p>
+              {{ analysis.window_hours }} 小时窗口 · {{ analysis.analyzed_row_count }} 条有效事件 · {{ analysis.missing_required_row_count }} 条缺少必要字段并已排除
+              <span v-if="missingFieldSummary">（字段缺失次数：{{ missingFieldSummary }}）</span>
+              · 每位用户从最早的首步事件进入
+            </p>
           </div>
-          <button class="secondary" :disabled="exporting" @click="downloadCsv">{{ exporting ? '正在准备…' : '导出 CSV' }}</button>
+          <div class="export-actions">
+            <button class="secondary" :disabled="exporting" @click="downloadExport('csv')">{{ exporting === 'csv' ? '正在准备…' : '下载汇总 CSV' }}</button>
+            <button class="secondary" :disabled="exporting" @click="downloadExport('users.csv')">{{ exporting === 'users.csv' ? '正在准备…' : '下载用户步骤明细' }}</button>
+            <button class="secondary" :disabled="sqlLoading" @click="toggleSql">{{ sqlLoading ? '正在读取…' : sqlVisible ? '收起 SQL' : '查看本次 SQL' }}</button>
+            <button class="secondary" :disabled="exporting" @click="downloadExport('sql')">{{ exporting === 'sql' ? '正在准备…' : '下载 SQL' }}</button>
+          </div>
         </div>
         <ol class="funnel-chart" aria-label="各步骤到达人数漏斗图">
           <li v-for="step in analysis.steps" :key="step.step" class="funnel-stage">
@@ -111,15 +120,43 @@
         </ol>
       </section>
 
+      <section v-if="sqlVisible" class="panel sql-panel">
+        <h2>本次执行 SQL</h2>
+        <pre>{{ sqlText || '正在读取 SQL…' }}</pre>
+      </section>
+
       <section class="panel table-panel">
         <h2>逐步人数与转化</h2>
         <div class="table-scroll"><table>
           <thead><tr><th>步骤</th><th>事件</th><th>到达人数</th><th>上步转化率</th><th>首步转化率</th><th>流失人数</th></tr></thead>
           <tbody><tr v-for="step in analysis.steps" :key="step.step">
-            <td>{{ step.step }}</td><td>{{ step.event }}</td><td>{{ step.reached_users }}</td>
-            <td>{{ formatPercent(step.step_conversion_rate) }}</td><td>{{ formatPercent(step.overall_conversion_rate) }}</td><td>{{ step.dropoff_users }}</td>
+            <td>{{ step.step }}</td><td>{{ step.event }}</td>
+            <td><button class="table-link" @click="openUserDetails(step.step, '到达')">{{ step.reached_users }}</button></td>
+            <td>{{ formatPercent(step.step_conversion_rate) }}</td><td>{{ formatPercent(step.overall_conversion_rate) }}</td>
+            <td><button class="table-link" :disabled="step.step === 1 || step.dropoff_users === 0" @click="openUserDetails(step.step, '流失')">{{ step.dropoff_users }}</button></td>
           </tr></tbody>
         </table></div>
+      </section>
+
+      <section v-if="selectedDetail" class="panel table-panel">
+        <div class="section-heading">
+          <div>
+            <h2>第 {{ selectedDetail.step }} 步{{ selectedDetail.status }}用户</h2>
+            <p>共 {{ matchingDetailRows.length }} 位用户，按用户标识分页展示。</p>
+          </div>
+          <button class="secondary" @click="selectedDetail = null">收起明细</button>
+        </div>
+        <div class="table-scroll"><table>
+          <thead><tr><th>用户标识</th><th v-if="analysis.dimension_column">分组</th><th>步骤事件</th><th>事件时间</th></tr></thead>
+          <tbody><tr v-for="(row, index) in visibleDetailRows" :key="`${row.user_id}-${row.step}-${index}`">
+            <td>{{ row.user_id }}</td><td v-if="analysis.dimension_column">{{ row.dimension || '（空）' }}</td><td>{{ row.event }}</td><td>{{ row.event_time || '—' }}</td>
+          </tr></tbody>
+        </table></div>
+        <div v-if="matchingDetailRows.length > detailPageSize" class="detail-pagination">
+          <button class="icon-button" :disabled="detailPage === 1" @click="detailPage--">上一页</button>
+          <span>第 {{ detailPage }} / {{ detailPageCount }} 页</span>
+          <button class="icon-button" :disabled="detailPage === detailPageCount" @click="detailPage++">下一页</button>
+        </div>
       </section>
 
       <section v-if="analysis.groups?.length" class="panel table-panel">
@@ -154,13 +191,19 @@ const steps = ref([])
 const windowHours = ref(24)
 const analysis = ref(null)
 const busy = ref(false)
-const exporting = ref(false)
+const exporting = ref('')
+const selectedDetail = ref(null)
+const detailPage = ref(1)
+const detailPageSize = 100
+const sqlText = ref('')
+const sqlVisible = ref(false)
+const sqlLoading = ref(false)
 const error = ref('')
 let nextStepId = 1
 
 const canAnalyze = computed(() => Boolean(
   csvText.value && userColumn.value && eventColumn.value && timestampColumn.value &&
-  steps.value.length >= 2 && steps.value.every(step => step.event) &&
+  steps.value.length >= 2 && steps.value.length <= 5 && steps.value.every(step => step.event) &&
   new Set(steps.value.map(step => step.event)).size === steps.value.length &&
   Number.isInteger(windowHours.value) && windowHours.value >= 1
 ))
@@ -171,11 +214,31 @@ const largestDropoffs = computed(() => {
   const largest = Math.max(0, ...transitions.map(step => step.dropoff_users))
   return largest ? transitions.filter(step => step.dropoff_users === largest) : []
 })
+const matchingDetailRows = computed(() => {
+  if (!analysis.value || !selectedDetail.value) return []
+  return analysis.value.user_step_details.filter(row =>
+    row.step === selectedDetail.value.step && row.status === selectedDetail.value.status
+  )
+})
+const visibleDetailRows = computed(() => {
+  const start = (detailPage.value - 1) * detailPageSize
+  return matchingDetailRows.value.slice(start, start + detailPageSize)
+})
+const detailPageCount = computed(() => Math.max(1, Math.ceil(matchingDetailRows.value.length / detailPageSize)))
+const missingFieldSummary = computed(() => Object.entries(analysis.value?.missing_field_counts || {})
+  .filter(([, count]) => count > 0)
+  .map(([column, count]) => `${column} ${count} 条`)
+  .join('、'))
 
 watch(() => [
   csvText.value, userColumn.value, eventColumn.value, timestampColumn.value,
   dimensionColumn.value, windowHours.value, steps.value.map(step => step.event).join('\u0000'),
-], () => { analysis.value = null })
+], () => {
+  analysis.value = null
+  selectedDetail.value = null
+  sqlText.value = ''
+  sqlVisible.value = false
+})
 
 async function loadFile(event) {
   const file = event.target.files?.[0]
@@ -235,7 +298,7 @@ function defaultSteps(events) {
 }
 
 function addStep() {
-  if (steps.value.length >= 8) return
+  if (steps.value.length >= 5) return
   const event = eventValues.value.find(value => !steps.value.some(step => step.event === value)) || ''
   steps.value.push({ id: nextStepId++, event })
 }
@@ -264,6 +327,9 @@ function resetFile() {
   dimensionColumn.value = ''
   steps.value = []
   analysis.value = null
+  selectedDetail.value = null
+  sqlText.value = ''
+  sqlVisible.value = false
 }
 
 function analysisPayload() {
@@ -283,8 +349,12 @@ async function analyze() {
   if (busy.value || !canAnalyze.value) return
   busy.value = true
   error.value = ''
+  selectedDetail.value = null
+  sqlText.value = ''
+  sqlVisible.value = false
   try {
     analysis.value = await request('/api/demo/conversion-funnels/analyze', analysisPayload())
+    selectedDetail.value = null
   } catch (exception) {
     error.value = exception.message || '漏斗分析失败。'
   } finally {
@@ -292,12 +362,47 @@ async function analyze() {
   }
 }
 
-async function downloadCsv() {
-  if (exporting.value || !analysis.value) return
-  exporting.value = true
+function openUserDetails(step, status) {
+  selectedDetail.value = { step, status }
+  detailPage.value = 1
+}
+
+async function toggleSql() {
+  if (sqlVisible.value) {
+    sqlVisible.value = false
+    return
+  }
+  if (sqlText.value) {
+    sqlVisible.value = true
+    return
+  }
+  sqlLoading.value = true
   error.value = ''
   try {
-    const response = await fetch('/api/demo/conversion-funnels/export/csv', {
+    const response = await fetch('/api/demo/conversion-funnels/export/sql', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(analysisPayload()),
+    })
+    if (!response.ok) {
+      const body = await response.json()
+      throw new Error(body.detail || '无法读取本次 SQL。')
+    }
+    sqlText.value = await response.text()
+    sqlVisible.value = true
+  } catch (exception) {
+    error.value = exception.message || '无法读取本次 SQL。'
+  } finally {
+    sqlLoading.value = false
+  }
+}
+
+async function downloadExport(kind) {
+  if (exporting.value || !analysis.value) return
+  exporting.value = kind
+  error.value = ''
+  try {
+    const response = await fetch(`/api/demo/conversion-funnels/export/${kind}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(analysisPayload()),
@@ -309,13 +414,17 @@ async function downloadCsv() {
     const url = URL.createObjectURL(await response.blob())
     const anchor = document.createElement('a')
     anchor.href = url
-    anchor.download = '转化漏斗.csv'
+    anchor.download = {
+      csv: '转化漏斗汇总.csv',
+      'users.csv': '转化漏斗用户步骤明细.csv',
+      sql: '转化漏斗.sql',
+    }[kind]
     anchor.click()
     URL.revokeObjectURL(url)
   } catch (exception) {
     error.value = exception.message || '导出失败。'
   } finally {
-    exporting.value = false
+    exporting.value = ''
   }
 }
 
@@ -375,6 +484,8 @@ button:disabled{opacity:.5;cursor:default}.window-row{display:flex;align-items:e
 table{border-collapse:collapse;width:100%;font-size:13px}td,th{text-align:left;padding:10px 11px;border-bottom:1px solid var(--color-border,#d5dee2);white-space:nowrap}th{font-weight:650;color:var(--color-text-secondary,#546374)}
 .summary-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:22px 0}.summary-card{display:flex;flex-direction:column;gap:7px;margin:0;min-width:0}.summary-card span,.summary-card small{font-size:13px;color:var(--color-text-secondary,#546374)}.summary-card strong{font-size:clamp(22px,3vw,32px);font-variant-numeric:tabular-nums}.loss-card strong{color:#b5473b}
 .result-panel h2,.table-panel h2{margin-bottom:5px}.section-heading{align-items:center}.funnel-chart{list-style:none;padding:8px 0 0;margin:18px 0 0;max-width:820px}.funnel-stage{margin:18px 0}.stage-heading{display:flex;justify-content:space-between;gap:12px;font-size:14px}.stage-heading span{font-weight:700;font-variant-numeric:tabular-nums}.funnel-track{height:22px;margin:8px 0 5px;background:color-mix(in srgb,var(--color-border,#d5dee2) 48%,transparent);border-radius:5px;overflow:hidden}.funnel-bar{height:100%;min-width:0;background:linear-gradient(90deg,#087f8c,#48b8ae);border-radius:5px;transition:width .25s ease}.stage-meta{display:flex;gap:16px;flex-wrap:wrap;color:var(--color-text-secondary,#546374);font-size:12px}.table-panel{margin-top:16px}.hint{font-size:12px;margin:12px 0 0}
+.export-actions{display:flex;gap:8px;flex-wrap:wrap}.table-link{border:0;padding:0;background:transparent;color:var(--color-accent,#087f8c);font:inherit;font-weight:650;text-decoration:underline;text-underline-offset:3px;cursor:pointer}.table-link:disabled{color:inherit;text-decoration:none;cursor:default;opacity:.65}.detail-pagination{display:flex;align-items:center;justify-content:center;gap:14px;padding:12px;color:var(--color-text-secondary,#546374);font-size:13px}
+.sql-panel pre{max-height:60vh;overflow:auto;padding:14px;border-radius:8px;background:#14212b;color:#e5f1f3;font:12px/1.6 "IBM Plex Mono",monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:900px){.mapping-grid{grid-template-columns:repeat(2,minmax(140px,1fr))}.section-heading{align-items:flex-start}.summary-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:600px){.funnels-page{padding:0 15px 52px}.panel{padding:16px}.mapping-grid,.summary-grid{grid-template-columns:1fr}.step-row{grid-template-columns:32px minmax(0,1fr)}.step-actions{grid-column:2}.section-heading{flex-direction:column}.file-meta{display:block;margin:10px 0}.file-picker{align-items:flex-start;flex-direction:column}.stage-meta{gap:8px 13px}}
 </style>
