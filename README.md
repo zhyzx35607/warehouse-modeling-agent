@@ -50,7 +50,7 @@ python3 -m pytest tests/test_sensitive_samples.py tests/test_sensitive_api_outpu
 
 ## 数据字典
 
-在仓库根目录构建并启动本地看板：
+首次使用时，在仓库根目录构建并启动本地看板：
 
 ```bash
 npm --prefix dashboard ci
@@ -58,13 +58,11 @@ npm --prefix dashboard run build
 python3 -m warehouse_demo --serve
 ```
 
-打开 `http://127.0.0.1:8000/join-datasets` 并上传 UTF-8 业务 CSV。导入完成后，从导航进入“数据字典”（`/data-dictionary`），在“已导入的数据表”中选择刚导入的表。每一行对应一个字段，展示推断类型、空值比例和最多三个不同的非空示例值；在“中文名”和“业务说明”列填写团队认可的名称与口径，再点击“保存字段说明”。点击“导出 CSV”或“导出 Markdown”可下载带字段画像和说明的字典文件；导出按钮会先保存当前编辑内容。
+打开 `http://127.0.0.1:8000/join-datasets`，导入 UTF-8 CSV 并在原始数据预览标题旁点击“编辑字段说明”。也可从看板导航进入“数据字典”（`/data-dictionary`）并选择已导入的数据表。页面按字段展示类型、空值比例和最多三个不同的非空示例值。在“中文名”和“业务说明”列填写团队使用的名称与业务口径，然后点击“保存字段说明”。刷新页面或重新选择该表即可检查已保存内容。
 
-字段说明保存在看板本地的数据目录中，默认位于 `.demo-data/`（也可通过 `WAREHOUSE_STUDIO_DATA` 指定目录），与已导入数据集一起持久保存；刷新或重启服务后仍可继续维护和导出。使用同一数据目录运行的看板分析入口都能复用这些数据集和说明。
+点击“导出 CSV”或“导出 Markdown”可下载包含字段类型、空值情况、示例值和业务说明的字典文件。导出前会先保存当前编辑内容。字段说明与数据集一起保存在看板的数据目录中，默认目录为 `.demo-data/`，也可通过 `WAREHOUSE_STUDIO_DATA` 指定；刷新页面或重启服务后仍可继续维护和导出。生成 dbt 模型草稿时会沿用字典中的业务说明，草稿中仍可编辑。
 
-运行 `python3 scripts/smoke-data-dictionary.py` 可通过本地看板 HTTP 入口导入原创 CSV，检查日期和整数类型、空值比例及示例值，保存并重新读取中文名和业务说明，再核对 CSV 与 Markdown 下载内容。该命令也在 GitHub Actions 的 dashboard 检查中运行。
-
-端到端冒烟实测已通过：导入 4 行原创订单 CSV 后，`paid_at` 推断为日期时间，空值 1/4（25%），示例为 `2025-03-01T09:00:00Z`、`2025-03-03T12:30:00Z`、`2025-03-04T16:45:00Z`；`amount_cents` 推断为整数，空值 1/4（25%），示例为 `1250`、`2450`、`800`。保存并重读“实付金额（分）”及“订单实际支付金额，单位为分。”后，CSV 导出包含该中文名、25.0% 空值比例和业务说明；Markdown 导出也包含相同字段说明及画像数据。
+运行 `python3 scripts/smoke-data-dictionary.py` 可通过看板 HTTP 入口导入示例表、检查字段画像、保存并重新读取字段说明，再核对 CSV 与 Markdown 下载文件。该命令也由 GitHub Actions 的 dashboard 检查运行。
 
 ## 样例数据质量预览与清理
 

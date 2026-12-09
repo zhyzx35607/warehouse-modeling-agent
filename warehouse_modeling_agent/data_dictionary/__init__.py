@@ -1,5 +1,10 @@
-"""数据字典构建与导出。"""
+"""Compatibility imports for :mod:`warehouse_modeling_agent.column_dictionary`."""
 
-from .core import build_dictionary, export_csv, export_markdown, normalize_fields
+from warehouse_modeling_agent.column_dictionary import (
+    build_dictionary,
+    export_csv,
+    export_markdown,
+    normalize_fields,
+)
 
 __all__ = ["build_dictionary", "export_csv", "export_markdown", "normalize_fields"]

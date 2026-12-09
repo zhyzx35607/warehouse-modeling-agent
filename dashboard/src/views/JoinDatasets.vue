@@ -77,7 +77,10 @@
         </div>
 
         <div class="table-scroll quality-table">
-          <h3>原始数据预览 · {{ quality.dataset.name }}</h3>
+          <div class="section-heading">
+            <div><h3>原始数据预览 · {{ quality.dataset.name }}</h3></div>
+            <router-link class="button secondary" :to="{ path: '/data-dictionary', query: { dataset: quality.dataset.id } }">编辑字段说明</router-link>
+          </div>
           <p v-if="quality.truncated" class="hint">显示前 {{ quality.rows.length }} 行，共 {{ quality.row_count }} 行。原始 CSV 下载包含全部数据。</p>
           <table>
             <thead><tr><th>数据行</th><th v-for="column in quality.columns" :key="column">{{ column }}</th></tr></thead>

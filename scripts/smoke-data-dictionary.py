@@ -7,16 +7,15 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import sys
 import subprocess
 import tempfile
-import threading
-from http.server import ThreadingHTTPServer
-from urllib.error import HTTPError
+import time
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
 
 
 def _build_dashboard() -> str:
@@ -38,6 +37,26 @@ def _build_dashboard() -> str:
     return dist_index.read_text(encoding="utf-8")
 
 
+def _available_port() -> int:
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        return listener.getsockname()[1]
+
+
+def _wait_for_server(process: subprocess.Popen, base: str) -> None:
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError("本地看板服务启动后提前退出")
+        try:
+            with urlopen(base + "/health", timeout=1) as response:
+                if response.status == 200:
+                    return
+        except (OSError, URLError):
+            time.sleep(0.1)
+    raise RuntimeError("等待本地看板服务启动超时")
+
+
 def main() -> None:
     page_html = _build_dashboard()
     previous_data_directory = os.environ.get("WAREHOUSE_STUDIO_DATA")
@@ -50,30 +69,45 @@ def main() -> None:
     )
     with tempfile.TemporaryDirectory(prefix=".data-dictionary-smoke-", dir=ROOT) as data_directory:
         os.environ["WAREHOUSE_STUDIO_DATA"] = data_directory
-        from warehouse_demo import server as module
-
-        httpd = ThreadingHTTPServer(("127.0.0.1", 0), module.Handler)
-        worker = threading.Thread(target=httpd.serve_forever, daemon=True)
-        worker.start()
-        base = f"http://127.0.0.1:{httpd.server_port}"
-
-        def call(path: str, payload: dict | None = None) -> tuple[bytes, object]:
-            body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
-            request = Request(
-                base + path,
-                data=body,
-                headers={"Content-Type": "application/json"},
-            )
-            try:
-                response = urlopen(request, timeout=15)
-            except HTTPError as error:
-                response = error
-            with response:
-                response_body = response.read()
-                assert response.code == 200, (path, response.code, response_body[:500])
-                return response_body, response.headers
+        server_process = None
 
         try:
+            port = _available_port()
+            server_process = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-m",
+                    "warehouse_demo",
+                    "--serve",
+                    "--host",
+                    "127.0.0.1",
+                    "--port",
+                    str(port),
+                ],
+                cwd=ROOT,
+                env=os.environ.copy(),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.STDOUT,
+            )
+            base = f"http://127.0.0.1:{port}"
+            _wait_for_server(server_process, base)
+
+            def call(path: str, payload: dict | None = None) -> tuple[bytes, object]:
+                body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
+                request = Request(
+                    base + path,
+                    data=body,
+                    headers={"Content-Type": "application/json"},
+                )
+                try:
+                    response = urlopen(request, timeout=15)
+                except HTTPError as error:
+                    response = error
+                with response:
+                    response_body = response.read()
+                    assert response.code == 200, (path, response.code, response_body[:500])
+                    return response_body, response.headers
+
             page, _ = call("/data-dictionary")
             assert b'<div id="app">' in page and '<div id="app">' in page_html
             assets = ROOT / "dashboard" / "dist" / "assets"
@@ -81,6 +115,8 @@ def main() -> None:
             assert bundles, "请先运行 npm --prefix dashboard run build"
             bundle = "\n".join(path.read_text(encoding="utf-8") for path in bundles)
             assert "/api/demo/data-dictionary/" in bundle and "数据字典" in bundle
+            assert "编辑字段说明" in bundle, "数据表预览缺少字段说明入口"
+            assert "编辑字段说明" in bundle and "/data-dictionary" in bundle
 
             uploaded = json.loads(call("/api/demo/join/datasets", {
                 "name": "原创订单.csv",
@@ -125,9 +161,13 @@ def main() -> None:
             assert markdown_headers.get_content_type() == "text/markdown"
             assert "| 实付金额（分） | amount_cents | 整数 | 1 | 25.0% | 1250、2450、800 | 订单实际支付金额，单位为分。 |" in markdown
         finally:
-            httpd.shutdown()
-            httpd.server_close()
-            worker.join(timeout=5)
+            if server_process is not None:
+                server_process.terminate()
+                try:
+                    server_process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    server_process.kill()
+                    server_process.wait(timeout=5)
             if previous_data_directory is None:
                 os.environ.pop("WAREHOUSE_STUDIO_DATA", None)
             else:

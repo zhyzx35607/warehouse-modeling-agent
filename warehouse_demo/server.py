@@ -91,7 +91,7 @@ class Handler(SimpleHTTPRequestHandler):
                     )
                 return self.send_json({'detail': 'Unknown route'}, 404)
             if path.startswith('/api/demo/data-dictionary/'):
-                from warehouse_modeling_agent.data_dictionary import (
+                from warehouse_modeling_agent.column_dictionary import (
                     build_dictionary,
                     export_csv as export_dictionary_csv,
                     export_markdown,
@@ -231,7 +231,7 @@ class Handler(SimpleHTTPRequestHandler):
             if not isinstance(payload, dict):
                 raise ValueError('Request body must be a JSON object')
             if dbt_scaffold_request:
-                from warehouse_modeling_agent.data_dictionary import build_dictionary
+                from warehouse_modeling_agent.column_dictionary import build_dictionary
                 from warehouse_modeling_agent.dbt_scaffold import generate_dbt_scaffold
 
                 parts = path[len('/api/demo/dbt-scaffold/'):].split('/')
@@ -374,7 +374,7 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.send_json(join_workbench.save_join(data_directory, payload))
                 return self.send_json({'detail': 'Unknown join workbench route'}, 404)
             if data_dictionary_request:
-                from warehouse_modeling_agent.data_dictionary import build_dictionary, normalize_fields
+                from warehouse_modeling_agent.column_dictionary import build_dictionary, normalize_fields
 
                 parts = path[len('/api/demo/data-dictionary/'):].split('/')
                 if len(parts) == 2 and parts[1] in {'export.csv', 'export.md'}:
