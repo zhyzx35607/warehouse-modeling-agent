@@ -127,7 +127,7 @@ def main() -> None:
                 dictionary = json.loads(call(f"/api/demo/data-dictionary/{dataset_id}")[0])
                 fields = {field["column"]: field for field in dictionary["fields"]}
                 assert dictionary["dataset"]["row_count"] == expected_row_count
-                assert fields["order_id"]["data_type"] == "integer"
+                assert fields["order_id"]["data_type"] == "text"
                 assert fields["order_date"]["data_type"] == "date"
                 assert fields["amount_cents"]["data_type"] == "integer"
                 assert fields["amount_cents"]["description"] == "订单金额，单位为分。"
