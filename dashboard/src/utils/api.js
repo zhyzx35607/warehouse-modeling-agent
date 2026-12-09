@@ -59,6 +59,7 @@ export const api = {
 
   // Design & Report
   getDesignPlan: (id) => request(`/tasks/${id}/design-plan`),
+  getTaskSqlLineage: (id) => request(`/tasks/${id}/sql-lineage`),
   getReport: (id) => request(`/tasks/${id}/report`),
   getLogs: (id, params = '') => request(`/tasks/${id}/logs${params}`),
   getLLMTraces: (id, params = '') => request(`/tasks/${id}/llm-traces${params}`),

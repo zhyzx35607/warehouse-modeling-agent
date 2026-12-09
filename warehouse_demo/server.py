@@ -188,7 +188,10 @@ class Handler(SimpleHTTPRequestHandler):
             if origin and urlparse(origin).netloc != self.headers.get('Host'):
                 return self.send_json({'detail': 'Same-origin requests only'}, 403)
             size = int(self.headers.get('Content-Length', '0'))
-            version_two = path in {'/api/demo/v2/profile', '/api/demo/v2/compile', '/api/demo/v2/scd2'}
+            version_two = path in {
+                '/api/demo/v2/profile', '/api/demo/v2/compile',
+                '/api/demo/v2/scd2', '/api/demo/v2/sql-lineage',
+            }
             join_workbench_request = path.startswith('/api/demo/join/')
             data_dictionary_request = path.startswith('/api/demo/data-dictionary/')
             dbt_scaffold_request = path.startswith('/api/demo/dbt-scaffold/')
@@ -634,6 +637,17 @@ class Handler(SimpleHTTPRequestHandler):
                     filename='revenue-drivers.html',
                 )
             if version_two:
+                if path == '/api/demo/v2/sql-lineage':
+                    if set(payload) - {'sql', 'schemas'} or not isinstance(payload.get('sql'), str):
+                        raise ValueError('请提供 SQL 文本和可选的输入表字段结构')
+                    sql = payload['sql']
+                    if not sql.strip() or len(sql.encode('utf-8')) > 1024 * 1024:
+                        raise ValueError('SQL 不能为空且不能超过 1 MiB')
+                    schemas = payload.get('schemas', {})
+                    if not isinstance(schemas, dict):
+                        raise ValueError('输入表字段结构必须是对象')
+                    from warehouse_modeling_agent.sql_lineage import analyze_sql
+                    return self.send_json(analyze_sql(sql, schemas))
                 result = studio.operate(path.rsplit('/', 1)[-1], payload, studio.data_directory(ROOT))
                 return self.send_json(result)
             parts = path.split('/')

@@ -1,6 +1,6 @@
 # 数仓建模 Agent
 
-从源数据探查、分层建模到质量诊断的个人数仓 Agent 工作台。Live 路径保留 LangGraph、结构化 SQL 编译器、人工确认和数据库/调度适配器；**本地数据实验室可直接导入 CSV，实际落表、对账、比较运行并导出产物，无需模型或外部数据库。**
+从源数据探查、分层建模到质量诊断的个人数仓 Agent 工作台。Live 路径保留 LangGraph、结构化 SQL 编译器、人工确认和数据库/调度适配器，并可从模型 SQL 查看输出字段的上游来源；**本地数据实验室可直接导入 CSV，实际落表、对账、比较运行并导出产物，无需模型或外部数据库。**
 
 [![Verify](https://github.com/zhyzx35607/warehouse-modeling-agent/actions/workflows/verify.yml/badge.svg)](https://github.com/zhyzx35607/warehouse-modeling-agent/actions/workflows/verify.yml)
 
@@ -218,6 +218,10 @@ Copy-Item .env.example .env
 ```
 
 Live 工作台位于 `/live`，原有任务监控、人工澄清、审批、设计方案、报告、资产目录和指标库页面均保留。数据库变更和部署流程需要用户自行连接外部服务；本次验证均基于本地合成数据，未连接外部生产数据库或调度服务。
+
+### 建模 SQL 字段来源追溯
+
+在 Live 工作台的“任务”列表打开一个已有建模方案，进入“设计方案”页面（`/task/{任务编号}/design`）。每段模型 SQL 旁的“查看字段来源”会列出 SQL 输出字段及解析到的上游表和字段；点击来源可跳转到对应模型 SQL，方便从结果字段回查上游模型。来源关系由模型 SQL 自动解析生成；暂不支持识别的表达式会保留在模型 SQL 中，但不会伪装成已确认的字段映射。
 
 ## 保留的工程能力
 

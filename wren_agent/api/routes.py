@@ -835,6 +835,69 @@ async def get_design_plan(task_id: str):
     return plan
 
 
+@router.get("/tasks/{task_id}/sql-lineage")
+async def get_task_sql_lineage(task_id: str):
+    """Parse each generated model SQL artifact into table and field lineage."""
+    from warehouse_modeling_agent.sql_lineage import analyze_sql
+
+    plan = await _load_design_plan(task_id)
+    if plan is None:
+        raise HTTPException(404, "Design plan not available yet")
+
+    # Design schemas let the parser resolve unqualified references and expand
+    # SELECT * without a separate metadata lookup.
+    schemas: dict[str, list[str]] = {}
+    design_tables = (
+        ("ods_designs", ("ods_table", "source_table")),
+        ("dim_designs", ("dim_table",)),
+        ("dwd_designs", ("fact_table",)),
+        ("dws_designs", ("summary_table",)),
+        ("ads_designs", ("ads_table",)),
+    )
+    for collection, table_keys in design_tables:
+        for design in plan.get(collection) or []:
+            if not isinstance(design, dict):
+                continue
+            columns = []
+            for field in design.get("fields") or []:
+                if isinstance(field, dict):
+                    column = field.get("name") or field.get("column") or field.get("field_name")
+                    if isinstance(column, str) and column:
+                        columns.append(column)
+            for collection_name in ("measures", "metrics"):
+                for field in design.get(collection_name) or []:
+                    if isinstance(field, dict):
+                        column = field.get("name") or field.get("field_name")
+                        if isinstance(column, str) and column:
+                            columns.append(column)
+            for collection_name in ("dimensions", "group_by_dimensions"):
+                columns.extend(
+                    column for column in design.get(collection_name) or []
+                    if isinstance(column, str) and column
+                )
+            columns = list(dict.fromkeys(columns))
+            if not columns:
+                continue
+            for table_key in table_keys:
+                table = design.get(table_key)
+                if isinstance(table, str) and table:
+                    schemas[table] = columns
+
+    artifacts = []
+    for artifact in plan.get("sql_artifacts") or []:
+        if not isinstance(artifact, dict):
+            continue
+        lineage = analyze_sql(artifact.get("sql") or "", schemas=schemas)
+        artifacts.append({
+            "id": artifact.get("id", ""),
+            "layer": artifact.get("layer", ""),
+            "target_table": artifact.get("target_table", ""),
+            "sql_type": artifact.get("sql_type", ""),
+            **lineage,
+        })
+    return {"task_id": task_id, "artifacts": artifacts}
+
+
 @router.get("/tasks/{task_id}/approvals/{approval_id}/narratives")
 async def get_approval_narratives(task_id: str, approval_id: str):
     """Narrative blocks + metric registry status for one approval round.

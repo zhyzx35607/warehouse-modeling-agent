@@ -49,7 +49,7 @@
     <!-- SQL Artifacts -->
     <div class="card mt-lg" v-if="plan?.sql_artifacts?.length">
       <h3 class="mb-md">{{ $t('design.sqlArtifacts') }}</h3>
-      <div v-for="sql in plan.sql_artifacts" :key="sql.id" class="sql-block">
+      <div v-for="sql in plan.sql_artifacts" :key="sql.id" :ref="el => setSqlBlockRef(sql.id, el)" class="sql-block">
         <div class="sql-block-header">
           <span class="badge badge-info">{{ sql.layer }}</span>
           <span class="badge badge-neutral">{{ sql.sql_type }}</span>
@@ -60,9 +60,57 @@
           >
             {{ expandedSql.has(sql.id) ? $t('design.collapseSql') : $t('design.expandSql') }}
           </button>
+          <button
+            class="btn btn-ghost btn-sm"
+            :aria-expanded="expandedLineage.has(sql.id)"
+            @click="toggleLineage(sql.id)"
+          >
+            {{ expandedLineage.has(sql.id) ? $t('design.hideLineage') : $t('design.showLineage') }}
+          </button>
         </div>
         <!-- Full SQL, never truncated; long statements start collapsed. -->
         <pre class="sql-code" :class="{ 'sql-code-collapsed': !expandedSql.has(sql.id) }">{{ sql.sql }}</pre>
+
+        <div v-if="expandedLineage.has(sql.id)" class="lineage-panel" :aria-label="$t('design.fieldLineage')">
+          <p v-if="lineageLoading" class="lineage-note">{{ $t('design.lineageLoading') }}</p>
+          <p v-else-if="lineageError" class="lineage-error" role="alert">{{ lineageError }}</p>
+          <template v-else-if="lineageFor(sql.id)">
+            <p class="lineage-note">
+              {{ $t('design.inputTables') }}：
+              <template v-if="lineageFor(sql.id).tables?.length">
+                <span v-for="(table, index) in lineageFor(sql.id).tables" :key="table.name + index">
+                  <code>{{ table.name }}</code><small v-if="table.alias">（{{ $t('design.alias') }} {{ table.alias }}）</small><span v-if="index < lineageFor(sql.id).tables.length - 1">、</span>
+                </span>
+              </template>
+              <span v-else>{{ $t('design.noInputTables') }}</span>
+            </p>
+            <div v-if="lineageFor(sql.id).fields?.length" class="lineage-table-wrap">
+              <table class="lineage-table">
+                <thead><tr><th>{{ $t('design.outputField') }}</th><th>{{ $t('design.expression') }}</th><th>{{ $t('design.sourceFields') }}</th></tr></thead>
+                <tbody>
+                  <tr v-for="(field, index) in lineageFor(sql.id).fields" :key="`${field.name}-${index}`">
+                    <td><code>{{ field.name }}</code></td>
+                    <td><code>{{ field.expression || '—' }}</code></td>
+                    <td>
+                      <template v-if="field.sources?.length">
+                        <span v-for="(source, sourceIndex) in field.sources" :key="`${source.table}.${source.column}-${sourceIndex}`" class="lineage-source">
+                          <button v-if="artifactForTable(source.table)" class="source-link" type="button" @click="jumpToArtifact(source.table)">
+                            {{ source.table }}.{{ source.column }} <span>↗</span>
+                          </button>
+                          <code v-else>{{ source.table }}.{{ source.column }}</code>
+                          <span v-if="sourceIndex < field.sources.length - 1">、</span>
+                        </span>
+                      </template>
+                      <span v-else>{{ $t('design.unresolvedSource') }}</span>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p v-else class="lineage-note">{{ $t('design.noRecognizedFields') }}</p>
+          </template>
+          <p v-else class="lineage-note">{{ $t('design.lineageUnavailable') }}</p>
+        </div>
       </div>
     </div>
 
@@ -81,7 +129,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRoute } from 'vue-router'
 import { api } from '../utils/api.js'
 
@@ -93,6 +141,11 @@ const route = useRoute()
 const id = route.params.id
 const plan = ref(null)
 const layers = ref([])
+const sqlLineage = ref(null)
+const lineageLoading = ref(false)
+const lineageError = ref('')
+const expandedLineage = ref(new Set())
+const sqlBlockRefs = new Map()
 
 /* SQL blocks show the full statement; long ones start collapsed and the
    user expands per block. */
@@ -102,6 +155,57 @@ function toggleSql(sqlId) {
   if (next.has(sqlId)) next.delete(sqlId)
   else next.add(sqlId)
   expandedSql.value = next
+}
+
+function setSqlBlockRef(sqlId, element) {
+  if (element) sqlBlockRefs.set(sqlId, element)
+  else sqlBlockRefs.delete(sqlId)
+}
+
+function lineageFor(sqlId) {
+  return sqlLineage.value?.artifacts?.find(item => item.id === sqlId)
+}
+
+async function loadSqlLineage() {
+  if (sqlLineage.value || lineageLoading.value) return
+  lineageLoading.value = true
+  lineageError.value = ''
+  try {
+    sqlLineage.value = await api.getTaskSqlLineage(id)
+  } catch (error) {
+    lineageError.value = error.message || '字段来源加载失败'
+  } finally {
+    lineageLoading.value = false
+  }
+}
+
+async function toggleLineage(sqlId) {
+  const next = new Set(expandedLineage.value)
+  if (next.has(sqlId)) next.delete(sqlId)
+  else next.add(sqlId)
+  expandedLineage.value = next
+  if (next.has(sqlId)) await loadSqlLineage()
+}
+
+function artifactForTable(tableName) {
+  const normalize = name => String(name || '').replace(/["`\[\]]/g, '').replace(/\s+/g, '').toLowerCase()
+  const artifacts = plan.value?.sql_artifacts || []
+  const requested = normalize(tableName)
+  const tablePart = name => normalize(name).split('.').pop()
+  const matches = artifacts.filter(item => normalize(item.target_table) === requested)
+  const candidates = matches.length
+    ? matches
+    : artifacts.filter(item => tablePart(item.target_table) === tablePart(tableName))
+  if (candidates.length !== 1 && !matches.length) return undefined
+  return candidates.find(item => ['DML_INSERT', 'DML_SELECT'].includes(String(item.sql_type || '').toUpperCase())) || candidates[0]
+}
+
+async function jumpToArtifact(tableName) {
+  const artifact = artifactForTable(tableName)
+  if (!artifact) return
+  expandedSql.value = new Set([...expandedSql.value, artifact.id])
+  await nextTick()
+  sqlBlockRefs.get(artifact.id)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
 }
 
 const layerColorMap = {
