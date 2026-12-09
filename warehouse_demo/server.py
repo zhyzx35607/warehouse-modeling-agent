@@ -7,7 +7,7 @@ import json
 import re
 import sqlite3
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 import uuid
 from zipfile import ZIP_DEFLATED, ZipFile
 from .pipeline import run
@@ -22,6 +22,13 @@ from warehouse_modeling_agent.customer_segments import analyze_orders as analyze
 from warehouse_modeling_agent.customer_segments import export_csv as export_customer_segments
 from warehouse_modeling_agent.customer_segments import preview_csv as preview_customer_segments
 from warehouse_modeling_agent.sample_cleaning import analyze_csv as analyze_sample_csv, clean_csv
+from warehouse_modeling_agent.query_presets import (
+    apply_preset,
+    create_preset,
+    delete_preset,
+    list_presets,
+    rename_preset,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 DBT_SCAFFOLD_MAX_REQUEST_BYTES = MAX_SOURCE_BYTES * 2 + 65536
@@ -69,10 +76,29 @@ class Handler(SimpleHTTPRequestHandler):
                 )
                 return self.send_json(examples)
             if path.startswith('/api/demo/join/datasets/'):
-                parts = path[len('/api/demo/join/datasets/'):].split('/')
+                parts = [unquote(part) for part in path[len('/api/demo/join/datasets/'):].split('/')]
                 identifier = parts[0]
                 if len(parts) == 1:
                     return self.send_json(join_workbench.get_dataset(studio.data_directory(ROOT), identifier))
+                if len(parts) == 2 and parts[1] == 'query-presets':
+                    data_directory = studio.data_directory(ROOT)
+                    join_workbench.get_dataset(data_directory, identifier)
+                    return self.send_json({'presets': list_presets(data_directory, identifier)})
+                if len(parts) == 4 and parts[1] == 'query-presets' and parts[3] == 'export.csv':
+                    data_directory = studio.data_directory(ROOT)
+                    source = join_workbench.get_dataset(data_directory, identifier)
+                    preset = next(
+                        (item for item in list_presets(data_directory, identifier) if item.get('id') == parts[2]),
+                        None,
+                    )
+                    if preset is None:
+                        raise FileNotFoundError('Query preset not found')
+                    result = apply_preset(source['csv_text'], preset)
+                    return self.send_bytes(
+                        result['csv'].encode('utf-8'),
+                        'text/csv; charset=utf-8',
+                        filename='filtered-results.csv',
+                    )
                 if len(parts) == 2 and parts[1] == 'quality':
                     source = join_workbench.get_dataset(studio.data_directory(ROOT), identifier)
                     preview = clean_csv(source['csv_text'])
@@ -189,7 +215,7 @@ class Handler(SimpleHTTPRequestHandler):
                 self.path = '/index.html'
             return super().do_GET()
         except FileNotFoundError:
-            return self.send_json({'detail': 'Run or artifact not found'}, 404)
+            return self.send_json({'detail': '数据集或筛选方案不存在'}, 404)
         except (ValueError, TypeError):
             return self.send_json({'detail': 'Invalid run, artifact or query parameters'}, 400)
         except Exception:
@@ -336,7 +362,42 @@ class Handler(SimpleHTTPRequestHandler):
                         data_directory, payload['name'], payload['csv_text']
                     ))
                 if path.startswith('/api/demo/join/datasets/'):
-                    parts = path[len('/api/demo/join/datasets/'):].split('/')
+                    parts = [unquote(part) for part in path[len('/api/demo/join/datasets/'):].split('/')]
+                    if len(parts) == 2 and parts[1] == 'query-presets':
+                        if set(payload) != {'name', 'conditions'}:
+                            raise ValueError('请提供筛选方案名称和条件')
+                        join_workbench.get_dataset(data_directory, parts[0])
+                        return self.send_json({'preset': create_preset(
+                            data_directory, parts[0], payload['name'], payload['conditions']
+                        )})
+                    if len(parts) == 4 and parts[1] == 'query-presets':
+                        dataset_id, preset_id, action = parts[0], parts[2], parts[3]
+                        source = join_workbench.get_dataset(data_directory, dataset_id)
+                        if action == 'rename':
+                            if set(payload) != {'name'}:
+                                raise ValueError('请提供新的筛选方案名称')
+                            preset = rename_preset(data_directory, dataset_id, preset_id, payload['name'])
+                            return self.send_json({'preset': preset})
+                        if action == 'delete':
+                            if payload:
+                                raise ValueError('删除筛选方案不接受参数')
+                            delete_preset(data_directory, dataset_id, preset_id)
+                            return self.send_json({'deleted': True})
+                        if action == 'apply':
+                            if set(payload) - {'limit'}:
+                                raise ValueError('筛选预览只接受行数上限')
+                            limit = payload.get('limit', 100)
+                            preset = next(
+                                (item for item in list_presets(data_directory, dataset_id) if item.get('id') == preset_id),
+                                None,
+                            )
+                            if preset is None:
+                                raise FileNotFoundError('Query preset not found')
+                            result = apply_preset(source['csv_text'], preset, preview_limit=limit)
+                            result.pop('csv')
+                            result['truncated'] = result['row_count'] > len(result['rows'])
+                            return self.send_json(result)
+                        return self.send_json({'detail': 'Unknown query preset action'}, 404)
                     if len(parts) != 2 or parts[1] not in {'clean-preview', 'clean.csv'}:
                         return self.send_json({'detail': '未知的样例清理接口'}, 404)
                     if set(payload) != {'rules'} or not isinstance(payload['rules'], list):
@@ -722,6 +783,29 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json({'detail': str(exc)}, 400)
         except Exception:
             return self.send_json({'detail': 'Demo execution failed; no successful report was returned'}, 500)
+
+    def do_DELETE(self):
+        path = urlparse(self.path).path
+        try:
+            origin = self.headers.get('Origin')
+            if origin and urlparse(origin).netloc != self.headers.get('Host'):
+                return self.send_json({'detail': 'Same-origin requests only'}, 403)
+            parts = [unquote(part) for part in path.split('/')]
+            if len(parts) != 8 or parts[:5] != ['', 'api', 'demo', 'join', 'datasets']:
+                return self.send_json({'detail': 'Unknown route'}, 404)
+            dataset_id, collection, preset_id = parts[5:8]
+            if collection != 'query-presets' or not dataset_id or not preset_id:
+                return self.send_json({'detail': 'Unknown route'}, 404)
+            data_directory = studio.data_directory(ROOT)
+            join_workbench.get_dataset(data_directory, dataset_id)
+            delete_preset(data_directory, dataset_id, preset_id)
+            return self.send_json({'deleted': True})
+        except FileNotFoundError:
+            return self.send_json({'detail': 'Run or artifact not found'}, 404)
+        except (ValueError, TypeError, KeyError, sqlite3.IntegrityError) as exc:
+            return self.send_json({'detail': str(exc)}, 400)
+        except Exception:
+            return self.send_json({'detail': '删除筛选方案失败'}, 500)
 
 
 def serve(port=8000, host='127.0.0.1'):

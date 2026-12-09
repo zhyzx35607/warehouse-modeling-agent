@@ -37,6 +37,61 @@
           <article><span>格式问题组</span><strong>{{ quality.quality.format_issues.length }}</strong></article>
         </div>
 
+        <div class="query-presets">
+          <div class="section-heading">
+            <div><h3>筛选方案</h3><p>按字段设置条件并保存为方案。方案按数据表分别保存，之后可重新应用并导出全部匹配记录。</p></div>
+          </div>
+          <p v-if="queryError" class="error" role="alert">{{ queryError }}</p>
+          <div class="preset-controls">
+            <label>已保存方案
+              <select v-model="selectedQueryPresetId" :disabled="!!queryBusy" @change="selectQueryPreset">
+                <option value="">选择方案</option>
+                <option v-for="preset in queryPresets" :key="preset.id" :value="preset.id">{{ preset.name }}</option>
+              </select>
+            </label>
+            <label>方案名称
+              <input v-model.trim="queryPresetName" maxlength="80" placeholder="例如：华东高金额订单">
+            </label>
+          </div>
+          <div v-for="(condition, index) in queryConditions" :key="index" class="query-condition">
+            <label>字段
+              <select v-model="condition.field" @change="resetQueryResult">
+                <option value="">选择字段</option>
+                <option v-for="column in quality.columns" :key="column" :value="column">{{ column }}</option>
+              </select>
+            </label>
+            <label>条件
+              <select v-model="condition.operator" @change="resetQueryResult">
+                <option v-for="option in queryOperatorOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+              </select>
+            </label>
+            <label v-if="!['empty', 'not_empty'].includes(condition.operator)">匹配值
+              <input v-model="condition.value" @input="resetQueryResult" placeholder="输入匹配值">
+            </label>
+            <span v-else class="query-value-placeholder">无需填写匹配值</span>
+            <button v-if="queryConditions.length > 1" class="remove-button" :aria-label="`删除第 ${index + 1} 条筛选条件`" @click="removeQueryCondition(index)">删除</button>
+          </div>
+          <div class="actions">
+            <button class="text-button" :disabled="!!queryBusy" @click="addQueryCondition">添加条件</button>
+            <button class="secondary" :disabled="!qualityId || !!queryBusy || !queryPresetName || !queryConditionsValid" @click="saveQueryPreset">{{ queryBusy === 'save' ? '正在保存…' : '保存为新方案' }}</button>
+            <button class="secondary" :disabled="!selectedQueryPresetId || !!queryBusy || !queryPresetName" @click="renameQueryPreset">{{ queryBusy === 'rename' ? '正在重命名…' : '重命名方案' }}</button>
+            <button class="remove-button" :disabled="!selectedQueryPresetId || !!queryBusy" @click="deleteQueryPreset">{{ queryBusy === 'delete' ? '正在删除…' : '删除方案' }}</button>
+            <button class="primary" :disabled="!selectedQueryPresetId || !!queryBusy" @click="applyQueryPreset">{{ queryBusy === 'apply' ? '正在筛选…' : '应用方案' }}</button>
+          </div>
+          <p v-if="queryBusy === 'list'" class="hint" role="status">正在载入此数据表的筛选方案…</p>
+          <div v-if="queryResult" class="table-scroll quality-table filtered-table">
+            <div class="section-heading">
+              <div><h3>筛选结果 · {{ queryResult.row_count }} 行</h3><p>显示 {{ queryResult.rows.length }} 行，导出将包含全部匹配记录。</p></div>
+              <a class="button secondary" :href="queryExportUrl" :download="`${queryPresetName || '筛选结果'}.csv`">下载筛选结果 CSV</a>
+            </div>
+            <table>
+              <thead><tr><th v-for="column in queryResult.columns" :key="column">{{ column }}</th></tr></thead>
+              <tbody><tr v-for="(row, index) in queryResult.rows" :key="index"><td v-for="column in queryResult.columns" :key="column">{{ row[column] ?? '' }}</td></tr></tbody>
+            </table>
+            <p v-if="!queryResult.row_count" class="hint">没有记录符合当前方案，导出的 CSV 仍包含字段表头。</p>
+          </div>
+        </div>
+
         <div class="quality-details">
           <div>
             <h3>空值分布</h3>
@@ -269,15 +324,39 @@ const qualityId = ref('')
 const quality = ref(null)
 const qualityBusy = ref(false)
 const qualityError = ref('')
+const queryPresets = ref([])
+const selectedQueryPresetId = ref('')
+const queryPresetName = ref('')
+const queryConditions = ref([{field: '', operator: 'eq', value: ''}])
+const queryResult = ref(null)
+const queryBusy = ref('')
+const queryError = ref('')
 const cleanRules = ref([])
 const cleanedPreview = ref(null)
 const cleanBusy = ref('')
 let qualityVersion = 0
+let queryPresetsVersion = 0
 let resultVersion = 0
+
+const queryOperatorOptions = [
+  {value: 'eq', label: '等于'},
+  {value: 'ne', label: '不等于'},
+  {value: 'contains', label: '包含'},
+  {value: 'gt', label: '大于'},
+  {value: 'gte', label: '大于等于'},
+  {value: 'lt', label: '小于'},
+  {value: 'lte', label: '小于等于'},
+  {value: 'empty', label: '为空'},
+  {value: 'not_empty', label: '不为空'},
+]
 
 const leftDataset = computed(() => datasets.value.find(dataset => dataset.id === leftId.value))
 const rightDataset = computed(() => datasets.value.find(dataset => dataset.id === rightId.value))
 const previewRows = computed(() => preview.value?.preview_rows ?? preview.value?.rows ?? [])
+const queryConditionsValid = computed(() => queryConditions.value.length > 0 && queryConditions.value.every(condition => (
+  condition.field && condition.operator && (['empty', 'not_empty'].includes(condition.operator) || condition.value.trim())
+)))
+const queryExportUrl = computed(() => `/api/demo/join/datasets/${encodeURIComponent(qualityId.value)}/query-presets/${encodeURIComponent(selectedQueryPresetId.value)}/export.csv`)
 const canAddKey = computed(() => keyPairs.value.every(pair => pair.left && pair.right))
 const canPreview = computed(() => Boolean(
   leftDataset.value && rightDataset.value && leftId.value !== rightId.value &&
@@ -413,16 +492,164 @@ async function loadQuality() {
   cleanedPreview.value = null
   cleanRules.value = []
   qualityError.value = ''
+  queryResult.value = null
+  queryError.value = ''
   qualityBusy.value = false
-  if (!qualityId.value) return
+  if (!qualityId.value) {
+    void loadQueryPresets()
+    return
+  }
   qualityBusy.value = true
   try {
     const result = await requestJson(`/api/demo/join/datasets/${encodeURIComponent(qualityId.value)}/quality`)
-    if (version === qualityVersion) quality.value = result
+    if (version === qualityVersion) {
+      quality.value = result
+      await loadQueryPresets()
+    }
   } catch (exception) {
     if (version === qualityVersion) qualityError.value = exception.message
   } finally {
     if (version === qualityVersion) qualityBusy.value = false
+  }
+}
+
+async function loadQueryPresets(preferredPresetId = '') {
+  const version = ++queryPresetsVersion
+  queryBusy.value = ''
+  queryPresets.value = []
+  selectedQueryPresetId.value = ''
+  queryPresetName.value = ''
+  queryConditions.value = [{field: quality.value?.columns?.[0] || '', operator: 'eq', value: ''}]
+  queryResult.value = null
+  queryError.value = ''
+  if (!qualityId.value) return
+  queryBusy.value = 'list'
+  try {
+    const result = await requestJson(`/api/demo/join/datasets/${encodeURIComponent(qualityId.value)}/query-presets`)
+    if (version !== queryPresetsVersion) return
+    queryPresets.value = result.presets || []
+    const selected = queryPresets.value.find(preset => preset.id === preferredPresetId) || queryPresets.value[0]
+    if (selected) {
+      selectedQueryPresetId.value = selected.id
+      setQueryPresetEditor(selected)
+    }
+  } catch (exception) {
+    if (version === queryPresetsVersion) queryError.value = exception.message
+  } finally {
+    if (version === queryPresetsVersion) queryBusy.value = ''
+  }
+}
+
+function setQueryPresetEditor(preset) {
+  queryPresetName.value = preset.name
+  queryConditions.value = preset.conditions.map(condition => ({...condition}))
+  queryResult.value = null
+}
+
+function selectQueryPreset() {
+  const preset = queryPresets.value.find(item => item.id === selectedQueryPresetId.value)
+  queryError.value = ''
+  queryResult.value = null
+  if (preset) setQueryPresetEditor(preset)
+}
+
+function resetQueryResult() {
+  queryResult.value = null
+  queryError.value = ''
+}
+
+function addQueryCondition() {
+  queryConditions.value.push({field: quality.value?.columns?.[0] || '', operator: 'eq', value: ''})
+  resetQueryResult()
+}
+
+function removeQueryCondition(index) {
+  queryConditions.value.splice(index, 1)
+  resetQueryResult()
+}
+
+function queryPresetsPath() {
+  return `/api/demo/join/datasets/${encodeURIComponent(qualityId.value)}/query-presets`
+}
+
+function presetFromResponse(result) {
+  return result.preset || result
+}
+
+async function saveQueryPreset() {
+  if (!qualityId.value || !queryConditionsValid.value || !queryPresetName.value || queryBusy.value) return
+  queryBusy.value = 'save'
+  queryError.value = ''
+  try {
+    const result = await requestJson(queryPresetsPath(), {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({name: queryPresetName.value, conditions: queryConditions.value}),
+    })
+    const preset = presetFromResponse(result)
+    queryPresets.value.push(preset)
+    selectedQueryPresetId.value = preset.id
+    setQueryPresetEditor(preset)
+  } catch (exception) {
+    queryError.value = exception.message
+  } finally {
+    queryBusy.value = ''
+  }
+}
+
+async function renameQueryPreset() {
+  if (!selectedQueryPresetId.value || !queryPresetName.value || queryBusy.value) return
+  queryBusy.value = 'rename'
+  queryError.value = ''
+  try {
+    const result = await requestJson(`${queryPresetsPath()}/${encodeURIComponent(selectedQueryPresetId.value)}/rename`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({name: queryPresetName.value}),
+    })
+    const renamed = presetFromResponse(result)
+    const index = queryPresets.value.findIndex(preset => preset.id === renamed.id)
+    if (index !== -1) queryPresets.value[index] = renamed
+    setQueryPresetEditor(renamed)
+  } catch (exception) {
+    queryError.value = exception.message
+  } finally {
+    queryBusy.value = ''
+  }
+}
+
+async function deleteQueryPreset() {
+  if (!selectedQueryPresetId.value || queryBusy.value) return
+  queryBusy.value = 'delete'
+  queryError.value = ''
+  try {
+    await requestJson(`${queryPresetsPath()}/${encodeURIComponent(selectedQueryPresetId.value)}`, {method: 'DELETE'})
+    queryPresets.value = queryPresets.value.filter(preset => preset.id !== selectedQueryPresetId.value)
+    const next = queryPresets.value[0]
+    selectedQueryPresetId.value = next?.id || ''
+    queryResult.value = null
+    if (next) setQueryPresetEditor(next)
+    else {
+      queryPresetName.value = ''
+      queryConditions.value = [{field: quality.value?.columns?.[0] || '', operator: 'eq', value: ''}]
+    }
+  } catch (exception) {
+    queryError.value = exception.message
+  } finally {
+    queryBusy.value = ''
+  }
+}
+
+async function applyQueryPreset() {
+  if (!selectedQueryPresetId.value || queryBusy.value) return
+  queryBusy.value = 'apply'
+  queryError.value = ''
+  queryResult.value = null
+  try {
+    const result = await requestJson(`${queryPresetsPath()}/${encodeURIComponent(selectedQueryPresetId.value)}/apply`, {method: 'POST'})
+    queryResult.value = result.result || result
+  } catch (exception) {
+    queryError.value = exception.message
+  } finally {
+    queryBusy.value = ''
   }
 }
 
@@ -654,7 +881,8 @@ button:disabled{opacity:.5;cursor:default}.secondary{background:transparent;bord
 .executed-sql{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--color-bg-elevated,#f7fafb);padding:12px;border-radius:8px}
 .save-controls,.actions{display:flex;align-items:end;gap:12px;flex-wrap:wrap}.save-controls label{min-width:min(360px,100%);flex:1}.saved-result{margin-top:20px;padding-top:14px;border-top:1px solid #ccd4d6}.saved-result p{color:#546374}.actions{align-items:center}
 .quality-picker{display:grid;gap:7px;min-width:min(300px,100%);font-size:13px;font-weight:600}.quality-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:18px 0}.quality-summary article{border:1px solid #a6b4b8;border-radius:10px;padding:14px}.quality-summary span{display:block;color:#65767b;font-size:13px}.quality-summary strong{display:block;font-size:24px;margin-top:5px;font-variant-numeric:tabular-nums}.quality-details{display:grid;grid-template-columns:1fr 1fr;gap:20px;padding:12px 0;border-top:1px solid #ccd4d6}.quality-details h3,.clean-controls h3,.quality-table h3{margin:8px 0}.quality-details ul{padding-left:20px;margin:8px 0}.quality-details li{margin:6px 0;line-height:1.5}.quality-note,.clean-stats{line-height:1.6;color:#546374}.rule-options{display:flex;flex-wrap:wrap;gap:10px 20px;margin:14px 0 18px}.rule-options label{display:flex;align-items:center;gap:7px;font-size:14px}.quality-table{max-height:460px;border-top:1px solid #ccd4d6;padding-top:12px}.quality-table table{min-width:max-content}.quality-table thead{position:sticky;top:0;background:var(--color-bg-elevated,#f7fafb)}.cleaned-table{margin-top:22px}.cleaned-table .section-heading{align-items:flex-start}
+.query-presets{border:1px solid #ccd4d6;border-radius:10px;padding:16px;margin:18px 0}.preset-controls{display:grid;grid-template-columns:minmax(180px,1fr) minmax(220px,2fr);gap:12px;margin:14px 0}.preset-controls label,.query-condition label{display:grid;gap:7px;font-size:13px;font-weight:600}.query-condition{display:grid;grid-template-columns:minmax(140px,1fr) minmax(140px,1fr) minmax(160px,1.5fr) auto;gap:10px;align-items:end;margin:12px 0}.query-value-placeholder{padding:10px;color:#65767b;font-size:13px}.filtered-table{max-height:460px}.filtered-table .section-heading{align-items:flex-start}.filtered-table .section-heading p{margin-bottom:0}
 @media(max-width:760px){.join-page{padding:0 15px 48px}.panel{padding:15px}.section-heading{align-items:flex-start;flex-direction:column}.selection-grid,.summary-grid,.example-columns{grid-template-columns:1fr 1fr}.key-row{grid-template-columns:1fr 1fr}.equals{display:none}}
 @media(max-width:760px){.quality-summary{grid-template-columns:1fr 1fr}.quality-details{grid-template-columns:1fr}}
-@media(max-width:520px){.selection-grid,.summary-grid,.example-columns,.key-row,.quality-summary{grid-template-columns:1fr}.file-picker input{max-width:100%}}
+@media(max-width:520px){.selection-grid,.summary-grid,.example-columns,.key-row,.quality-summary,.preset-controls,.query-condition{grid-template-columns:1fr}.file-picker input{max-width:100%}}
 </style>
