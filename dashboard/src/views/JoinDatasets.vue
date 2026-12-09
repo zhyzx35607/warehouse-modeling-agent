@@ -75,9 +75,9 @@
 
     <template v-if="preview">
       <section class="summary-grid" aria-label="关联数量统计">
-        <article><span>输入行数</span><strong>{{ leftDataset.row_count }} + {{ rightDataset.row_count }}</strong><small>左表 + 右表</small></article>
-        <article><span>匹配行数</span><strong>{{ preview.stats.matched_left_rows }} / {{ preview.stats.matched_right_rows }}</strong><small>左表 / 右表</small></article>
-        <article><span>未匹配行数</span><strong>{{ preview.stats.unmatched_left_rows }} / {{ preview.stats.unmatched_right_rows }}</strong><small>左表 / 右表</small></article>
+        <article><span>输入行数</span><strong>{{ leftDataset.row_count }} + {{ rightDataset.row_count }}</strong><small>{{ leftDataset.name }} / {{ rightDataset.name }}</small></article>
+        <article><span>匹配行数</span><strong>{{ preview.stats.matched_left_rows }} / {{ preview.stats.matched_right_rows }}</strong><small>{{ leftDataset.name }} / {{ rightDataset.name }}</small></article>
+        <article><span>未匹配行数</span><strong>{{ preview.stats.unmatched_left_rows }} / {{ preview.stats.unmatched_right_rows }}</strong><small>{{ leftDataset.name }} / {{ rightDataset.name }}</small></article>
         <article><span>输出行数</span><strong>{{ preview.stats.output_row_count }}</strong><small>{{ preview.stats.left_duplicate_key_groups + preview.stats.right_duplicate_key_groups }} 组重复键</small></article>
       </section>
 
@@ -119,6 +119,7 @@
       <section class="panel export-panel">
         <h2>导出结果</h2>
         <p>CSV 将包含全部 {{ preview.stats.output_row_count }} 行。可在这里实际执行生成的 SQL 并查看结果；也可下载 SQL 到 SQLite 使用。数据表名使用已导入 CSV 文件名（不含 .csv）。</p>
+        <details><summary>查看可执行 SQL</summary><pre class="executed-sql">{{ preview.sql }}</pre></details>
         <label class="export-name">输出数据表名称<input v-model.trim="saveName" maxlength="100" placeholder="orders_customers_joined"></label>
         <div class="actions">
           <button class="secondary" :disabled="busy" @click="downloadCsv">{{ busy === 'csv' ? '正在生成 CSV…' : '下载完整合并 CSV' }}</button>
@@ -337,16 +338,18 @@ function requestPayload() {
 
 async function previewJoin() {
   if (!canPreview.value || busy.value) return
+  const version = ++resultVersion
   busy.value = 'preview'
   error.value = ''
   exportMessage.value = ''
   savedDataset.value = null
   try {
-    preview.value = await requestJson('/api/demo/join/preview', {
+    const result = await requestJson('/api/demo/join/preview', {
       method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(requestPayload()),
     })
+    if (version === resultVersion) preview.value = result
   } catch (exception) {
-    error.value = exception.message
+    if (version === resultVersion) error.value = exception.message
   } finally {
     busy.value = ''
   }
