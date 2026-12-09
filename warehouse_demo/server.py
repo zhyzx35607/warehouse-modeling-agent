@@ -2,12 +2,14 @@
 from __future__ import annotations
 from datetime import datetime
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 import json
 import re
 import sqlite3
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 import uuid
+from zipfile import ZIP_DEFLATED, ZipFile
 from .pipeline import run
 from . import history, studio
 from . import join_workbench
@@ -115,6 +117,8 @@ class Handler(SimpleHTTPRequestHandler):
                         content, 'text/markdown; charset=utf-8', filename='data-dictionary.md'
                     )
                 return self.send_json({'detail': 'Unknown route'}, 404)
+            if path.startswith('/api/demo/dbt-scaffold/'):
+                return self.send_json({'detail': 'dbt 草稿接口请使用 POST'}, 405)
             if path == '/api/demo/pivot/datasets':
                 return self.send_json({'datasets': pivot_explorer.datasets(studio.data_directory(ROOT))})
             if path.startswith('/api/demo/pivot/datasets/'):
@@ -186,6 +190,7 @@ class Handler(SimpleHTTPRequestHandler):
             version_two = path in {'/api/demo/v2/profile', '/api/demo/v2/compile', '/api/demo/v2/scd2'}
             join_workbench_request = path.startswith('/api/demo/join/')
             data_dictionary_request = path.startswith('/api/demo/data-dictionary/')
+            dbt_scaffold_request = path.startswith('/api/demo/dbt-scaffold/')
             pivot_explorer_request = path.startswith('/api/demo/pivot/')
             revenue_drivers = path.startswith('/api/demo/revenue-drivers/')
             inventory_analysis = path == '/api/demo/inventory-planner/analyze'
@@ -198,7 +203,7 @@ class Handler(SimpleHTTPRequestHandler):
                 studio.MAX_REQUEST
                 if version_two or inventory_analysis or customer_segments or conversion_funnels or cohort_analysis or retention_analysis or revenue_analysis
                 else MAX_SOURCE_BYTES * 2 + 65536 if path == '/api/demo/join/datasets'
-                else 65536 if join_workbench_request or pivot_explorer_request or data_dictionary_request
+                else 65536 if join_workbench_request or pivot_explorer_request or data_dictionary_request or dbt_scaffold_request
                 else MAX_SOURCE_BYTES * 2 if path == '/api/demo/import' else 4096
             )
             if not 0 <= size <= maximum:
@@ -206,6 +211,88 @@ class Handler(SimpleHTTPRequestHandler):
             payload = json.loads(self.rfile.read(size) or '{}')
             if not isinstance(payload, dict):
                 raise ValueError('Request body must be a JSON object')
+            if dbt_scaffold_request:
+                from warehouse_modeling_agent.data_dictionary import build_dictionary
+                from warehouse_modeling_agent.dbt_scaffold import generate_dbt_scaffold
+
+                parts = path[len('/api/demo/dbt-scaffold/'):].split('/')
+                if len(parts) not in {1, 2} or (len(parts) == 2 and parts[1] != 'download'):
+                    return self.send_json({'detail': 'Unknown dbt scaffold route'}, 404)
+                dataset_id = parts[0]
+                if not re.fullmatch(r'[a-f0-9]{32}', dataset_id):
+                    raise ValueError('数据表编号无效')
+                if set(payload) - {'model_name', 'fields', 'primary_keys', 'sql', 'schema_yml'}:
+                    raise ValueError('仅支持模型名称、字段、主键候选和生成文件内容')
+                if not {'model_name', 'fields', 'primary_keys'} <= set(payload):
+                    raise ValueError('请提供模型名称、字段和主键候选')
+                if not isinstance(payload['model_name'], str) or not isinstance(payload['fields'], list):
+                    raise ValueError('模型名称必须是文本，字段必须是列表')
+                if not isinstance(payload['primary_keys'], list) or any(
+                    not isinstance(column, str) for column in payload['primary_keys']
+                ):
+                    raise ValueError('主键候选必须是字段名列表')
+
+                data_directory = studio.data_directory(ROOT)
+                source = join_workbench.get_dataset(data_directory, dataset_id)
+                _, metadata_path = join_workbench._paths(data_directory, dataset_id)
+                metadata = join_workbench._read_metadata(metadata_path)
+                dictionary = build_dictionary(
+                    source['csv_text'], source['dataset'], metadata.get('field_notes')
+                )
+                dictionary_fields = {field['column']: field for field in dictionary['fields']}
+                selected_fields = []
+                seen_fields = set()
+                for field in payload['fields']:
+                    if not isinstance(field, dict) or set(field) - {'column', 'data_type', 'description'}:
+                        raise ValueError('每个入模字段只能包含字段名、字段类型和业务说明')
+                    column = field.get('column')
+                    data_type = field.get('data_type')
+                    if not isinstance(column, str) or column not in dictionary_fields:
+                        raise ValueError(f'字段不属于当前数据表：{column}')
+                    if column in seen_fields:
+                        raise ValueError(f'入模字段重复：{column}')
+                    if data_type not in {'boolean', 'integer', 'number', 'date', 'datetime', 'text'}:
+                        raise ValueError(f'字段“{column}”的数据类型无效')
+                    description = field.get('description', dictionary_fields[column]['description'])
+                    if not isinstance(description, str) or len(description) > 1000:
+                        raise ValueError(f'字段“{column}”的业务说明不能超过 1000 个字符')
+                    selected_fields.append({
+                        'column': column,
+                        'data_type': data_type,
+                        'description': description.strip(),
+                    })
+                    seen_fields.add(column)
+                if not selected_fields:
+                    raise ValueError('请至少选择一个入模字段')
+                scaffold = generate_dbt_scaffold(
+                    payload['model_name'],
+                    selected_fields,
+                    payload['primary_keys'],
+                    source_name='imported_data',
+                    source_schema='main',
+                    source_table=Path(source['dataset']['name']).stem,
+                )
+                if len(parts) == 1:
+                    if 'sql' in payload or 'schema_yml' in payload:
+                        raise ValueError('生成预览不接受手动文件内容')
+                    return self.send_json(scaffold)
+
+                if ('sql' in payload) != ('schema_yml' in payload):
+                    raise ValueError('下载编辑后的草稿时需同时提供 SQL 和 schema.yml')
+                sql = payload.get('sql', scaffold['sql'])
+                schema_yml = payload.get('schema_yml', scaffold['schema_yml'])
+                if not isinstance(sql, str) or not isinstance(schema_yml, str):
+                    raise ValueError('SQL 和 schema.yml 内容必须是文本')
+                if len(sql.encode('utf-8')) + len(schema_yml.encode('utf-8')) > 1024 * 1024:
+                    raise ValueError('草稿文件总大小不能超过 1 MiB')
+                archive = BytesIO()
+                with ZipFile(archive, 'w', ZIP_DEFLATED) as bundle:
+                    bundle.writestr(f"models/{scaffold['model_name']}.sql", sql)
+                    bundle.writestr('models/schema.yml', schema_yml)
+                return self.send_bytes(
+                    archive.getvalue(), 'application/zip',
+                    filename=f"{scaffold['model_name']}.zip",
+                )
             if join_workbench_request:
                 data_directory = studio.data_directory(ROOT)
                 if path == '/api/demo/join/datasets':

@@ -24,7 +24,7 @@ def main():
     parser.add_argument('--orders',type=int,default=120,metavar='数量',help='演示订单数量')
     parser.add_argument('--seed',type=int,default=7,metavar='种子',help='合成数据随机种子')
     parser.add_argument('--input-dir',type=Path,metavar='目录',help='按已说明的格式导入五份 UTF-8 电商 CSV')
-    parser.add_argument('--serve',action='store_true',help='在本机启动 Vue 看板和演示接口')
+    parser.add_argument('--serve',action='store_true',help='启动本地看板，支持 CSV 导入、字段说明编辑和 dbt 模型草稿')
     parser.add_argument('--port',type=int,default=8000,metavar='端口',help='看板服务端口')
     parser.add_argument('--host',default='127.0.0.1',metavar='地址',help='看板服务监听地址')
     args=parser.parse_args()

@@ -28,6 +28,7 @@
         </div>
         <div class="actions">
           <button class="secondary" :disabled="loading || saving || exporting || !fields.length" @click="saveDictionary">{{ saving ? '正在保存…' : '保存字段说明' }}</button>
+          <button class="secondary" :disabled="loading || saving || exporting || !fields.length" @click="openDbtScaffold">生成 dbt 草稿</button>
           <button v-if="fields.length" class="secondary" :disabled="loading || saving || exporting" @click="exportDictionary('csv')">{{ exporting === 'csv' ? '正在保存并导出…' : '导出 CSV' }}</button>
           <button v-if="fields.length" class="secondary" :disabled="loading || saving || exporting" @click="exportDictionary('md')">{{ exporting === 'md' ? '正在保存并导出…' : '导出 Markdown' }}</button>
         </div>
@@ -69,7 +70,10 @@
 
 <script setup>
 import { computed, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 
+const route = useRoute()
+const router = useRouter()
 const datasets = ref([])
 const datasetId = ref('')
 const fields = ref([])
@@ -105,7 +109,11 @@ async function loadDatasets() {
     const response = await fetch('/api/demo/join/datasets')
     const body = await responseJson(response, '无法读取已导入的数据表。')
     datasets.value = body.datasets || []
-    if (datasets.value.length === 1) {
+    const requestedId = String(route.query.dataset || '')
+    if (datasets.value.some(dataset => String(dataset.id) === requestedId)) {
+      datasetId.value = requestedId
+      await loadDictionary()
+    } else if (datasets.value.length === 1) {
       datasetId.value = String(datasets.value[0].id)
       await loadDictionary()
     }
@@ -114,6 +122,12 @@ async function loadDatasets() {
   } finally {
     loadingDatasets.value = false
   }
+}
+
+async function openDbtScaffold() {
+  if (loading.value || saving.value || exporting.value || !datasetId.value || !fields.value.length) return
+  if (!await saveDictionary()) return
+  await router.push({ name: 'DbtScaffold', query: { dataset: datasetId.value } })
 }
 
 async function loadDictionary() {

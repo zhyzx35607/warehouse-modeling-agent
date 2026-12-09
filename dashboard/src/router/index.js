@@ -5,6 +5,7 @@ const routes = [
   { path: '/join-datasets', name: 'JoinDatasets', component: () => import('../views/JoinDatasets.vue') },
   { path: '/pivot-explorer', name: 'PivotExplorer', component: () => import('../views/PivotExplorer.vue') },
   { path: '/data-dictionary', name: 'DataDictionary', component: () => import('../views/DataDictionary.vue') },
+  { path: '/dbt-scaffold', name: 'DbtScaffold', component: () => import('../views/DbtScaffold.vue') },
   { path: '/demo', name: 'OfflineDemo', component: () => import('../views/Demo.vue') },
   { path: '/revenue-drivers', name: 'RevenueDrivers', component: () => import('../views/RevenueDrivers.vue') },
   { path: '/inventory-planner', name: 'InventoryPlanner', component: () => import('../views/InventoryPlanner.vue') },
