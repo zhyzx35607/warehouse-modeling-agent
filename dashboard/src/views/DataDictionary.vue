@@ -7,7 +7,7 @@
     <section class="panel picker-panel" aria-label="选择数据表">
       <div class="picker-row">
         <label>已导入的数据表
-          <select v-model="datasetId" :disabled="loadingDatasets || saving || exporting || !datasets.length" @change="loadDictionary">
+          <select v-model="datasetId" :disabled="loadingDatasets || saving || exporting || !datasets.length" @change="handleDatasetChange">
             <option value="">{{ loadingDatasets ? '正在读取数据表…' : '选择数据表' }}</option>
             <option v-for="dataset in datasets" :key="dataset.id" :value="String(dataset.id)">
               {{ dataset.name }}<template v-if="dataset.row_count != null"> · {{ dataset.row_count }} 行</template>
@@ -42,12 +42,12 @@
         <table>
           <thead>
             <tr>
-              <th>字段名</th>
-              <th>类型</th>
-              <th>空值</th>
-              <th>示例值</th>
-              <th>中文名</th>
-              <th>业务说明</th>
+              <th scope="col">字段名</th>
+              <th scope="col">类型</th>
+              <th scope="col">空值</th>
+              <th scope="col">示例值</th>
+              <th scope="col">中文名</th>
+              <th scope="col">业务说明</th>
             </tr>
           </thead>
           <tbody>
@@ -56,8 +56,8 @@
               <td>{{ dataTypeLabel(field.data_type) }}</td>
               <td>{{ formatNulls(field) }}</td>
               <td class="examples"><span v-if="field.examples?.length">{{ field.examples.join('、') }}</span><span v-else class="muted">暂无非空示例</span></td>
-              <td><input v-model="field.chinese_name" :disabled="saving || exporting" :aria-label="`${field.column} 的中文名`" placeholder="例如：订单金额" @input="saved = false"></td>
-              <td><textarea v-model="field.description" :disabled="saving || exporting" :aria-label="`${field.column} 的业务说明`" rows="2" placeholder="说明口径、来源或使用注意事项" @input="saved = false"></textarea></td>
+              <td><input v-model="field.chinese_name" :disabled="saving || exporting" :aria-label="`${field.column} 的中文名`" placeholder="例如：订单金额" @input="markDirty"></td>
+              <td><textarea v-model="field.description" :disabled="saving || exporting" :aria-label="`${field.column} 的业务说明`" rows="2" placeholder="说明口径、来源或使用注意事项" @input="markDirty"></textarea></td>
             </tr>
           </tbody>
         </table>
@@ -83,6 +83,8 @@ const saving = ref(false)
 const exporting = ref('')
 const error = ref('')
 const saved = ref(false)
+const dirty = ref(false)
+const loadedDatasetId = ref('')
 const dataTypeLabels = {
   boolean: '布尔',
   integer: '整数',
@@ -130,10 +132,25 @@ async function openDbtScaffold() {
   await router.push({ name: 'DbtScaffold', query: { dataset: datasetId.value } })
 }
 
+function handleDatasetChange() {
+  if (dirty.value && !window.confirm('当前字段说明尚未保存。切换数据表会放弃这些修改，是否继续？')) {
+    datasetId.value = loadedDatasetId.value
+    return
+  }
+  loadDictionary()
+}
+
+function markDirty() {
+  dirty.value = true
+  saved.value = false
+}
+
 async function loadDictionary() {
   fields.value = []
   error.value = ''
   saved.value = false
+  dirty.value = false
+  loadedDatasetId.value = datasetId.value
   if (!datasetId.value) return
   loading.value = true
   try {
@@ -165,6 +182,7 @@ async function saveDictionary() {
     })
     await responseJson(response, '保存字段说明失败。')
     saved.value = true
+    dirty.value = false
     return true
   } catch (exception) {
     error.value = exception.message || '保存字段说明失败。'

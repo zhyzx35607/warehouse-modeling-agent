@@ -6,7 +6,9 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import sys
+import subprocess
 import tempfile
 import threading
 from http.server import ThreadingHTTPServer
@@ -17,7 +19,27 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 
+def _build_dashboard() -> str:
+    dashboard = ROOT / "dashboard"
+    dist_index = dashboard / "dist" / "index.html"
+    sources = [dashboard / "index.html", dashboard / "vite.config.js"]
+    sources.extend(path for path in (dashboard / "src").rglob("*") if path.is_file())
+    if dist_index.exists() and all(path.stat().st_mtime_ns <= dist_index.stat().st_mtime_ns for path in sources):
+        return dist_index.read_text(encoding="utf-8")
+
+    npm = shutil.which("npm")
+    if not npm:
+        raise RuntimeError("构建数据字典网页冒烟需要 Node.js 与 npm")
+    if not (dashboard / "node_modules" / ".bin" / "vite").exists():
+        subprocess.run([npm, "ci", "--ignore-scripts"], cwd=dashboard, check=True)
+    build_environment = os.environ.copy()
+    build_environment["NODE_OPTIONS"] = "--max-old-space-size=2048"
+    subprocess.run([npm, "run", "build"], cwd=dashboard, env=build_environment, check=True)
+    return dist_index.read_text(encoding="utf-8")
+
+
 def main() -> None:
+    page_html = _build_dashboard()
     previous_data_directory = os.environ.get("WAREHOUSE_STUDIO_DATA")
     csv_text = (
         "order_id,paid_at,amount_cents,channel\n"
@@ -53,7 +75,7 @@ def main() -> None:
 
         try:
             page, _ = call("/data-dictionary")
-            assert b'<div id="app">' in page
+            assert b'<div id="app">' in page and '<div id="app">' in page_html
             assets = ROOT / "dashboard" / "dist" / "assets"
             bundles = list(assets.glob("*.js"))
             assert bundles, "请先运行 npm --prefix dashboard run build"
