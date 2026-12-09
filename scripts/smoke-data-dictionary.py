@@ -9,9 +9,9 @@ from pathlib import Path
 import shutil
 import sys
 import subprocess
+import socket
 import tempfile
-import threading
-from http.server import ThreadingHTTPServer
+import time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -50,12 +50,45 @@ def main() -> None:
     )
     with tempfile.TemporaryDirectory(prefix=".data-dictionary-smoke-", dir=ROOT) as data_directory:
         os.environ["WAREHOUSE_STUDIO_DATA"] = data_directory
-        from warehouse_demo import server as module
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+        base = f"http://127.0.0.1:{port}"
+        server_log = Path(data_directory) / "server.log"
+        process = None
 
-        httpd = ThreadingHTTPServer(("127.0.0.1", 0), module.Handler)
-        worker = threading.Thread(target=httpd.serve_forever, daemon=True)
-        worker.start()
-        base = f"http://127.0.0.1:{httpd.server_port}"
+        def start_server():
+            nonlocal process
+            log = server_log.open("ab")
+            process = subprocess.Popen(
+                [sys.executable, "-m", "warehouse_demo", "--serve", "--host", "127.0.0.1", "--port", str(port)],
+                cwd=ROOT,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                env=os.environ.copy(),
+            )
+            log.close()
+            for _ in range(100):
+                if process.poll() is not None:
+                    raise RuntimeError(f"本地看板启动失败：{server_log.read_text(encoding='utf-8', errors='replace')}")
+                try:
+                    with urlopen(base + "/health", timeout=1) as response:
+                        if response.status == 200:
+                            return
+                except OSError:
+                    time.sleep(0.1)
+            raise RuntimeError(f"等待本地看板启动超时：{server_log.read_text(encoding='utf-8', errors='replace')}")
+
+        def stop_server():
+            nonlocal process
+            if process and process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
+            process = None
 
         def call(path: str, payload: dict | None = None) -> tuple[bytes, object]:
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
@@ -74,13 +107,14 @@ def main() -> None:
                 return response_body, response.headers
 
         try:
+            start_server()
             page, _ = call("/data-dictionary")
             assert b'<div id="app">' in page and '<div id="app">' in page_html
             assets = ROOT / "dashboard" / "dist" / "assets"
             bundles = list(assets.glob("*.js"))
             assert bundles, "请先运行 npm --prefix dashboard run build"
             bundle = "\n".join(path.read_text(encoding="utf-8") for path in bundles)
-            assert "/api/demo/data-dictionary/" in bundle and "数据字典" in bundle
+            assert "/api/demo/data-dictionary/" in bundle and "字段说明书" in bundle
 
             uploaded = json.loads(call("/api/demo/join/datasets", {
                 "name": "原创订单.csv",
@@ -109,8 +143,11 @@ def main() -> None:
             ]
             saved = json.loads(call(f"/api/demo/data-dictionary/{dataset_id}", {"fields": notes})[0])
             assert next(field for field in saved["fields"] if field["column"] == "amount_cents")["description"] == "订单实际支付金额，单位为分。"
+            stop_server()
+            start_server()
             reloaded = json.loads(call(f"/api/demo/data-dictionary/{dataset_id}")[0])
             assert next(field for field in reloaded["fields"] if field["column"] == "amount_cents")["chinese_name"] == "实付金额（分）"
+            assert next(field for field in reloaded["fields"] if field["column"] == "channel")["description"] == "订单来源渠道。"
 
             csv_body, csv_headers = call(f"/api/demo/data-dictionary/{dataset_id}/export.csv")
             assert csv_headers.get_content_type() == "text/csv"
@@ -125,9 +162,7 @@ def main() -> None:
             assert markdown_headers.get_content_type() == "text/markdown"
             assert "| 实付金额（分） | amount_cents | 整数 | 1 | 25.0% | 1250、2450、800 | 订单实际支付金额，单位为分。 |" in markdown
         finally:
-            httpd.shutdown()
-            httpd.server_close()
-            worker.join(timeout=5)
+            stop_server()
             if previous_data_directory is None:
                 os.environ.pop("WAREHOUSE_STUDIO_DATA", None)
             else:

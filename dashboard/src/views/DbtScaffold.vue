@@ -19,7 +19,7 @@
         </label>
       </div>
       <p v-if="!loadingDatasets && !datasets.length" class="hint">还没有已保存的数据表。<router-link to="/join-datasets">先导入 CSV 数据</router-link></p>
-      <p v-else class="hint">字段类型按需确认，业务说明来自数据字典。<router-link v-if="datasetId" :to="{ path: '/data-dictionary', query: { dataset: datasetId } }">编辑字段说明</router-link></p>
+      <p v-else class="hint">字段类型按需确认，业务说明来自字段说明书。<router-link v-if="datasetId" :to="{ path: '/data-dictionary', query: { dataset: datasetId } }">编辑字段说明</router-link></p>
     </section>
 
     <section v-if="datasetId" class="field-panel">
@@ -59,7 +59,10 @@
     <section v-if="generated" class="result-panel">
       <div class="section-heading">
         <div><h2>{{ generated.model_name }}</h2><p>可在下方继续编辑，下载时会包含当前内容。</p></div>
-        <button class="primary" :disabled="generating || downloading || previewing" @click="downloadZip">{{ downloading ? '正在准备 ZIP…' : '下载 ZIP' }}</button>
+        <div class="result-actions">
+          <router-link class="result-dictionary-link" :to="{ path: '/data-dictionary', query: { dataset: datasetId } }">编辑来源表字段说明</router-link>
+          <button class="primary" :disabled="generating || downloading || previewing" @click="downloadZip">{{ downloading ? '正在准备 ZIP…' : '下载 ZIP' }}</button>
+        </div>
       </div>
       <div class="editors">
         <label>SQL 模型<textarea v-model="generated.sql" :disabled="previewing || generating || downloading" spellcheck="false" aria-label="编辑 SQL 模型" @input="clearPreview"></textarea></label>
@@ -342,6 +345,8 @@ a { color: var(--color-accent); }
 .hint, .section-heading p, .status { color: var(--color-text-secondary); font-size: 13px; line-height: 1.55; }
 .hint { margin: 12px 0 0; }
 .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
+.result-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.result-dictionary-link { color: var(--color-accent); font-size: 13px; }
 .section-heading h2 { margin: 0; color: var(--color-text); font-size: 21px; }
 .section-heading p { margin: 5px 0 0; }
 button { display: inline-flex; align-items: center; justify-content: center; min-height: 38px; border: 1px solid var(--color-border); border-radius: 8px; padding: 8px 12px; color: var(--color-text); background: var(--color-bg-elevated); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }

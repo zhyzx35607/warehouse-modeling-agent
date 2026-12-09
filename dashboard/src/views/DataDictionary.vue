@@ -1,7 +1,7 @@
 <template>
   <section class="dictionary-page">
     <p class="eyebrow">数据准备 / 字段口径</p>
-    <h1>数据字典</h1>
+    <h1>字段说明书</h1>
     <p class="intro">查看导入表的字段类型、空值和示例，并记录团队共用的字段名称与业务含义。</p>
 
     <section class="panel picker-panel" aria-label="选择数据表">
@@ -63,7 +63,7 @@
         </table>
       </div>
       <p v-if="!loading && datasetId && !fields.length && !error" class="hint">这张数据表没有可展示的字段。</p>
-      <p class="footnote">空值比例按导入数据中的空单元格计算；示例值展示前几个不同的非空值。保存后，数据字典可供团队下载和共享。</p>
+      <p class="footnote">空值比例按导入数据中的空单元格计算；示例值展示前几个不同的非空值。保存后，字段说明书可供团队查看、下载和共享。</p>
     </section>
   </section>
 </template>
@@ -204,7 +204,7 @@ async function exportDictionary(format) {
     const response = await fetch(exportUrl(format))
     if (!response.ok) {
       const body = await response.json().catch(() => ({}))
-      throw new Error(body.detail || '导出数据字典失败。')
+      throw new Error(body.detail || '导出字段说明书失败。')
     }
     const url = URL.createObjectURL(await response.blob())
     const anchor = document.createElement('a')
@@ -215,7 +215,7 @@ async function exportDictionary(format) {
     anchor.remove()
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   } catch (exception) {
-    error.value = exception.message || '导出数据字典失败。'
+    error.value = exception.message || '导出字段说明书失败。'
   } finally {
     exporting.value = ''
   }

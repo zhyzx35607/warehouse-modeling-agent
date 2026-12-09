@@ -72,6 +72,7 @@
           <div class="actions">
             <button class="primary" :disabled="!qualityId || cleanBusy" @click="previewCleaned">{{ cleanBusy === 'preview' ? '正在生成预览…' : '预览清理结果' }}</button>
             <a class="button secondary" :href="`/api/demo/join/datasets/${encodeURIComponent(quality.dataset.id)}/csv`" :download="`${quality.dataset.name}.csv`">下载原始 CSV</a>
+            <router-link class="button secondary" :to="{ path: '/data-dictionary', query: { dataset: quality.dataset.id } }">编辑字段说明</router-link>
             <button v-if="cleanedPreview" class="secondary" :disabled="cleanBusy" @click="downloadCleaned">{{ cleanBusy === 'download' ? '正在准备下载…' : '下载清理后 CSV' }}</button>
           </div>
         </div>
