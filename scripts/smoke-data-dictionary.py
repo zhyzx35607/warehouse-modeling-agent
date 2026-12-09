@@ -10,6 +10,7 @@ import shutil
 import socket
 import sys
 import subprocess
+import socket
 import tempfile
 import time
 from urllib.error import HTTPError, URLError
@@ -145,8 +146,11 @@ def main() -> None:
             ]
             saved = json.loads(call(f"/api/demo/data-dictionary/{dataset_id}", {"fields": notes})[0])
             assert next(field for field in saved["fields"] if field["column"] == "amount_cents")["description"] == "订单实际支付金额，单位为分。"
+            stop_server()
+            start_server()
             reloaded = json.loads(call(f"/api/demo/data-dictionary/{dataset_id}")[0])
             assert next(field for field in reloaded["fields"] if field["column"] == "amount_cents")["chinese_name"] == "实付金额（分）"
+            assert next(field for field in reloaded["fields"] if field["column"] == "channel")["description"] == "订单来源渠道。"
 
             csv_body, csv_headers = call(f"/api/demo/data-dictionary/{dataset_id}/export.csv")
             assert csv_headers.get_content_type() == "text/csv"
