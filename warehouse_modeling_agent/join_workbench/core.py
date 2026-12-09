@@ -31,7 +31,7 @@ def _read_csv(csv_text: str, label: str) -> tuple[list[str], list[dict[str, str]
     records = []
     try:
         for row_number, row in enumerate(reader, start=2):
-            if not row or all(not value.strip() for value in row):
+            if not row or all(value and not value.strip() for value in row):
                 continue
             if len(row) != len(columns):
                 raise ValueError(

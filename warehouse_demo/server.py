@@ -21,6 +21,7 @@ from warehouse_modeling_agent.revenue_drivers import analyze_csv, export_csv, ex
 from warehouse_modeling_agent.customer_segments import analyze_orders as analyze_customer_segments
 from warehouse_modeling_agent.customer_segments import export_csv as export_customer_segments
 from warehouse_modeling_agent.customer_segments import preview_csv as preview_customer_segments
+from warehouse_modeling_agent.sample_cleaning import analyze_csv as analyze_sample_csv, clean_csv
 
 ROOT = Path(__file__).resolve().parent.parent
 DBT_SCAFFOLD_MAX_REQUEST_BYTES = MAX_SOURCE_BYTES * 2 + 65536
@@ -72,6 +73,17 @@ class Handler(SimpleHTTPRequestHandler):
                 identifier = parts[0]
                 if len(parts) == 1:
                     return self.send_json(join_workbench.get_dataset(studio.data_directory(ROOT), identifier))
+                if len(parts) == 2 and parts[1] == 'quality':
+                    source = join_workbench.get_dataset(studio.data_directory(ROOT), identifier)
+                    preview = clean_csv(source['csv_text'])
+                    return self.send_json({
+                        'dataset': source['dataset'],
+                        'quality': analyze_sample_csv(source['csv_text'], source['dataset']['name']),
+                        'columns': preview['columns'],
+                        'rows': preview['rows'][:100],
+                        'row_count': preview['row_count'],
+                        'truncated': preview['row_count'] > 100,
+                    })
                 if len(parts) == 2 and parts[1] == 'csv':
                     metadata, content = join_workbench.dataset_csv(studio.data_directory(ROOT), identifier)
                     return self.send_bytes(
@@ -321,6 +333,23 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.send_json(join_workbench.upload_dataset(
                         data_directory, payload['name'], payload['csv_text']
                     ))
+                if path.startswith('/api/demo/join/datasets/'):
+                    parts = path[len('/api/demo/join/datasets/'):].split('/')
+                    if len(parts) != 2 or parts[1] not in {'clean-preview', 'clean.csv'}:
+                        return self.send_json({'detail': '未知的样例清理接口'}, 404)
+                    if set(payload) != {'rules'} or not isinstance(payload['rules'], list):
+                        raise ValueError('请提供清理规则列表')
+                    source = join_workbench.get_dataset(data_directory, parts[0])
+                    result = clean_csv(source['csv_text'], payload['rules'])
+                    if parts[1] == 'clean.csv':
+                        return self.send_bytes(
+                            result['csv'].encode('utf-8-sig'), 'text/csv; charset=utf-8',
+                            filename='cleaned-sample.csv',
+                        )
+                    result.pop('csv')
+                    result['rows'] = result['rows'][:100]
+                    result['truncated'] = result['row_count'] > 100
+                    return self.send_json(result)
                 if path == '/api/demo/join/preview':
                     return self.send_json(join_workbench.preview_join(data_directory, payload))
                 if path == '/api/demo/join/execute':

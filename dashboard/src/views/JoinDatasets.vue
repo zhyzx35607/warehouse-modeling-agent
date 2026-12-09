@@ -16,6 +16,89 @@
       <p v-if="datasets.length" class="hint">已有 {{ datasets.length }} 张数据表。</p>
     </section>
 
+    <section class="panel quality-panel" aria-labelledby="quality-title">
+      <div class="section-heading">
+        <div><h2 id="quality-title">样例数据质量与清理</h2><p>选择已导入的数据表，查看原始样例中的空值、重复行和格式问题。原始 CSV 可随时回看和下载。</p></div>
+        <label class="quality-picker">质量检查数据表
+          <select v-model="qualityId" :disabled="!!cleanBusy">
+            <option value="">选择数据表</option>
+            <option v-for="dataset in datasets" :key="dataset.id" :value="dataset.id">{{ dataset.name }} · {{ dataset.row_count }} 行</option>
+          </select>
+        </label>
+      </div>
+
+      <p v-if="qualityBusy" class="hint" role="status">正在检查样例数据…</p>
+      <p v-if="qualityError" class="error" role="alert">{{ qualityError }}</p>
+      <template v-if="quality">
+        <div class="quality-summary" aria-label="样例数据质量概览">
+          <article><span>数据行</span><strong>{{ quality.quality.rows }}</strong></article>
+          <article><span>空值单元格</span><strong>{{ quality.quality.missing_cells }}</strong></article>
+          <article><span>重复行</span><strong>{{ quality.quality.duplicate_count }}</strong></article>
+          <article><span>格式问题组</span><strong>{{ quality.quality.format_issues.length }}</strong></article>
+        </div>
+
+        <div class="quality-details">
+          <div>
+            <h3>空值分布</h3>
+            <ul v-if="quality.quality.missing_by_column.some(item => item.count)">
+              <li v-for="item in quality.quality.missing_by_column.filter(entry => entry.count)" :key="item.column">
+                {{ item.column }}：{{ item.count }} 个，示例数据行 {{ item.rows.join('、') }}
+              </li>
+            </ul>
+            <p v-else class="hint">未发现空值。</p>
+          </div>
+          <div>
+            <h3>重复与格式问题</h3>
+            <p v-if="quality.quality.duplicate_count" class="quality-note">重复行示例：{{ quality.quality.duplicate_rows.join('、') }}</p>
+            <ul v-if="quality.quality.format_issues.length">
+              <li v-for="(issue, index) in quality.quality.format_issues" :key="`${issue.type}:${issue.column}:${index}`">
+                {{ issue.column }}：{{ formatIssueLabel(issue.type) }}（{{ issue.count }} 条，示例数据行 {{ issue.example_rows.join('、') }}）<span v-if="issue.formats">{{ formatCounts(issue.formats) }}</span>
+              </li>
+            </ul>
+            <p v-if="!quality.quality.duplicate_count && !quality.quality.format_issues.length" class="hint">未发现重复行或可识别的格式问题。</p>
+          </div>
+        </div>
+        <p class="hint">{{ quality.quality.row_numbering }}。每类问题最多列出 5 个示例行。空值包括空字符串、纯空格、NA、N/A、NULL、None 和 ?。</p>
+
+        <div class="clean-controls">
+          <h3>选择清理规则</h3>
+          <div class="rule-options">
+            <label><input v-model="cleanRules" type="checkbox" value="remove_incomplete_rows" :disabled="!!cleanBusy" @change="resetCleanPreview">删除含空值的行</label>
+            <label><input v-model="cleanRules" type="checkbox" value="remove_duplicate_rows" :disabled="!!cleanBusy" @change="resetCleanPreview">删除重复行（保留首条）</label>
+            <label><input v-model="cleanRules" type="checkbox" value="trim_whitespace" :disabled="!!cleanBusy" @change="resetCleanPreview">去除单元格首尾空格</label>
+            <label><input v-model="cleanRules" type="checkbox" value="normalize_missing_values" :disabled="!!cleanBusy" @change="resetCleanPreview">统一空值标记为空字符串</label>
+          </div>
+          <p class="hint">规则按去除空格、统一空值、删除含空值行、去重的顺序应用。日期与混合类型问题可在原始数据表中核对。</p>
+          <div class="actions">
+            <button class="primary" :disabled="!qualityId || cleanBusy" @click="previewCleaned">{{ cleanBusy === 'preview' ? '正在生成预览…' : '预览清理结果' }}</button>
+            <a class="button secondary" :href="`/api/demo/join/datasets/${encodeURIComponent(quality.dataset.id)}/csv`" :download="`${quality.dataset.name}.csv`">下载原始 CSV</a>
+            <button v-if="cleanedPreview" class="secondary" :disabled="cleanBusy" @click="downloadCleaned">{{ cleanBusy === 'download' ? '正在准备下载…' : '下载清理后 CSV' }}</button>
+          </div>
+        </div>
+
+        <div class="table-scroll quality-table">
+          <h3>原始数据预览 · {{ quality.dataset.name }}</h3>
+          <p v-if="quality.truncated" class="hint">显示前 {{ quality.rows.length }} 行，共 {{ quality.row_count }} 行。原始 CSV 下载包含全部数据。</p>
+          <table>
+            <thead><tr><th>数据行</th><th v-for="column in quality.columns" :key="column">{{ column }}</th></tr></thead>
+            <tbody><tr v-for="(row, index) in quality.rows" :key="index"><td>{{ index + 1 }}</td><td v-for="column in quality.columns" :key="column">{{ row[column] ?? '' }}</td></tr></tbody>
+          </table>
+        </div>
+
+        <div v-if="cleanedPreview" class="table-scroll quality-table cleaned-table">
+          <div class="section-heading"><div><h3>清理结果预览 · {{ cleanedPreview.row_count }} 行</h3><p>以下数据仅用于当前预览和下载，原始数据仍保留。</p></div></div>
+          <p class="clean-stats">删除不完整行 {{ cleanedPreview.removed_incomplete_rows }} 行 · 删除重复行 {{ cleanedPreview.removed_duplicate_rows }} 行 · 修剪空格 {{ cleanedPreview.trimmed_cells }} 个 · 规范空值 {{ cleanedPreview.normalized_missing_cells }} 个</p>
+          <p class="hint">清理后有 {{ cleanedPreview.quality.missing_cells }} 个空值单元格、{{ cleanedPreview.quality.duplicate_count }} 条重复行和 {{ cleanedPreview.quality.format_issues.length }} 组格式问题。</p>
+          <p v-if="cleanedPreview.truncated" class="hint">显示前 {{ cleanedPreview.rows.length }} 行，共 {{ cleanedPreview.row_count }} 行。下载文件包含全部清理后数据。</p>
+          <table>
+            <thead><tr><th v-for="column in cleanedPreview.columns" :key="column">{{ column }}</th></tr></thead>
+            <tbody><tr v-for="(row, index) in cleanedPreview.rows" :key="index"><td v-for="column in cleanedPreview.columns" :key="column">{{ row[column] ?? '' }}</td></tr></tbody>
+          </table>
+          <p v-if="!cleanedPreview.row_count" class="hint">所选规则应用后没有数据行，下载文件包含表头。</p>
+        </div>
+      </template>
+    </section>
+
     <section class="panel">
       <h2>关联设置</h2>
       <div class="selection-grid">
@@ -178,6 +261,14 @@ const uploading = ref('')
 const error = ref('')
 const selectedOutputFields = ref([])
 const exportMessage = ref('')
+const qualityId = ref('')
+const quality = ref(null)
+const qualityBusy = ref(false)
+const qualityError = ref('')
+const cleanRules = ref([])
+const cleanedPreview = ref(null)
+const cleanBusy = ref('')
+let qualityVersion = 0
 let resultVersion = 0
 
 const leftDataset = computed(() => datasets.value.find(dataset => dataset.id === leftId.value))
@@ -214,6 +305,8 @@ watch([leftId, rightId], () => {
 })
 
 watch(joinType, resetPreview)
+
+watch(qualityId, loadQuality)
 
 function safeName(value) {
   return value.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '') || 'dataset'
@@ -289,22 +382,108 @@ async function uploadFiles(event) {
   error.value = ''
   busy.value = 'upload'
   try {
+    let latestDatasetId = ''
     for (const file of selected) {
       if (!file.name.toLowerCase().endsWith('.csv')) throw new Error('只能导入 CSV 文件。')
       const csvText = new TextDecoder('utf-8', {fatal: true}).decode(await file.arrayBuffer())
       uploading.value = file.name
-      await requestJson('/api/demo/join/datasets', {
+      const uploaded = await requestJson('/api/demo/join/datasets', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({name: file.name.replace(/\.csv$/i, ''), csv_text: csvText}),
       })
+      latestDatasetId = uploaded.dataset.id
     }
     await loadDatasets()
+    qualityId.value = latestDatasetId
   } catch (exception) {
     error.value = exception.message || 'CSV 文件导入失败。'
   } finally {
     busy.value = ''
     uploading.value = ''
   }
+}
+
+async function loadQuality() {
+  const version = ++qualityVersion
+  quality.value = null
+  cleanedPreview.value = null
+  cleanRules.value = []
+  qualityError.value = ''
+  qualityBusy.value = false
+  if (!qualityId.value) return
+  qualityBusy.value = true
+  try {
+    const result = await requestJson(`/api/demo/join/datasets/${encodeURIComponent(qualityId.value)}/quality`)
+    if (version === qualityVersion) quality.value = result
+  } catch (exception) {
+    if (version === qualityVersion) qualityError.value = exception.message
+  } finally {
+    if (version === qualityVersion) qualityBusy.value = false
+  }
+}
+
+function resetCleanPreview() {
+  cleanedPreview.value = null
+}
+
+async function previewCleaned() {
+  if (!qualityId.value || cleanBusy.value) return
+  const version = qualityVersion
+  cleanBusy.value = 'preview'
+  qualityError.value = ''
+  try {
+    const result = await requestJson(`/api/demo/join/datasets/${encodeURIComponent(qualityId.value)}/clean-preview`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({rules: [...cleanRules.value]}),
+    })
+    if (version === qualityVersion) cleanedPreview.value = result
+  } catch (exception) {
+    if (version === qualityVersion) qualityError.value = exception.message
+  } finally {
+    cleanBusy.value = ''
+  }
+}
+
+async function downloadCleaned() {
+  if (!qualityId.value || cleanBusy.value) return
+  const datasetName = quality.value.dataset.name
+  cleanBusy.value = 'download'
+  qualityError.value = ''
+  try {
+    const response = await fetch(`/api/demo/join/datasets/${encodeURIComponent(qualityId.value)}/clean.csv`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({rules: [...cleanRules.value]}),
+    })
+    if (!response.ok) {
+      const result = await response.json().catch(() => null)
+      throw new Error(result?.detail || `下载失败（HTTP ${response.status}）`)
+    }
+    const blob = await response.blob()
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = `${datasetName}_清理后.csv`
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  } catch (exception) {
+    qualityError.value = exception.message || '下载清理后 CSV 失败。'
+  } finally {
+    cleanBusy.value = ''
+  }
+}
+
+function formatIssueLabel(type) {
+  return ({
+    surrounding_whitespace: '首尾空格',
+    mixed_date_formats: '日期格式不一致',
+    mixed_value_formats: '值格式不一致',
+  })[type] || type
+}
+
+function formatCounts(formats) {
+  return `，格式分布：${Object.entries(formats).map(([name, count]) => `${name} ${count} 条`).join('、')}`
 }
 
 function resetPreview() {
@@ -470,6 +649,8 @@ button:disabled{opacity:.5;cursor:default}.secondary{background:transparent;bord
 .table-scroll{overflow:auto;margin-top:12px}table{border-collapse:collapse;width:100%;font-size:13px}td,th{border-bottom:1px solid #ccd4d6;padding:9px 11px;text-align:left;white-space:nowrap}td{max-width:280px;overflow:hidden;text-overflow:ellipsis}
 .executed-sql{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--color-bg-elevated,#f7fafb);padding:12px;border-radius:8px}
 .save-controls,.actions{display:flex;align-items:end;gap:12px;flex-wrap:wrap}.save-controls label{min-width:min(360px,100%);flex:1}.saved-result{margin-top:20px;padding-top:14px;border-top:1px solid #ccd4d6}.saved-result p{color:#546374}.actions{align-items:center}
+.quality-picker{display:grid;gap:7px;min-width:min(300px,100%);font-size:13px;font-weight:600}.quality-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:18px 0}.quality-summary article{border:1px solid #a6b4b8;border-radius:10px;padding:14px}.quality-summary span{display:block;color:#65767b;font-size:13px}.quality-summary strong{display:block;font-size:24px;margin-top:5px;font-variant-numeric:tabular-nums}.quality-details{display:grid;grid-template-columns:1fr 1fr;gap:20px;padding:12px 0;border-top:1px solid #ccd4d6}.quality-details h3,.clean-controls h3,.quality-table h3{margin:8px 0}.quality-details ul{padding-left:20px;margin:8px 0}.quality-details li{margin:6px 0;line-height:1.5}.quality-note,.clean-stats{line-height:1.6;color:#546374}.rule-options{display:flex;flex-wrap:wrap;gap:10px 20px;margin:14px 0 18px}.rule-options label{display:flex;align-items:center;gap:7px;font-size:14px}.quality-table{max-height:460px;border-top:1px solid #ccd4d6;padding-top:12px}.quality-table table{min-width:max-content}.quality-table thead{position:sticky;top:0;background:var(--color-bg-elevated,#f7fafb)}.cleaned-table{margin-top:22px}.cleaned-table .section-heading{align-items:flex-start}
 @media(max-width:760px){.join-page{padding:0 15px 48px}.panel{padding:15px}.section-heading{align-items:flex-start;flex-direction:column}.selection-grid,.summary-grid,.example-columns{grid-template-columns:1fr 1fr}.key-row{grid-template-columns:1fr 1fr}.equals{display:none}}
-@media(max-width:520px){.selection-grid,.summary-grid,.example-columns,.key-row{grid-template-columns:1fr}.file-picker input{max-width:100%}}
+@media(max-width:760px){.quality-summary{grid-template-columns:1fr 1fr}.quality-details{grid-template-columns:1fr}}
+@media(max-width:520px){.selection-grid,.summary-grid,.example-columns,.key-row,.quality-summary{grid-template-columns:1fr}.file-picker input{max-width:100%}}
 </style>

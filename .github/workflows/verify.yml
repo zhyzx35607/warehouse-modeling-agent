@@ -41,6 +41,7 @@ jobs:
           python-version: '3.12'
       - run: npm ci --ignore-scripts
       - run: npm run build
+      - run: python3 ../scripts/smoke_sample_cleaning.py
       - run: node --test tests/*.test.mjs
       - run: python3 ../scripts/smoke-customer-segments.py
       - run: python3 ../scripts/smoke-join-workbench.py
