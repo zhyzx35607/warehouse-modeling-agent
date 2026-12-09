@@ -32,6 +32,16 @@
 
 “执行 SQL 并查看结果”会从已保存的两份 CSV 在内存 SQLite 中建表，运行服务端按当前关联配置生成的 SQL，只允许查询，并显示实际行数和最多 100 行结果。下载的 SQL 可在其他 SQLite 执行环境运行：表名取上传 CSV 文件名并去掉 `.csv` 后缀，例如 `customers.csv` 对应 `"customers"`、`orders.csv` 对应 `"orders"`；需先将相同 CSV 导入这些同名表并保留原字段名。SQL 会保留连接方式、关联字段和勾选的输出列，输出别名与下载 CSV 的表头一致。运行 `python3 scripts/smoke_join_preview.py` 会经网页入口导入示例 CSV、预览并实际执行生成的 SQL，核对执行结果与完整 CSV；同时检查导出 SQL 在只读 SQLite 数据库中的完整结果。
 
+定向检查命令如下。网页冒烟会检查或按需构建看板，通过 HTTP 打开关联页面并上传两份合成 CSV，运行单键和复合键的左连接与内连接，再把执行结果和完整 CSV 对账；它不访问外部服务。单元测试和敏感数据回归测试使用项目的开发及 Live 依赖环境：
+
+```bash
+python3 scripts/smoke_join_preview.py
+python3 -m pytest tests/test_join_preview.py tests/test_join_workbench.py -q
+python3 -m pytest tests/test_sensitive_samples.py tests/test_sensitive_api_output.py -q
+```
+
+关联 SQL 针对仓库现有的只读 SQLite 查询引擎生成。它保留 Python `strip()` 对应的空白键清理、空键不互相匹配、left/inner 语义和所选输出列；将 SQL 用于其他引擎时，应先确认其 SQLite 函数和标识符引用兼容性。
+
 ## 数据字典
 
 在仓库根目录构建并启动本地看板：
