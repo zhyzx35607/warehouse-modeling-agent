@@ -13,7 +13,7 @@ class ChineseHelpFormatter(argparse.HelpFormatter):
 
 def main():
     parser = argparse.ArgumentParser(
-        description='在本机运行 SQLite 数仓演示和 CSV 分析看板。',
+        description='在本机运行 SQLite 数仓演示和 CSV 分析看板，可生成 dbt 模型草稿。',
         formatter_class=ChineseHelpFormatter,
         add_help=False,
     )

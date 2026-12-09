@@ -23,6 +23,7 @@ from warehouse_modeling_agent.customer_segments import export_csv as export_cust
 from warehouse_modeling_agent.customer_segments import preview_csv as preview_customer_segments
 
 ROOT = Path(__file__).resolve().parent.parent
+DBT_SCAFFOLD_MAX_REQUEST_BYTES = MAX_SOURCE_BYTES * 2 + 65536
 
 
 class Handler(SimpleHTTPRequestHandler):
