@@ -1,0 +1,5 @@
+transaction_id,occurred_at,gross_fen,source,settled
+TX-R3-001,2026-12-01T09:15:00Z,1280,门店,true
+TX-R3-002,2026-12-02T12:45:00Z,2450,小程序,false
+TX-R3-003,,990,门店,yes
+TX-R3-004,2026-12-04T19:20:00Z,,平台,no
