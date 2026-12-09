@@ -7,7 +7,7 @@
     <section class="panel setup-panel">
       <div class="setup-grid">
         <label>数据表
-          <select v-model="datasetId" :disabled="loadingDatasets || generating || downloading" @change="loadDictionary">
+          <select v-model="datasetId" :disabled="loadingDatasets || generating || downloading || previewing" @change="loadDictionary">
             <option value="">{{ loadingDatasets ? '正在读取数据表…' : '选择数据表' }}</option>
             <option v-for="dataset in datasets" :key="dataset.id" :value="String(dataset.id)">
               {{ dataset.name }}<template v-if="dataset.row_count != null"> · {{ dataset.row_count }} 行</template>
@@ -15,7 +15,7 @@
           </select>
         </label>
         <label>模型名称
-          <input v-model="modelName" :disabled="generating || downloading" maxlength="100" placeholder="例如：orders_cleaned" @input="invalidateGenerated">
+          <input v-model="modelName" :disabled="generating || downloading || previewing" maxlength="100" placeholder="例如：orders_cleaned" @input="invalidateGenerated">
         </label>
       </div>
       <p v-if="!loadingDatasets && !datasets.length" class="hint">还没有已保存的数据表。<router-link to="/join-datasets">先导入 CSV 数据</router-link></p>
@@ -33,14 +33,14 @@
           <thead><tr><th>入模</th><th>字段名</th><th>确认类型</th><th>主键候选</th><th>业务说明</th></tr></thead>
           <tbody>
             <tr v-for="field in fields" :key="field.column">
-              <td><input v-model="field.selected" type="checkbox" :disabled="loading || generating || downloading" :aria-label="`选择字段 ${field.column}`" @change="fieldChanged(field)"></td>
+              <td><input v-model="field.selected" type="checkbox" :disabled="loading || generating || downloading || previewing" :aria-label="`选择字段 ${field.column}`" @change="fieldChanged(field)"></td>
               <th scope="row"><code>{{ field.column }}</code><small v-if="field.chinese_name">{{ field.chinese_name }}</small></th>
               <td>
-                <select v-model="field.data_type" :disabled="!field.selected || generating || downloading" :aria-label="`${field.column} 的确认类型`" @change="invalidateGenerated">
+                <select v-model="field.data_type" :disabled="!field.selected || generating || downloading || previewing" :aria-label="`${field.column} 的确认类型`" @change="invalidateGenerated">
                   <option v-for="type in dataTypes" :key="type.value" :value="type.value">{{ type.label }}</option>
                 </select>
               </td>
-              <td><input v-model="field.primaryKey" type="checkbox" :disabled="!field.selected || generating || downloading" :aria-label="`${field.column} 作为主键候选`" @change="invalidateGenerated"></td>
+              <td><input v-model="field.primaryKey" type="checkbox" :disabled="!field.selected || generating || downloading || previewing" :aria-label="`${field.column} 作为主键候选`" @change="invalidateGenerated"></td>
               <td class="description">{{ field.description || '暂无业务说明' }}</td>
             </tr>
           </tbody>
@@ -59,12 +59,37 @@
     <section v-if="generated" class="result-panel">
       <div class="section-heading">
         <div><h2>{{ generated.model_name }}</h2><p>可在下方继续编辑，下载时会包含当前内容。</p></div>
-        <button class="primary" :disabled="generating || downloading" @click="downloadZip">{{ downloading ? '正在准备 ZIP…' : '下载 ZIP' }}</button>
+        <button class="primary" :disabled="generating || downloading || previewing" @click="downloadZip">{{ downloading ? '正在准备 ZIP…' : '下载 ZIP' }}</button>
       </div>
       <div class="editors">
-        <label>SQL 模型<textarea v-model="generated.sql" spellcheck="false" aria-label="编辑 SQL 模型"></textarea></label>
+        <label>SQL 模型<textarea v-model="generated.sql" :disabled="previewing || generating || downloading" spellcheck="false" aria-label="编辑 SQL 模型" @input="clearPreview"></textarea></label>
         <label>schema.yml<textarea v-model="generated.schema_yml" spellcheck="false" aria-label="编辑 schema.yml"></textarea></label>
       </div>
+      <div class="preview-actions">
+        <p class="hint">在当前导入数据上试运行 SQL，最多显示前 100 行。</p>
+        <div>
+          <button class="primary" :disabled="previewing || generating || downloading || !generated.sql.trim()" @click="runPreview">{{ previewing ? '正在运行…' : previewResult ? '重新运行预览' : '运行 SQL 预览' }}</button>
+          <button v-if="previewResult" :disabled="previewing" @click="downloadPreview">下载结果 CSV</button>
+        </div>
+      </div>
+      <p v-if="previewError" class="error" role="alert">{{ previewError }}</p>
+      <section v-if="previewResult" class="preview-result" aria-live="polite">
+        <div class="section-heading">
+          <div><h3>SQL 预览结果</h3><p>显示 {{ previewResult.rows.length }} 行{{ previewResult.truncated ? '，结果已截断' : '' }}。</p></div>
+          <span>{{ previewResult.columns.length }} 列</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th v-for="column in previewResult.columns" :key="column.name"><code>{{ column.name }}</code><small>{{ column.type || '未知类型' }}</small></th></tr></thead>
+            <tbody>
+              <tr v-for="(row, rowIndex) in previewResult.rows" :key="rowIndex">
+                <td v-for="(column, columnIndex) in previewResult.columns" :key="column.name">{{ previewCell(row, column, columnIndex) }}</td>
+              </tr>
+              <tr v-if="!previewResult.rows.length"><td :colspan="Math.max(1, previewResult.columns.length)" class="empty-result">查询没有返回数据行。</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
     </section>
   </section>
 </template>
@@ -86,6 +111,9 @@ const generating = ref(false)
 const downloading = ref(false)
 const downloaded = ref(false)
 const error = ref('')
+const previewing = ref(false)
+const previewError = ref('')
+const previewResult = ref(null)
 const dataTypes = [
   { value: 'boolean', label: '布尔' },
   { value: 'integer', label: '整数' },
@@ -97,7 +125,7 @@ const dataTypes = [
 
 const selectedFields = computed(() => fields.value.filter(field => field.selected))
 const allSelected = computed(() => fields.value.length > 0 && selectedFields.value.length === fields.value.length)
-const canGenerate = computed(() => Boolean(datasetId.value && modelName.value.trim() && selectedFields.value.length) && !loading.value && !generating.value && !downloading.value)
+const canGenerate = computed(() => Boolean(datasetId.value && modelName.value.trim() && selectedFields.value.length) && !loading.value && !generating.value && !downloading.value && !previewing.value)
 const safeFilename = computed(() => (generated.value?.model_name || modelName.value || 'dbt-model').replace(/[^a-zA-Z0-9_-]+/g, '_'))
 
 onMounted(loadDatasets)
@@ -130,6 +158,7 @@ async function loadDatasets() {
 }
 
 async function loadDictionary() {
+  clearPreview()
   fields.value = []
   generated.value = null
   generationSnapshot.value = null
@@ -175,6 +204,7 @@ function invalidateGenerated() {
   generated.value = null
   generationSnapshot.value = null
   downloaded.value = false
+  clearPreview()
 }
 
 function generationPayload() {
@@ -192,6 +222,7 @@ async function generate() {
   generating.value = true
   error.value = ''
   downloaded.value = false
+  clearPreview()
   try {
     const response = await fetch(`/api/demo/dbt-scaffold/${encodeURIComponent(requestedDatasetId)}`, {
       method: 'POST',
@@ -244,6 +275,58 @@ async function downloadZip() {
     downloading.value = false
   }
 }
+
+function clearPreview() {
+  previewResult.value = null
+  previewError.value = ''
+}
+
+function previewCell(row, column, index) {
+  const value = Array.isArray(row) ? row[index] : row?.[column.name]
+  if (value == null) return 'NULL'
+  return typeof value === 'object' ? JSON.stringify(value) : String(value)
+}
+
+async function runPreview() {
+  if (!generated.value?.sql.trim() || !datasetId.value || previewing.value) return
+  previewing.value = true
+  previewError.value = ''
+  previewResult.value = null
+  try {
+    const response = await fetch(`/api/demo/dbt-scaffold/${encodeURIComponent(datasetId.value)}/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sql: generated.value.sql, limit: 100 }),
+    })
+    previewResult.value = await responseJson(response, 'SQL 预览失败。')
+  } catch (exception) {
+    previewError.value = exception.message || 'SQL 预览失败。'
+  } finally {
+    previewing.value = false
+  }
+}
+
+function downloadPreview() {
+  if (!previewResult.value) return
+  const { columns, rows } = previewResult.value
+  const csvCell = value => `"${String(value ?? '').replaceAll('"', '""')}"`
+  const lines = [
+    columns.map(column => csvCell(column.name)).join(','),
+    ...rows.map(row => columns.map((column, columnIndex) => {
+      const value = Array.isArray(row) ? row[columnIndex] : row?.[column.name]
+      return csvCell(typeof value === 'object' && value !== null ? JSON.stringify(value) : value)
+    }).join(',')),
+  ]
+  const blob = new Blob(['\uFEFF', lines.join('\r\n')], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = `${safeFilename.value}-preview.csv`
+  document.body.append(anchor)
+  anchor.click()
+  anchor.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
 </script>
 
 <style scoped>
@@ -282,9 +365,20 @@ td select { max-width: 160px; }
 .generate-row .hint { margin: 0; }
 .editors { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .editors textarea { min-height: 390px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.55; tab-size: 2; }
+.preview-actions { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 14px; }
+.preview-actions .hint { margin: 0; }
+.preview-actions > div { display: flex; gap: 8px; flex-wrap: wrap; }
+.preview-result { margin-top: 24px; }
+.preview-result .section-heading { margin-bottom: 10px; }
+.preview-result h3 { margin: 0; color: var(--color-text); font-size: 18px; }
+.preview-result .section-heading span { color: var(--color-text-secondary); font-size: 13px; }
+.preview-result table { min-width: 540px; }
+.preview-result thead small { display: block; margin-top: 4px; color: var(--color-text-secondary); font-weight: 400; }
+.preview-result td { max-width: 340px; overflow-wrap: anywhere; }
+.empty-result { color: var(--color-text-secondary); text-align: center; }
 .error, .success { margin: 14px 2px; font-size: 13px; }
 .error { color: #c0392b; }
 .success { color: #168348; }
-@media (max-width: 760px) { .setup-grid, .editors { grid-template-columns: 1fr; } }
+@media (max-width: 760px) { .setup-grid, .editors { grid-template-columns: 1fr; } .preview-actions { align-items: flex-start; flex-direction: column; } }
 @media (max-width: 680px) { .scaffold-page { padding: 20px 14px 48px; } .section-heading { align-items: flex-start; flex-direction: column; } }
 </style>

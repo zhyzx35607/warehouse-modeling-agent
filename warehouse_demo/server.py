@@ -204,7 +204,8 @@ class Handler(SimpleHTTPRequestHandler):
                 studio.MAX_REQUEST
                 if version_two or inventory_analysis or customer_segments or conversion_funnels or cohort_analysis or retention_analysis or revenue_analysis
                 else MAX_SOURCE_BYTES * 2 + 65536 if path == '/api/demo/join/datasets'
-                else 65536 if join_workbench_request or pivot_explorer_request or data_dictionary_request or dbt_scaffold_request
+                else 65536 if join_workbench_request or pivot_explorer_request or data_dictionary_request
+                else DBT_SCAFFOLD_MAX_REQUEST_BYTES if dbt_scaffold_request
                 else MAX_SOURCE_BYTES * 2 if path == '/api/demo/import' else 4096
             )
             if not 0 <= size <= maximum:
@@ -217,11 +218,26 @@ class Handler(SimpleHTTPRequestHandler):
                 from warehouse_modeling_agent.dbt_scaffold import generate_dbt_scaffold
 
                 parts = path[len('/api/demo/dbt-scaffold/'):].split('/')
-                if len(parts) not in {1, 2} or (len(parts) == 2 and parts[1] != 'download'):
+                if len(parts) not in {1, 2} or (len(parts) == 2 and parts[1] not in {'download', 'preview'}):
                     return self.send_json({'detail': 'Unknown dbt scaffold route'}, 404)
                 dataset_id = parts[0]
                 if not re.fullmatch(r'[a-f0-9]{32}', dataset_id):
                     raise ValueError('数据表编号无效')
+                if len(parts) == 2 and parts[1] == 'preview':
+                    if set(payload) - {'sql', 'limit'} or 'sql' not in payload:
+                        raise ValueError('SQL 预览仅接受 SQL 和行数上限')
+                    sql = payload['sql']
+                    limit = payload.get('limit', 100)
+                    if not isinstance(sql, str) or not sql.strip() or len(sql.encode('utf-8')) > 65536:
+                        raise ValueError('SQL 必须是非空文本且不超过 64 KiB')
+                    if type(limit) is not int or not 1 <= limit <= 100:
+                        raise ValueError('预览行数必须是 1 到 100 之间的整数')
+                    from warehouse_modeling_agent.sql_preview import preview_sql
+
+                    source = join_workbench.get_dataset(studio.data_directory(ROOT), dataset_id)
+                    return self.send_json(preview_sql(
+                        sql, {source['dataset']['name']: source['csv_text']}, limit=limit
+                    ))
                 if set(payload) - {'model_name', 'fields', 'primary_keys', 'sql', 'schema_yml'}:
                     raise ValueError('仅支持模型名称、字段、主键候选和生成文件内容')
                 if not {'model_name', 'fields', 'primary_keys'} <= set(payload):
