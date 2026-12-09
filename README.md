@@ -13,6 +13,7 @@
 | 导入自己的数据 | 五份 UTF-8 电商 CSV；先验证表头、整数范围、主键、日期与外键，再落入 SQLite；来源保存 SHA-256 |
 | 分层建模 | ODS/DIM/DWD/DWS/ADS 共 10 个模型，20 条真实 DDL/索引语句，金额粒度检查 |
 | 数据预览 | 源表与结果表的只读分页；SQLite `mode=ro` 和 `query_only`，仅允许已知表，不接受任意 SQL |
+| 数据图表与图片下载 | 从已导入的 CSV 选择分类字段和数值字段，按分类汇总后生成柱状图或折线图，在数据页面预览并下载 PNG |
 | 双表关联预览 | 从 Studio 的 CSV 导入与表预览进入，选择单字段或复合键及左连接/内连接，检查匹配与未匹配行、重复键展开结果，执行生成 SQL，并下载完整 CSV 和 SQL |
 | 字段说明书 | 为已导入 CSV 查看字段类型、空值比例和示例值，编辑中文字段名及业务说明，并导出 CSV 或 Markdown |
 | 样例数据质量预览与清理 | 在 CSV 导入页查看空值、整行重复及可识别的格式问题，选择清理规则后预览并下载完整 CSV，原始导入表保留查看 |
@@ -47,6 +48,20 @@ python3 -m pytest tests/test_sensitive_samples.py tests/test_sensitive_api_outpu
 ```
 
 关联 SQL 针对仓库现有的只读 SQLite 查询引擎生成。它保留 Python `strip()` 对应的空白键清理、空键不互相匹配、left/inner 语义和所选输出列；将 SQL 用于其他引擎时，应先确认其 SQLite 函数和标识符引用兼容性。
+
+## 从数据表生成图表并下载 PNG
+
+在仓库根目录构建并启动看板，需要 Python 3.11+ 和 Node.js 20+：
+
+```bash
+npm --prefix dashboard ci
+npm --prefix dashboard run build
+python3 -m warehouse_demo --serve
+```
+
+打开 `http://127.0.0.1:8000/join-datasets`，在“业务数据表”中上传 UTF-8 CSV，再从导航进入“数据透视与图表”（`/pivot-explorer`）。选择已导入的数据表、分类字段和数值字段，运行后即可在当前页面查看柱状图或折线图，并点击“下载 PNG”保存图片。图表使用完整导入数据，按所选分类汇总数值字段；切换字段或图表类型后可重新生成并下载，便于放入报告。
+
+可先上传仓库示例 [`examples/pivot-explorer/sales.csv`](examples/pivot-explorer/sales.csv)。分类字段选 `Region`、数值字段选 `Sales` 并求和，柱状图应显示 `North` 为 440、`South` 为 380；分类字段改为 `Month` 后选择折线图，可查看 2025-01 的 380 和 2025-02 的 440。下载的 PNG 会保留所选字段名和图中数据，便于核对图片与原表。
 
 ## 字段说明书
 

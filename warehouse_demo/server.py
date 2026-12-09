@@ -29,6 +29,7 @@ from warehouse_modeling_agent.query_presets import (
     list_presets,
     rename_preset,
 )
+from warehouse_modeling_agent.data_chart_export import build_chart_data
 
 ROOT = Path(__file__).resolve().parent.parent
 DBT_SCAFFOLD_MAX_REQUEST_BYTES = MAX_SOURCE_BYTES * 2 + 65536
@@ -70,6 +71,22 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({'mode': 'offline-demo', 'planner': 'deterministic', 'live_engine': False, 'csv_schema': COLUMNS})
             if path == '/api/demo/join/datasets':
                 return self.send_json({'datasets': join_workbench.list_datasets(studio.data_directory(ROOT))})
+            if path.startswith('/api/demo/data-chart/'):
+                identifier = unquote(path[len('/api/demo/data-chart/'):])
+                if not identifier or '/' in identifier:
+                    return self.send_json({'detail': '数据表编号无效'}, 404)
+                category_field = query.get('category', [''])[0]
+                value_field = query.get('value', [''])[0]
+                source = join_workbench.get_dataset(studio.data_directory(ROOT), identifier)
+                try:
+                    chart = build_chart_data(source['csv_text'], category_field, value_field)
+                except (ValueError, TypeError) as error:
+                    return self.send_json({'detail': str(error)}, 400)
+                return self.send_json({
+                    **chart,
+                    'category_field': category_field,
+                    'value_field': value_field,
+                })
             if path == '/api/demo/join/examples':
                 examples = join_workbench.load_examples(
                     studio.data_directory(ROOT), ROOT / 'examples' / 'join-workbench'

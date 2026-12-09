@@ -1,120 +1,122 @@
 <template>
   <main class="pivot-page">
-    <p class="eyebrow">WAREHOUSE LAB / DATA EXPLORATION</p>
-    <h1>Pivot explorer</h1>
-    <p class="intro">Summarize a saved dataset by row and column, filter it, then save the view or download the displayed result.</p>
+    <p class="eyebrow">数据仓库 / 数据探索</p>
+    <h1>数据透视与图表</h1>
+    <p class="intro">选择已导入的数据表，快速绘制图表，或按字段汇总数据并下载结果。</p>
 
-    <section class="panel setup-panel" aria-label="Pivot setup">
+    <section class="panel setup-panel" aria-label="数据表选择">
       <div class="section-heading">
         <div>
-          <h2>Choose a dataset</h2>
-          <p>Select a saved CSV dataset. Upload the sales example from Join datasets first.</p>
+          <h2>选择数据表</h2>
+          <p>选择已保存的数据表；可先在“关联预览”页面上传 CSV。</p>
         </div>
-        <button class="secondary" :disabled="busy" @click="loadDatasets(true)">Refresh datasets</button>
+        <button class="secondary" :disabled="busy" @click="loadDatasets(true)">刷新数据表</button>
       </div>
       <div class="control-grid dataset-grid">
-        <label>Dataset
+        <label>数据表
           <select v-model="datasetId" @change="selectDataset">
-            <option value="">Choose a saved dataset</option>
+            <option value="">请选择数据表</option>
             <option v-for="dataset in datasets" :key="dataset.id" :value="dataset.id">
               {{ dataset.name }}<template v-if="dataset.row_count != null"> · {{ dataset.row_count }} rows</template>
             </option>
           </select>
         </label>
-        <label>Saved pivot
+        <label>已保存的透视视图
           <select v-model="selectedViewId" :disabled="!views.length || busy" @change="loadSelectedView">
-            <option value="">Choose a saved view</option>
+            <option value="">请选择已保存的视图</option>
             <option v-for="view in views" :key="view.id" :value="view.id">{{ view.name }}</option>
           </select>
         </label>
       </div>
-      <p v-if="selectedDataset" class="hint">{{ selectedDataset.row_count ?? '—' }} source rows · {{ columns.length }} columns</p>
+      <p v-if="selectedDataset" class="hint">{{ selectedDataset.row_count ?? '—' }} 行数据 · {{ columns.length }} 个字段</p>
     </section>
 
-    <section v-if="datasetId && columns.length" class="panel setup-panel" aria-label="Pivot fields">
+    <DataChartPanel v-if="datasetId && columns.length" :dataset-id="datasetId" :dataset-name="selectedDataset?.name || '数据表'" :columns="columns" />
+
+    <section v-if="datasetId && columns.length" class="panel setup-panel" aria-label="透视字段设置">
       <div class="section-heading">
-        <div><h2>Build your pivot</h2><p>Choose a row, optional column, and a numeric measure.</p></div>
+        <div><h2>构建数据透视表</h2><p>选择行字段、可选列字段和数值字段。</p></div>
       </div>
       <div class="control-grid">
-        <label>Rows
+        <label>行字段
           <select v-model="definition.row" @change="clearResult">
-            <option value="">Choose a row field</option>
+            <option value="">请选择行字段</option>
             <option v-for="column in columns" :key="column.name" :value="column.name">{{ column.name }}</option>
           </select>
         </label>
-        <label>Columns
+        <label>列字段
           <select v-model="definition.column" @change="clearResult">
-            <option value="">No column grouping</option>
+            <option value="">不按列分组</option>
             <option v-for="column in columns" :key="column.name" :value="column.name" :disabled="column.name === definition.row">{{ column.name }}</option>
           </select>
         </label>
-        <label>Measure · numeric columns
+        <label>数值字段
           <select v-model="definition.measure" @change="clearResult" :disabled="!numericColumns.length">
-            <option value="">{{ numericColumns.length ? 'Choose a numeric column' : 'No numeric columns detected' }}</option>
+            <option value="">{{ numericColumns.length ? '请选择数值字段' : '未检测到数值字段' }}</option>
             <option v-for="column in numericColumns" :key="column.name" :value="column.name">{{ column.name }}{{ column.type ? ` · ${column.type}` : '' }}</option>
           </select>
         </label>
-        <label>Aggregation
+        <label>汇总方式
           <select v-model="definition.aggregation" @change="clearResult">
-            <option value="sum">Sum</option>
-            <option value="avg">Average</option>
-            <option value="count">Count</option>
+            <option value="sum">求和</option>
+            <option value="avg">平均值</option>
+            <option value="count">计数</option>
           </select>
         </label>
       </div>
 
       <div class="filter-heading">
-        <h3>Filters</h3>
-        <button class="text-button" :disabled="busy" @click="addFilter">Add filter</button>
+        <h3>筛选条件</h3>
+        <button class="text-button" :disabled="busy" @click="addFilter">添加筛选</button>
       </div>
       <div v-for="(filter, index) in definition.filters" :key="index" class="filter-row">
-        <label>Field
+        <label>字段
           <select v-model="filter.column" @change="clearResult">
-            <option value="">Choose a field</option>
+            <option value="">请选择字段</option>
             <option v-for="column in columns" :key="column.name" :value="column.name">{{ column.name }}</option>
           </select>
         </label>
-        <label>Condition
+        <label>条件
           <select v-model="filter.operator" @change="clearResult">
-            <option value="eq">is</option>
-            <option value="neq">is not</option>
-            <option value="contains">contains</option>
-            <option value="gt">greater than</option>
-            <option value="gte">at least</option>
-            <option value="lt">less than</option>
-            <option value="lte">at most</option>
+            <option value="eq">等于</option>
+            <option value="neq">不等于</option>
+            <option value="contains">包含</option>
+            <option value="gt">大于</option>
+            <option value="gte">大于等于</option>
+            <option value="lt">小于</option>
+            <option value="lte">小于等于</option>
           </select>
         </label>
-        <label class="filter-value">Value
-          <input v-model="filter.value" type="text" placeholder="Enter a value" @input="clearResult">
+        <label class="filter-value">筛选值
+          <input v-model="filter.value" type="text" placeholder="请输入筛选值" @input="clearResult">
         </label>
-        <button class="remove-button" :disabled="busy" :aria-label="`Remove filter ${index + 1}`" @click="removeFilter(index)">Remove</button>
+        <button class="remove-button" :disabled="busy" :aria-label="`删除筛选条件 ${index + 1}`" @click="removeFilter(index)">删除</button>
       </div>
 
       <div class="run-row">
-        <button class="primary" :disabled="busy || !canRun" @click="runPivot">{{ busy === 'query' ? 'Calculating…' : 'Run pivot' }}</button>
-        <span v-if="!numericColumns.length" class="hint">Sum and average require a detected numeric column.</span>
+        <button class="primary" :disabled="busy || !canRun" @click="runPivot">{{ busy === 'query' ? '正在计算…' : '运行透视' }}</button>
+        <span v-if="!numericColumns.length" class="hint">求和与平均值需要数值字段。</span>
       </div>
     </section>
 
     <p v-if="error" class="error" role="alert">{{ error }}</p>
-    <p v-if="loading" class="hint" role="status">Loading datasets…</p>
+    <p v-if="loading" class="hint" role="status">正在加载数据表…</p>
 
     <template v-if="result">
       <section class="panel result-panel">
         <div class="result-heading">
           <div>
-            <h2>{{ selectedDataset?.name || 'Pivot result' }}</h2>
-            <p>{{ definition.aggregation }} of {{ definition.measure || 'rows' }} by {{ definition.row }}<template v-if="definition.column"> and {{ definition.column }}</template></p>
+            <h2>{{ selectedDataset?.name || '透视结果' }}</h2>
+            <p>{{ aggregationLabel }}{{ definition.measure || '记录数' }}，按 {{ definition.row }} 分组<template v-if="definition.column">，再按 {{ definition.column }} 细分</template></p>
           </div>
           <div class="view-controls">
-            <label>Presentation
+            <label>结果展示
               <select v-model="presentation">
-                <option value="table">Table</option>
-                <option value="chart">Bar chart</option>
+                <option value="table">数据表</option>
+                <option value="chart">条形图</option>
               </select>
             </label>
-            <button class="secondary" :disabled="busy" @click="exportResult">Download CSV</button>
+            <button class="secondary" :disabled="busy" @click="exportResult">下载 CSV</button>
           </div>
         </div>
 
@@ -124,7 +126,7 @@
               <tr>
                 <th><button class="sort-button" @click="sortBy('row')">{{ definition.row }}{{ sortIndicator('row') }}</button></th>
                 <th v-for="column in resultColumns" :key="column"><button class="sort-button" @click="sortBy(column)">{{ categoryLabel(column) }}{{ sortIndicator(column) }}</button></th>
-                <th><button class="sort-button" @click="sortBy('total')">Total{{ sortIndicator('total') }}</button></th>
+                <th><button class="sort-button" @click="sortBy('total')">总计{{ sortIndicator('total') }}</button></th>
               </tr>
             </thead>
             <tbody>
@@ -133,11 +135,11 @@
                 <td v-for="column in resultColumns" :key="column">{{ formatValue(rowValue(row, column)) }}</td>
                 <td class="numeric-cell">{{ formatValue(rowTotal(row)) }}</td>
               </tr>
-              <tr v-if="!sortedRows.length"><td :colspan="resultColumns.length + 2" class="empty-state">No rows match these filters.</td></tr>
+              <tr v-if="!sortedRows.length"><td :colspan="resultColumns.length + 2" class="empty-state">没有符合筛选条件的数据。</td></tr>
             </tbody>
             <tfoot v-if="sortedRows.length">
               <tr>
-                <th scope="row">Grand total</th>
+                <th scope="row">总计</th>
                 <td v-for="column in resultColumns" :key="column">{{ formatValue(totalValue(column)) }}</td>
                 <td class="numeric-cell">{{ formatValue(grandTotal) }}</td>
               </tr>
@@ -145,23 +147,23 @@
           </table>
         </div>
 
-        <div v-else class="chart-list" role="img" :aria-label="`Bar chart of ${definition.measure} by ${definition.row}`">
+        <div v-else class="chart-list" role="img" :aria-label="`${definition.measure} 按 ${definition.row} 汇总的条形图`">
           <div v-for="(row, index) in sortedRows" :key="`${rowLabel(row)}-${index}`" class="chart-row">
             <span class="chart-label" :title="categoryLabel(rowLabel(row))">{{ categoryLabel(rowLabel(row)) }}</span>
             <div class="chart-track"><div class="chart-bar" :style="{width: chartWidth(rowTotal(row))}"></div></div>
             <span class="chart-value">{{ formatValue(rowTotal(row)) }}</span>
           </div>
-          <p v-if="!sortedRows.length" class="empty-state">No rows match these filters.</p>
-          <div v-if="sortedRows.length" class="chart-total"><span>Grand total</span><strong>{{ formatValue(grandTotal) }}</strong></div>
+          <p v-if="!sortedRows.length" class="empty-state">没有符合筛选条件的数据。</p>
+          <div v-if="sortedRows.length" class="chart-total"><span>总计</span><strong>{{ formatValue(grandTotal) }}</strong></div>
         </div>
       </section>
 
       <section class="panel save-panel">
-        <div class="section-heading"><div><h2>Save this pivot</h2><p>Reload this definition later with the same dataset.</p></div></div>
+        <div class="section-heading"><div><h2>保存透视视图</h2><p>之后可使用同一数据表重新打开这组设置。</p></div></div>
         <div class="save-row">
-          <label>View name<input v-model.trim="viewName" maxlength="100" placeholder="Sales by region and month"></label>
-          <button class="primary" :disabled="busy || !viewName" @click="saveView">{{ busy === 'save' ? 'Saving…' : savedViewId ? 'Save changes' : 'Save view' }}</button>
-          <span v-if="savedViewId" class="saved-label" role="status">Saved</span>
+          <label>视图名称<input v-model.trim="viewName" maxlength="100" placeholder="按地区和月份汇总销售额"></label>
+          <button class="primary" :disabled="busy || !viewName" @click="saveView">{{ busy === 'save' ? '正在保存…' : savedViewId ? '保存修改' : '保存视图' }}</button>
+          <span v-if="savedViewId" class="saved-label" role="status">已保存</span>
         </div>
       </section>
     </template>
@@ -171,6 +173,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import DataChartPanel from '../components/DataChartPanel.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -202,6 +205,7 @@ const sortedRows = computed(() => {
   return rows.sort((left, right) => compareValues(sortValue(left, sortKey.value), sortValue(right, sortKey.value)) * sortDirection.value)
 })
 const grandTotal = computed(() => result.value?.totals?.total ?? result.value?.grand_total ?? sortedRows.value.reduce((sum, row) => sum + (Number(rowTotal(row)) || 0), 0))
+const aggregationLabel = computed(() => ({sum: '合计', avg: '平均', count: '计数'}[definition.aggregation] || definition.aggregation))
 
 onMounted(async () => {
   await loadDatasets()
@@ -262,6 +266,7 @@ async function selectDataset() {
   if (!id) return
   try {
     const response = await requestJson(`/api/demo/pivot/datasets/${encodeURIComponent(id)}/columns`)
+    if (datasetId.value !== id) return
     columns.value = response.columns || []
     if (!Array.isArray(selectedDataset.value?.columns) || !selectedDataset.value.columns.length) {
       datasets.value = datasets.value.map(dataset => dataset.id === id ? {...dataset, columns: columns.value} : dataset)
@@ -272,10 +277,10 @@ async function selectDataset() {
     definition.measure = numeric.find(column => /sales|amount|revenue|price/i.test(column.name))?.name || numeric[0]?.name || ''
     definition.aggregation = 'sum'
     definition.filters = []
-    viewName.value = `${selectedDataset.value?.name || 'Dataset'} pivot`
+    viewName.value = `${selectedDataset.value?.name || '数据表'} 透视`
     await loadViews()
   } catch (exception) {
-    error.value = exception.message
+    if (datasetId.value === id) error.value = exception.message
   }
 }
 

@@ -24,7 +24,7 @@
           <router-link to="/join-datasets" class="nav-link" active-class="nav-link-active">关联预览</router-link>
           <router-link to="/data-dictionary" class="nav-link" active-class="nav-link-active">字段说明书</router-link>
           <router-link to="/dbt-scaffold" class="nav-link" active-class="nav-link-active">dbt 模型草稿</router-link>
-          <router-link to="/pivot-explorer" class="nav-link" active-class="nav-link-active">Pivot explorer</router-link>
+          <router-link to="/pivot-explorer" class="nav-link" active-class="nav-link-active">数据透视与图表</router-link>
           <router-link to="/cohort-explorer" class="nav-link" active-class="nav-link-active">{{ $t('nav.cohorts') }}</router-link>
           <router-link v-if="health?.mode !== 'offline-demo'" to="/live" class="nav-link" active-class="nav-link-active">Live</router-link>
           <router-link v-if="health?.mode !== 'offline-demo'" to="/tasks" class="nav-link" active-class="nav-link-active">

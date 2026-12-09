@@ -144,6 +144,12 @@
           </table>
         </div>
 
+        <DataChartPanel
+          :dataset-id="quality.dataset.id"
+          :dataset-name="quality.dataset.name"
+          :columns="quality.columns"
+        />
+
         <div v-if="cleanedPreview" class="table-scroll quality-table cleaned-table">
           <div class="section-heading"><div><h3>清理结果预览 · {{ cleanedPreview.row_count }} 行</h3><p>以下数据仅用于当前预览和下载，原始数据仍保留。</p></div></div>
           <p class="clean-stats">删除不完整行 {{ cleanedPreview.removed_incomplete_rows }} 行 · 删除重复行 {{ cleanedPreview.removed_duplicate_rows }} 行 · 修剪空格 {{ cleanedPreview.trimmed_cells }} 个 · 规范空值 {{ cleanedPreview.normalized_missing_cells }} 个</p>
@@ -302,6 +308,7 @@
 <script setup>
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import DataChartPanel from '../components/DataChartPanel.vue'
 
 const route = useRoute()
 const router = useRouter()
