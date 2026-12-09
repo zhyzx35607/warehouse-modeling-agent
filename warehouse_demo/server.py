@@ -173,6 +173,8 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.send_json(history.get_run(ROOT, run_id))
                 if len(parts) == 2 and parts[1] == 'export.zip':
                     return self.send_bytes(history.zip_artifacts(ROOT, run_id), 'application/zip', filename=f'{run_id}.zip')
+                if len(parts) == 2 and parts[1] == 'export.xlsx':
+                    return self.send_json({'detail': 'Excel export requires POST with a tables array'}, 405)
                 if len(parts) == 3 and parts[1] == 'artifacts':
                     artifact = history.artifact_path(ROOT, run_id, parts[2])
                     return self.send_bytes(artifact.read_bytes(), 'application/octet-stream', filename=parts[2])
@@ -680,6 +682,15 @@ class Handler(SimpleHTTPRequestHandler):
                 result = studio.operate(path.rsplit('/', 1)[-1], payload, studio.data_directory(ROOT))
                 return self.send_json(result)
             parts = path.split('/')
+            if len(parts) == 6 and parts[1:4] == ['api', 'demo', 'runs'] and parts[5] == 'export.xlsx':
+                if set(payload) != {'tables'}:
+                    raise ValueError('Excel export accepts a tables array')
+                content = history.export_tables_xlsx(ROOT, parts[4], payload['tables'])
+                return self.send_bytes(
+                    content,
+                    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                    filename=f'{parts[4]}.xlsx',
+                )
             if len(parts) == 6 and parts[1:4] == ['api', 'demo', 'runs'] and parts[5] == 'diagnose':
                 if payload:
                     raise ValueError('Diagnosis takes no parameters')

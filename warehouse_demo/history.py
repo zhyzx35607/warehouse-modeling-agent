@@ -92,6 +92,32 @@ def preview_table(root: Path, run_id: str, table: str, limit: int = 25, offset: 
                 'total': db.execute(f'SELECT COUNT(*) FROM {quote(table)}').fetchone()[0], 'limit': limit, 'offset': offset}
 
 
+def export_tables_xlsx(root: Path, run_id: str, tables: list[str]) -> bytes:
+    """Export complete, allowlisted source or materialized tables from one run."""
+    report = get_run(root, run_id)
+    allowed = set(COLUMNS) | {model['name'] for model in report['models']}
+    if (not isinstance(tables, list) or not tables or len(tables) > len(allowed)
+            or any(not isinstance(table, str) or table not in allowed for table in tables)
+            or len(set(tables)) != len(tables)):
+        raise ValueError('Choose one or more unique source or materialized tables')
+
+    from warehouse_modeling_agent.model_export import export_results_xlsx
+
+    results = []
+    with closing(readonly_database(root, run_id)) as db:
+        for table in tables:
+            cursor = db.execute(f'SELECT * FROM {quote(table)} ORDER BY rowid')
+            columns = [item[0] for item in cursor.description]
+            column_types = [item[2] or '' for item in db.execute(f'PRAGMA table_info({quote(table)})')]
+            results.append({
+                'name': table,
+                'columns': columns,
+                'column_types': column_types,
+                'rows': cursor.fetchall(),
+            })
+    return export_results_xlsx(results)
+
+
 def diagnose(db: sqlite3.Connection, report: dict) -> dict:
     """Produce bounded, observed failure evidence, not an LLM root-cause claim."""
     checks = validate(db, report['models'])
