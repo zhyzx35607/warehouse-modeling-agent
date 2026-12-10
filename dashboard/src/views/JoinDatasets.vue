@@ -7,10 +7,10 @@
     <section class="panel">
       <div class="section-heading">
         <div><h2>业务数据表</h2><p>上传 CSV，或载入订单示例；载入后会自动选择 tenant_id + customer_id 复合键。</p></div>
-        <button class="secondary" :disabled="busy || !!valueMappingBusy" @click="loadExamples">载入订单与客户示例</button>
+        <button class="secondary" :disabled="busy || !!valueMappingBusy || !!columnOperationBusy" @click="loadExamples">载入订单与客户示例</button>
       </div>
       <label class="file-picker">选择 CSV 文件
-        <input type="file" accept=".csv,text/csv" multiple :disabled="!!valueMappingBusy" @change="uploadFiles" aria-label="导入 CSV 数据表">
+        <input type="file" accept=".csv,text/csv" multiple :disabled="!!valueMappingBusy || !!columnOperationBusy" @change="uploadFiles" aria-label="导入 CSV 数据表">
       </label>
       <p v-if="uploading" class="hint" role="status">正在导入 {{ uploading }}…</p>
       <p v-if="datasets.length" class="hint">已有 {{ datasets.length }} 张数据表。</p>
@@ -20,7 +20,7 @@
       <div class="section-heading">
         <div><h2 id="quality-title">数据质量与清理</h2><p>选择已导入的数据表，查看样例中的空值、重复行和格式问题，并可统一字段取值。</p></div>
         <label class="quality-picker">质量检查数据表
-          <select v-model="qualityId" :disabled="!!cleanBusy || !!valueMappingBusy">
+          <select v-model="qualityId" :disabled="!!cleanBusy || !!valueMappingBusy || !!columnOperationBusy">
             <option value="">选择数据表</option>
             <option v-for="dataset in datasets" :key="dataset.id" :value="dataset.id">{{ dataset.name }} · {{ dataset.row_count }} 行</option>
           </select>
@@ -118,17 +118,17 @@
         <div class="clean-controls">
           <h3>选择清理规则</h3>
           <div class="rule-options">
-            <label><input v-model="cleanRules" type="checkbox" value="remove_incomplete_rows" :disabled="!!cleanBusy || !!valueMappingBusy" @change="resetCleanPreview">删除含空值的行</label>
-            <label><input v-model="cleanRules" type="checkbox" value="remove_duplicate_rows" :disabled="!!cleanBusy || !!valueMappingBusy" @change="resetCleanPreview">删除重复行（保留首条）</label>
-            <label><input v-model="cleanRules" type="checkbox" value="trim_whitespace" :disabled="!!cleanBusy || !!valueMappingBusy" @change="resetCleanPreview">去除单元格首尾空格</label>
-            <label><input v-model="cleanRules" type="checkbox" value="normalize_missing_values" :disabled="!!cleanBusy || !!valueMappingBusy" @change="resetCleanPreview">统一空值标记为空字符串</label>
+            <label><input v-model="cleanRules" type="checkbox" value="remove_incomplete_rows" :disabled="!!cleanBusy || !!valueMappingBusy || !!columnOperationBusy" @change="resetCleanPreview">删除含空值的行</label>
+            <label><input v-model="cleanRules" type="checkbox" value="remove_duplicate_rows" :disabled="!!cleanBusy || !!valueMappingBusy || !!columnOperationBusy" @change="resetCleanPreview">删除重复行（保留首条）</label>
+            <label><input v-model="cleanRules" type="checkbox" value="trim_whitespace" :disabled="!!cleanBusy || !!valueMappingBusy || !!columnOperationBusy" @change="resetCleanPreview">去除单元格首尾空格</label>
+            <label><input v-model="cleanRules" type="checkbox" value="normalize_missing_values" :disabled="!!cleanBusy || !!valueMappingBusy || !!columnOperationBusy" @change="resetCleanPreview">统一空值标记为空字符串</label>
           </div>
           <p class="hint">规则按去除空格、统一空值、删除含空值行、去重的顺序应用。日期与混合类型问题可在原始数据表中核对。</p>
           <div class="actions">
-            <button class="primary" :disabled="!qualityId || cleanBusy || !!valueMappingBusy" @click="previewCleaned">{{ cleanBusy === 'preview' ? '正在生成预览…' : '预览清理结果' }}</button>
+            <button class="primary" :disabled="!qualityId || cleanBusy || !!valueMappingBusy || !!columnOperationBusy" @click="previewCleaned">{{ cleanBusy === 'preview' ? '正在生成预览…' : '预览清理结果' }}</button>
             <a class="button secondary" :href="`/api/demo/join/datasets/${encodeURIComponent(quality.dataset.id)}/csv`" :download="`${quality.dataset.name}.csv`">下载当前 CSV</a>
             <router-link class="button secondary" :to="{ path: '/data-dictionary', query: { dataset: quality.dataset.id } }">编辑字段说明</router-link>
-            <button v-if="cleanedPreview" class="secondary" :disabled="!!cleanBusy || !!valueMappingBusy" @click="downloadCleaned">{{ cleanBusy === 'download' ? '正在准备下载…' : '下载清理后 CSV' }}</button>
+            <button v-if="cleanedPreview" class="secondary" :disabled="!!cleanBusy || !!valueMappingBusy || !!columnOperationBusy" @click="downloadCleaned">{{ cleanBusy === 'download' ? '正在准备下载…' : '下载清理后 CSV' }}</button>
           </div>
         </div>
 
@@ -139,7 +139,7 @@
           </div>
           <p v-if="quality.truncated" class="hint">显示前 {{ quality.rows.length }} 行，共 {{ quality.row_count }} 行。下载当前 CSV 可获取全部数据。</p>
           <table>
-            <thead><tr><th>数据行</th><th v-for="column in quality.columns" :key="column"><button class="column-header" :disabled="!!valueMappingBusy" :aria-label="`查看字段 ${column} 的数据画像`" :aria-pressed="profileField === column" @click="loadColumnProfile(column)">{{ column }}<span>查看画像</span></button></th></tr></thead>
+            <thead><tr><th>数据行</th><th v-for="column in quality.columns" :key="column"><button class="column-header" :disabled="!!valueMappingBusy || !!columnOperationBusy" :aria-label="`查看字段 ${column} 的数据画像`" :aria-pressed="profileField === column" @click="loadColumnProfile(column)">{{ column }}<span>查看画像</span></button></th></tr></thead>
             <tbody><tr v-for="(row, index) in quality.rows" :key="index"><td>{{ index + 1 }}</td><td v-for="column in quality.columns" :key="column">{{ row[column] ?? '' }}</td></tr></tbody>
           </table>
         </div>
@@ -200,6 +200,85 @@
                   <tbody><tr v-for="row in valueMappingPreview.preview" :key="row.row_number"><td>{{ row.row_number }}</td><td>{{ row.before?.[profileField] ?? '' }}</td><td>{{ row.after?.[profileField] ?? '' }}</td></tr></tbody>
                 </table>
                 <p v-if="!valueMappingPreview.preview.length" class="hint">没有符合所选原值的记录。</p>
+              </div>
+            </div>
+            <div class="column-operation-controls">
+              <h4>拆分或拼接字段</h4>
+              <p class="hint">可将 {{ profileField }} 拆成多个新字段，或按选择顺序拼接多个字段。确认应用后，当前数据表、图表、筛选和 CSV 下载都会使用更新后的数据。</p>
+              <label>字段操作
+                <select v-model="columnOperation" :disabled="!!columnOperationBusy || !!valueMappingBusy" @change="resetColumnOperationPreview">
+                  <option value="split">拆分当前字段</option>
+                  <option value="merge">拼接多个字段</option>
+                </select>
+              </label>
+
+              <div v-if="columnOperation === 'split'" class="operation-fields">
+                <label>来源字段
+                  <select v-model="splitSourceColumn" :disabled="!!columnOperationBusy || !!valueMappingBusy" @change="updateSplitColumnDefaults">
+                    <option value="">选择字段</option>
+                    <option v-for="column in quality.columns" :key="column" :value="column">{{ column }}</option>
+                  </select>
+                </label>
+                <label>分隔符
+                  <input v-model="splitDelimiter" :disabled="!!columnOperationBusy || !!valueMappingBusy" maxlength="100" placeholder="例如：空格或逗号" @input="resetColumnOperationPreview">
+                </label>
+                <label>拆分列数
+                  <input v-model.number="splitColumnCount" :disabled="!!columnOperationBusy || !!valueMappingBusy" type="number" min="1" max="50" @input="resetColumnOperationPreview" @change="resizeSplitColumns">
+                </label>
+              </div>
+              <div v-if="columnOperation === 'split'" class="new-column-fields">
+                <label v-for="(name, index) in splitNewColumns" :key="index">新字段 {{ index + 1 }}
+                  <input v-model="splitNewColumns[index]" :disabled="!!columnOperationBusy || !!valueMappingBusy" maxlength="100" :aria-label="`拆分结果字段 ${index + 1}`" @input="resetColumnOperationPreview">
+                </label>
+                <p class="hint">拆分值少于列数时，缺少的值补为空字符串；多出的内容会连同分隔符保留在最后一列。</p>
+              </div>
+
+              <div v-else class="operation-fields merge-fields">
+                <fieldset :disabled="!!columnOperationBusy || !!valueMappingBusy">
+                  <legend>选择拼接字段，顺序按选择先后</legend>
+                  <label v-for="column in quality.columns" :key="column" class="merge-column-choice">
+                    <input v-model="mergeColumns" type="checkbox" :value="column" @change="resetColumnOperationPreview">
+                    {{ column }}
+                  </label>
+                </fieldset>
+                <p class="hint">当前顺序：{{ mergeColumns.length ? mergeColumns.join(' → ') : '尚未选择字段' }}</p>
+                <label>连接文字
+                  <input v-model="mergeSeparator" :disabled="!!columnOperationBusy || !!valueMappingBusy" maxlength="100" placeholder="例如：空格" @input="resetColumnOperationPreview">
+                </label>
+                <label>新字段名称
+                  <input v-model="mergeNewColumn" :disabled="!!columnOperationBusy || !!valueMappingBusy" maxlength="100" placeholder="例如：姓名地址" @input="resetColumnOperationPreview">
+                </label>
+                <label class="inline-option"><input v-model="mergeSkipEmpty" :disabled="!!columnOperationBusy || !!valueMappingBusy" type="checkbox" @change="resetColumnOperationPreview">跳过空字段</label>
+              </div>
+
+              <div class="actions">
+                <button class="secondary" :disabled="!canPreviewColumnOperation || !!columnOperationBusy || !!valueMappingBusy" @click="previewColumnOperation">{{ columnOperationBusy === 'preview' ? '正在生成预览…' : '预览字段结果' }}</button>
+              </div>
+              <p v-if="columnOperationError" class="error" role="alert">{{ columnOperationError }}</p>
+              <p v-if="columnOperationMessage" class="hint" role="status">{{ columnOperationMessage }}</p>
+
+              <div v-if="columnOperationPreview" class="table-scroll column-operation-preview">
+                <div class="section-heading">
+                  <div>
+                    <h4>字段操作预览 · {{ columnOperationPreview.row_count }} 行</h4>
+                    <p>以下展示真实数据样本。确认后会更新当前数据表。</p>
+                  </div>
+                  <button class="primary" :disabled="!!columnOperationBusy || !!valueMappingBusy" @click="applyColumnOperation">{{ columnOperationBusy === 'apply' ? '正在应用…' : '确认并应用到数据表' }}</button>
+                </div>
+                <p v-if="columnOperation === 'split'" class="operation-stats">{{ splitSourceColumn }}：{{ columnOperationPreview.short_row_count }} 行少于指定列数并已补空，{{ columnOperationPreview.overflow_row_count }} 行有多余内容并已保留在末列。</p>
+                <template v-if="columnOperationPreview.preview.length">
+                  <h5>操作前样本</h5>
+                  <table>
+                    <thead><tr><th>数据行</th><th v-for="column in columnOperationBeforeColumns" :key="column">{{ column }}</th></tr></thead>
+                    <tbody><tr v-for="row in columnOperationPreview.preview" :key="row.row_number"><td>{{ row.row_number }}</td><td v-for="column in columnOperationBeforeColumns" :key="column">{{ row.before?.[column] ?? '' }}</td></tr></tbody>
+                  </table>
+                  <h5>操作后样本</h5>
+                  <table>
+                    <thead><tr><th>数据行</th><th v-for="column in columnOperationPreview.columns" :key="column">{{ column }}</th></tr></thead>
+                    <tbody><tr v-for="row in columnOperationPreview.preview" :key="row.row_number"><td>{{ row.row_number }}</td><td v-for="column in columnOperationPreview.columns" :key="column">{{ row.after?.[column] ?? '' }}</td></tr></tbody>
+                  </table>
+                </template>
+                <p v-else class="hint">数据表没有记录。应用后仍会添加新字段并保留表头。</p>
               </div>
             </div>
             <div class="actions profile-actions">
@@ -420,12 +499,26 @@ const valueMappingPreview = ref(null)
 const valueMappingBusy = ref('')
 const valueMappingError = ref('')
 const valueMappingMessage = ref('')
+const columnOperation = ref('split')
+const splitSourceColumn = ref('')
+const splitDelimiter = ref(',')
+const splitColumnCount = ref(2)
+const splitNewColumns = ref(['', ''])
+const mergeColumns = ref([])
+const mergeSeparator = ref(' ')
+const mergeNewColumn = ref('')
+const mergeSkipEmpty = ref(true)
+const columnOperationPreview = ref(null)
+const columnOperationBusy = ref('')
+const columnOperationError = ref('')
+const columnOperationMessage = ref('')
 const chartFocusRequest = reactive({field: '', kind: '', version: 0})
 let qualityVersion = 0
 let queryPresetsVersion = 0
 let resultVersion = 0
 let columnProfileVersion = 0
 let valueMappingVersion = 0
+let columnOperationVersion = 0
 
 const queryOperatorOptions = [
   {value: 'eq', label: '等于'},
@@ -448,6 +541,24 @@ const queryConditionsValid = computed(() => queryConditions.value.length > 0 && 
 const queryExportUrl = computed(() => `/api/demo/join/datasets/${encodeURIComponent(qualityId.value)}/query-presets/${encodeURIComponent(selectedQueryPresetId.value)}/export.csv`)
 const canPreviewValueMapping = computed(() => Boolean(
   qualityId.value && profileField.value && valueMappingSources.value.length && valueMappingTarget.value.trim() && !cleanBusy.value
+))
+const canPreviewColumnOperation = computed(() => {
+  if (!qualityId.value || !profileField.value || cleanBusy.value) return false
+  if (columnOperation.value === 'split') {
+    return Boolean(
+      quality.value?.columns.includes(splitSourceColumn.value) && splitDelimiter.value &&
+      Number.isInteger(splitColumnCount.value) && splitColumnCount.value > 0 && splitColumnCount.value <= 50 &&
+      splitNewColumns.value.length === splitColumnCount.value &&
+      splitNewColumns.value.every(name => name.trim())
+    )
+  }
+  return Boolean(
+    mergeColumns.value.length >= 2 && mergeNewColumn.value.trim() &&
+    mergeColumns.value.every(column => quality.value?.columns.includes(column))
+  )
+})
+const columnOperationBeforeColumns = computed(() => Object.keys(
+  columnOperationPreview.value?.preview?.[0]?.before || {}
 ))
 const canAddKey = computed(() => keyPairs.value.every(pair => pair.left && pair.right))
 const canPreview = computed(() => Boolean(
@@ -583,6 +694,7 @@ async function uploadFiles(event) {
 async function loadQuality() {
   const version = ++qualityVersion
   columnProfileVersion++
+  resetColumnOperation()
   chartFocusRequest.field = ''
   chartFocusRequest.kind = ''
   chartFocusRequest.version++
@@ -607,6 +719,8 @@ async function loadQuality() {
     const result = await requestJson(`/api/demo/join/datasets/${encodeURIComponent(qualityId.value)}/quality`)
     if (version === qualityVersion) {
       quality.value = result
+      splitSourceColumn.value = result.columns[0] || ''
+      splitNewColumns.value = splitColumnDefaults(splitColumnCount.value)
       await loadQueryPresets()
       return true
     }
@@ -624,6 +738,9 @@ async function loadColumnProfile(column) {
   const version = ++columnProfileVersion
   const datasetId = qualityId.value
   profileField.value = column
+  splitSourceColumn.value = column
+  splitNewColumns.value = splitColumnDefaults(splitColumnCount.value)
+  resetColumnOperationPreview()
   columnProfile.value = null
   resetValueMapping()
   profileError.value = ''
@@ -663,6 +780,127 @@ function resetValueMapping() {
   valueMappingPreview.value = null
   valueMappingError.value = ''
   valueMappingMessage.value = ''
+}
+
+function splitColumnDefaults(count) {
+  const usedNames = new Set((quality.value?.columns || []).map(column => column.toLocaleLowerCase()))
+  const names = []
+  for (let index = 0; index < count; index++) {
+    const baseName = `${splitSourceColumn.value || '拆分字段'}_${index + 1}`
+    let name = baseName
+    let suffix = 2
+    while (usedNames.has(name.toLocaleLowerCase())) {
+      name = `${baseName}_${suffix}`
+      suffix++
+    }
+    usedNames.add(name.toLocaleLowerCase())
+    names.push(name)
+  }
+  return names
+}
+
+function resetColumnOperationPreview() {
+  columnOperationVersion++
+  columnOperationPreview.value = null
+  columnOperationError.value = ''
+  columnOperationMessage.value = ''
+}
+
+function resetColumnOperation() {
+  resetColumnOperationPreview()
+  splitSourceColumn.value = ''
+  splitColumnCount.value = 2
+  splitNewColumns.value = ['', '']
+  mergeColumns.value = []
+  mergeNewColumn.value = ''
+}
+
+function updateSplitColumnDefaults() {
+  splitNewColumns.value = splitColumnDefaults(splitColumnCount.value)
+  resetColumnOperationPreview()
+}
+
+function resizeSplitColumns() {
+  const count = splitColumnCount.value
+  if (!Number.isInteger(count) || count < 1 || count > 50) {
+    columnOperationError.value = '拆分列数必须在 1 至 50 之间。'
+    columnOperationPreview.value = null
+    return
+  }
+  const names = splitNewColumns.value.slice(0, count)
+  while (names.length < count) names.push(splitColumnDefaults(count)[names.length])
+  splitNewColumns.value = names
+  resetColumnOperationPreview()
+}
+
+function columnOperationPayload() {
+  if (columnOperation.value === 'split') {
+    return {
+      operation: 'split',
+      column: splitSourceColumn.value,
+      delimiter: splitDelimiter.value,
+      max_columns: splitColumnCount.value,
+      new_columns: splitNewColumns.value.map(name => name.trim()),
+    }
+  }
+  return {
+    operation: 'merge',
+    columns: [...mergeColumns.value],
+    separator: mergeSeparator.value,
+    new_column: mergeNewColumn.value.trim(),
+    skip_empty: mergeSkipEmpty.value,
+  }
+}
+
+async function previewColumnOperation() {
+  if (!canPreviewColumnOperation.value || columnOperationBusy.value) return
+  const version = ++columnOperationVersion
+  const datasetId = qualityId.value
+  columnOperationBusy.value = 'preview'
+  columnOperationError.value = ''
+  columnOperationMessage.value = ''
+  try {
+    const result = await requestJson(`/api/demo/join/datasets/${encodeURIComponent(datasetId)}/column-split-merge/preview`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(columnOperationPayload()),
+    })
+    if (version === columnOperationVersion && datasetId === qualityId.value) {
+      columnOperationPreview.value = result
+    }
+  } catch (exception) {
+    if (version === columnOperationVersion) columnOperationError.value = exception.message
+  } finally {
+    if (version === columnOperationVersion) columnOperationBusy.value = ''
+  }
+}
+
+async function applyColumnOperation() {
+  if (!columnOperationPreview.value || !canPreviewColumnOperation.value || columnOperationBusy.value) return
+  const datasetId = qualityId.value
+  const payload = columnOperationPayload()
+  const outputColumn = payload.operation === 'split' ? payload.new_columns[0] : payload.new_column
+  columnOperationBusy.value = 'apply'
+  columnOperationError.value = ''
+  columnOperationMessage.value = ''
+  try {
+    await requestJson(`/api/demo/join/datasets/${encodeURIComponent(datasetId)}/column-split-merge/apply`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(payload),
+    })
+    columnOperationPreview.value = null
+    const datasetsLoaded = await loadDatasets()
+    const qualityLoaded = datasetsLoaded && await loadQuality()
+    const profileLoaded = qualityLoaded && await loadColumnProfile(outputColumn)
+    if (!profileLoaded) {
+      qualityError.value = '字段操作已应用，但当前数据刷新失败，请重新选择数据表后核对结果。'
+      return
+    }
+    columnOperationMessage.value = '字段操作已应用。当前数据表、图表、筛选和 CSV 下载将使用更新后的数据。'
+  } catch (exception) {
+    columnOperationError.value = exception.message
+  } finally {
+    columnOperationBusy.value = ''
+  }
 }
 
 async function previewValueMapping() {

@@ -28,6 +28,12 @@ from warehouse_modeling_agent.value_mapping import (
     common_column_values,
     preview_value_mapping,
 )
+from warehouse_modeling_agent.column_split_merge import (
+    apply_merge,
+    apply_split,
+    preview_merge,
+    preview_split,
+)
 from warehouse_modeling_agent.query_presets import (
     apply_preset,
     create_preset,
@@ -401,6 +407,62 @@ class Handler(SimpleHTTPRequestHandler):
                     ))
                 if path.startswith('/api/demo/join/datasets/'):
                     parts = [unquote(part) for part in path[len('/api/demo/join/datasets/'):].split('/')]
+                    if len(parts) == 3 and parts[1] == 'column-split-merge':
+                        action = parts[2]
+                        if action not in {'preview', 'apply'}:
+                            return self.send_json({'detail': 'Unknown column operation route'}, 404)
+                        if payload.get('operation') == 'split':
+                            expected = {'operation', 'column', 'delimiter', 'max_columns', 'new_columns'}
+                            if set(payload) != expected:
+                                raise ValueError('拆分操作需要字段、分隔符、拆分列数和新字段名称')
+                            max_columns = payload['max_columns']
+                            new_columns = payload['new_columns']
+                            if type(max_columns) is not int or max_columns < 1:
+                                raise ValueError('拆分列数必须为正整数')
+                            if not isinstance(new_columns, list) or any(
+                                not isinstance(name, str) for name in new_columns
+                            ):
+                                raise ValueError('新字段名称必须是字段名称列表')
+                            if len(new_columns) != max_columns:
+                                raise ValueError('新字段名称数量必须与拆分列数一致')
+                        elif payload.get('operation') == 'merge':
+                            expected = {'operation', 'columns', 'separator', 'new_column', 'skip_empty'}
+                            if set(payload) != expected:
+                                raise ValueError('拼接操作需要来源字段、连接文字、新字段名称和空值选项')
+                            if not isinstance(payload['columns'], list) or any(
+                                not isinstance(column, str) for column in payload['columns']
+                            ):
+                                raise ValueError('拼接字段必须是字段名称列表')
+                        else:
+                            raise ValueError('operation 必须是 split 或 merge')
+
+                        source = join_workbench.get_dataset(data_directory, parts[0])
+                        if payload['operation'] == 'split':
+                            transform = apply_split if action == 'apply' else preview_split
+                            result = transform(
+                                source['csv_text'],
+                                payload['column'],
+                                payload['delimiter'],
+                                payload['max_columns'],
+                                payload['new_columns'],
+                            )
+                        else:
+                            transform = apply_merge if action == 'apply' else preview_merge
+                            result = transform(
+                                source['csv_text'],
+                                payload['columns'],
+                                payload['separator'],
+                                payload['new_column'],
+                                payload['skip_empty'],
+                            )
+                        transformed_csv = result.pop('csv')
+                        result.pop('rows')
+                        result['operation'] = payload['operation']
+                        if action == 'apply':
+                            result['dataset'] = join_workbench.replace_dataset_csv(
+                                data_directory, parts[0], transformed_csv
+                            )
+                        return self.send_json(result)
                     if len(parts) == 3 and parts[1] == 'value-mapping' and parts[2] in {'preview', 'apply'}:
                         if set(payload) != {'column', 'source_values', 'target_value'}:
                             raise ValueError('请提供字段、原取值列表和统一后的取值')
