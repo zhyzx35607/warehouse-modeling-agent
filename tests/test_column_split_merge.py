@@ -102,18 +102,22 @@ def test_split_preview_apply_dataset_and_csv_routes(api):
 
 def test_split_preview_pads_short_rows_and_folds_overflow():
     result = preview_split(
-        'spec\nA\n"B,C,D,E"\n',
-        "spec",
-        ",",
+        '规格,编号\n"棉麻，宽松",M1\n羊毛,M2\n"灯芯绒，细条，藏青，修身",M3\n,M4\n',
+        "规格",
+        "，",
         3,
-        ["first", "second", "third"],
+        ["材质", "版型", "其他规格"],
     )
     assert result["rows"] == [
-        {"spec": "A", "first": "A", "second": "", "third": ""},
-        {"spec": "B,C,D,E", "first": "B", "second": "C", "third": "D,E"},
+        {"规格": "棉麻，宽松", "材质": "棉麻", "版型": "宽松", "其他规格": "", "编号": "M1"},
+        {"规格": "羊毛", "材质": "羊毛", "版型": "", "其他规格": "", "编号": "M2"},
+        {"规格": "灯芯绒，细条，藏青，修身", "材质": "灯芯绒", "版型": "细条", "其他规格": "藏青，修身", "编号": "M3"},
+        {"规格": "", "材质": "", "版型": "", "其他规格": "", "编号": "M4"},
     ]
-    assert result["short_row_count"] == 1
+    assert result["short_row_count"] == 3
     assert result["overflow_row_count"] == 1
+    assert result["columns"] == ["规格", "材质", "版型", "其他规格", "编号"]
+    assert result["preview"][0]["before"]["规格"] == "棉麻，宽松"
 
 
 def test_merge_respects_field_order_and_skips_empty_values():

@@ -241,7 +241,17 @@
                     {{ column }}
                   </label>
                 </fieldset>
-                <p class="hint">当前顺序：{{ mergeColumns.length ? mergeColumns.join(' → ') : '尚未选择字段' }}</p>
+                <div v-if="mergeColumns.length" class="merge-column-order">
+                  <p class="hint">拼接顺序（可调整）</p>
+                  <ol aria-label="拼接字段顺序">
+                    <li v-for="(column, index) in mergeColumns" :key="column">
+                      <span>{{ column }}</span>
+                      <button type="button" class="secondary" :disabled="index === 0 || !!columnOperationBusy || !!valueMappingBusy" :aria-label="`将字段 ${column} 上移`" @click="moveMergeColumn(index, -1)">上移</button>
+                      <button type="button" class="secondary" :disabled="index === mergeColumns.length - 1 || !!columnOperationBusy || !!valueMappingBusy" :aria-label="`将字段 ${column} 下移`" @click="moveMergeColumn(index, 1)">下移</button>
+                    </li>
+                  </ol>
+                </div>
+                <p v-else class="hint">尚未选择拼接字段。</p>
                 <label>连接文字
                   <input v-model="mergeSeparator" :disabled="!!columnOperationBusy || !!valueMappingBusy" maxlength="100" placeholder="例如：空格" @input="resetColumnOperationPreview">
                 </label>
@@ -804,6 +814,17 @@ function resetColumnOperationPreview() {
   columnOperationPreview.value = null
   columnOperationError.value = ''
   columnOperationMessage.value = ''
+}
+
+function moveMergeColumn(index, offset) {
+  const targetIndex = index + offset
+  if (columnOperationBusy.value || valueMappingBusy.value || targetIndex < 0 || targetIndex >= mergeColumns.value.length) return
+  const columns = [...mergeColumns.value]
+  const movedColumn = columns[index]
+  columns[index] = columns[targetIndex]
+  columns[targetIndex] = movedColumn
+  mergeColumns.value = columns
+  resetColumnOperationPreview()
 }
 
 function resetColumnOperation() {
