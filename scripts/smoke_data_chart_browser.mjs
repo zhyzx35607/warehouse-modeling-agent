@@ -13,9 +13,31 @@ await mkdir(downloadDirectory, { recursive: true })
 const browser = await chromium.launch({ headless: true })
 try {
   const page = await browser.newPage({ acceptDownloads: true })
-  await page.goto(`${baseUrl}/pivot-explorer`)
-  await page.getByLabel('数据表', { exact: true }).selectOption(datasetId)
-  await page.getByLabel('分类字段').waitFor()
+  page.on('pageerror', error => console.error(`页面脚本错误：${error.message}`))
+  page.on('console', message => {
+    if (message.type() === 'error') console.error(`页面控制台错误：${message.text()}`)
+  })
+  const navigation = await page.goto(`${baseUrl}/pivot-explorer`)
+  const datasetSelector = page.locator('.dataset-grid label select').first()
+  try {
+    await datasetSelector.waitFor({ state: 'visible', timeout: 10000 })
+  } catch (error) {
+    const body = (await page.locator('body').innerText()).slice(0, 300)
+    throw new Error(`数据表选择器未加载（HTTP ${navigation?.status()}）：${body}`, { cause: error })
+  }
+  await datasetSelector.selectOption(datasetId)
+  const chartPanel = page.locator('section[aria-label="数据表图表"]')
+  const categorySelector = chartPanel.getByLabel('分类字段')
+  const valueSelector = chartPanel.getByLabel('数值字段')
+  await categorySelector.waitFor()
+  assert.deepEqual(
+    await categorySelector.locator('option').evaluateAll(options => options.map(option => option.value)),
+    ['Month', 'Region', 'Channel', 'Sales'],
+  )
+  assert.deepEqual(
+    await valueSelector.locator('option').evaluateAll(options => options.map(option => option.value)),
+    ['Sales'],
+  )
 
   const charts = [
     { category: 'Region', type: 'bar', categories: ['North', 'South'], values: [440, 380] },
@@ -23,9 +45,9 @@ try {
   ]
 
   for (const chart of charts) {
-    await page.getByLabel('分类字段').selectOption(chart.category)
-    await page.getByLabel('数值字段').selectOption('Sales')
-    await page.getByLabel('图表类型').selectOption(chart.type)
+    await categorySelector.selectOption(chart.category)
+    await valueSelector.selectOption('Sales')
+    await chartPanel.getByLabel('图表类型').selectOption(chart.type)
     const responsePromise = page.waitForResponse(response =>
       response.url().includes(`/api/demo/data-chart/${encodeURIComponent(datasetId)}?`) && response.ok(),
     )
