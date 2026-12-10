@@ -1,0 +1,1 @@
+{"id": "ebf970bda9414f4196f0846f91ab7d5d", "name": "regions.csv", "columns": ["order_id", "region", "amount"], "row_count": 5, "sample_rows": [{"order_id": "R001", "region": "北京", "amount": "120"}, {"order_id": "R002", "region": "北京市", "amount": "80"}, {"order_id": "R003", "region": "Beijing", "amount": "50"}]}

@@ -23,6 +23,11 @@ from warehouse_modeling_agent.customer_segments import export_csv as export_cust
 from warehouse_modeling_agent.customer_segments import preview_csv as preview_customer_segments
 from warehouse_modeling_agent.sample_cleaning import analyze_csv as analyze_sample_csv, clean_csv
 from warehouse_modeling_agent.column_profile import profile_values
+from warehouse_modeling_agent.value_mapping import (
+    apply_value_mapping,
+    common_column_values,
+    preview_value_mapping,
+)
 from warehouse_modeling_agent.query_presets import (
     apply_preset,
     create_preset,
@@ -138,6 +143,11 @@ class Handler(SimpleHTTPRequestHandler):
                         (row[column] for row in preview['rows']),
                         column_name=column,
                     ))
+                if len(parts) == 4 and parts[1] == 'columns' and parts[3] == 'values':
+                    source = join_workbench.get_dataset(studio.data_directory(ROOT), identifier)
+                    return self.send_json({
+                        'values': common_column_values(source['csv_text'], parts[2]),
+                    })
                 if len(parts) == 2 and parts[1] == 'csv':
                     metadata, content = join_workbench.dataset_csv(studio.data_directory(ROOT), identifier)
                     return self.send_bytes(
@@ -391,6 +401,40 @@ class Handler(SimpleHTTPRequestHandler):
                     ))
                 if path.startswith('/api/demo/join/datasets/'):
                     parts = [unquote(part) for part in path[len('/api/demo/join/datasets/'):].split('/')]
+                    if len(parts) == 3 and parts[1] == 'value-mapping' and parts[2] in {'preview', 'apply'}:
+                        if set(payload) != {'column', 'source_values', 'target_value'}:
+                            raise ValueError('请提供字段、原取值列表和统一后的取值')
+                        column = payload['column']
+                        source_values = payload['source_values']
+                        target_value = payload['target_value']
+                        if not isinstance(column, str) or not column:
+                            raise ValueError('请选择要统一取值的字段')
+                        if not isinstance(source_values, list) or not source_values:
+                            raise ValueError('请至少选择一个原取值')
+                        if any(not isinstance(value, str) for value in source_values):
+                            raise ValueError('原取值必须是文本')
+                        if len(set(source_values)) != len(source_values):
+                            raise ValueError('原取值不能重复')
+                        if not isinstance(target_value, str) or not target_value.strip():
+                            raise ValueError('统一后的取值不能为空')
+
+                        source = join_workbench.get_dataset(data_directory, parts[0])
+                        mapping = {value: target_value for value in source_values}
+                        operation = (
+                            preview_value_mapping(source['csv_text'], column, mapping)
+                            if parts[2] == 'preview'
+                            else apply_value_mapping(source['csv_text'], column, mapping)
+                        )
+                        response = {
+                            'affected_rows': operation['affected_rows'],
+                            'row_count': operation['row_count'],
+                            'preview': operation['preview'],
+                        }
+                        if parts[2] == 'apply':
+                            response['dataset'] = join_workbench.replace_dataset_csv(
+                                data_directory, parts[0], operation['csv']
+                            )
+                        return self.send_json(response)
                     if len(parts) == 2 and parts[1] == 'query-presets':
                         if set(payload) != {'name', 'conditions'}:
                             raise ValueError('请提供筛选方案名称和条件')

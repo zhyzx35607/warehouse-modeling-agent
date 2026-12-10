@@ -119,6 +119,31 @@ def dataset_csv(data_directory: Path, identifier: str) -> tuple[dict, bytes]:
     return metadata, csv_path.read_bytes()
 
 
+def replace_dataset_csv(data_directory: Path, identifier: str, csv_text: str) -> dict:
+    """Replace a saved dataset's CSV while keeping its identity and metadata."""
+    metadata, csv_path = _dataset_paths(data_directory, identifier)
+    columns, rows = _read_csv(csv_text, metadata["name"])
+    updated_metadata = {
+        **metadata,
+        "columns": columns,
+        "row_count": len(rows),
+        "sample_rows": rows[:3],
+    }
+    metadata_path = csv_path.with_suffix(".json")
+    write_id = uuid4().hex
+    csv_temp = csv_path.with_name(f"{csv_path.name}.{write_id}.tmp")
+    metadata_temp = metadata_path.with_name(f"{metadata_path.name}.{write_id}.tmp")
+    try:
+        csv_temp.write_text(csv_text, encoding="utf-8", newline="")
+        metadata_temp.write_text(json.dumps(updated_metadata, ensure_ascii=False), encoding="utf-8")
+        csv_temp.replace(csv_path)
+        metadata_temp.replace(metadata_path)
+    finally:
+        csv_temp.unlink(missing_ok=True)
+        metadata_temp.unlink(missing_ok=True)
+    return updated_metadata
+
+
 def upload_dataset(data_directory: Path, name: str, csv_text: str) -> dict:
     if not isinstance(csv_text, str):
         raise ValueError("CSV content must be text")

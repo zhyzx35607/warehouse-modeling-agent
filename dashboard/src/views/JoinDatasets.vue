@@ -7,10 +7,10 @@
     <section class="panel">
       <div class="section-heading">
         <div><h2>业务数据表</h2><p>上传 CSV，或载入订单示例；载入后会自动选择 tenant_id + customer_id 复合键。</p></div>
-        <button class="secondary" :disabled="busy" @click="loadExamples">载入订单与客户示例</button>
+        <button class="secondary" :disabled="busy || !!valueMappingBusy" @click="loadExamples">载入订单与客户示例</button>
       </div>
       <label class="file-picker">选择 CSV 文件
-        <input type="file" accept=".csv,text/csv" multiple @change="uploadFiles" aria-label="导入 CSV 数据表">
+        <input type="file" accept=".csv,text/csv" multiple :disabled="!!valueMappingBusy" @change="uploadFiles" aria-label="导入 CSV 数据表">
       </label>
       <p v-if="uploading" class="hint" role="status">正在导入 {{ uploading }}…</p>
       <p v-if="datasets.length" class="hint">已有 {{ datasets.length }} 张数据表。</p>
@@ -18,9 +18,9 @@
 
     <section class="panel quality-panel" aria-labelledby="quality-title">
       <div class="section-heading">
-        <div><h2 id="quality-title">样例数据质量与清理</h2><p>选择已导入的数据表，查看原始样例中的空值、重复行和格式问题。原始 CSV 可随时回看和下载。</p></div>
+        <div><h2 id="quality-title">数据质量与清理</h2><p>选择已导入的数据表，查看样例中的空值、重复行和格式问题，并可统一字段取值。</p></div>
         <label class="quality-picker">质量检查数据表
-          <select v-model="qualityId" :disabled="!!cleanBusy">
+          <select v-model="qualityId" :disabled="!!cleanBusy || !!valueMappingBusy">
             <option value="">选择数据表</option>
             <option v-for="dataset in datasets" :key="dataset.id" :value="dataset.id">{{ dataset.name }} · {{ dataset.row_count }} 行</option>
           </select>
@@ -118,28 +118,28 @@
         <div class="clean-controls">
           <h3>选择清理规则</h3>
           <div class="rule-options">
-            <label><input v-model="cleanRules" type="checkbox" value="remove_incomplete_rows" :disabled="!!cleanBusy" @change="resetCleanPreview">删除含空值的行</label>
-            <label><input v-model="cleanRules" type="checkbox" value="remove_duplicate_rows" :disabled="!!cleanBusy" @change="resetCleanPreview">删除重复行（保留首条）</label>
-            <label><input v-model="cleanRules" type="checkbox" value="trim_whitespace" :disabled="!!cleanBusy" @change="resetCleanPreview">去除单元格首尾空格</label>
-            <label><input v-model="cleanRules" type="checkbox" value="normalize_missing_values" :disabled="!!cleanBusy" @change="resetCleanPreview">统一空值标记为空字符串</label>
+            <label><input v-model="cleanRules" type="checkbox" value="remove_incomplete_rows" :disabled="!!cleanBusy || !!valueMappingBusy" @change="resetCleanPreview">删除含空值的行</label>
+            <label><input v-model="cleanRules" type="checkbox" value="remove_duplicate_rows" :disabled="!!cleanBusy || !!valueMappingBusy" @change="resetCleanPreview">删除重复行（保留首条）</label>
+            <label><input v-model="cleanRules" type="checkbox" value="trim_whitespace" :disabled="!!cleanBusy || !!valueMappingBusy" @change="resetCleanPreview">去除单元格首尾空格</label>
+            <label><input v-model="cleanRules" type="checkbox" value="normalize_missing_values" :disabled="!!cleanBusy || !!valueMappingBusy" @change="resetCleanPreview">统一空值标记为空字符串</label>
           </div>
           <p class="hint">规则按去除空格、统一空值、删除含空值行、去重的顺序应用。日期与混合类型问题可在原始数据表中核对。</p>
           <div class="actions">
-            <button class="primary" :disabled="!qualityId || cleanBusy" @click="previewCleaned">{{ cleanBusy === 'preview' ? '正在生成预览…' : '预览清理结果' }}</button>
-            <a class="button secondary" :href="`/api/demo/join/datasets/${encodeURIComponent(quality.dataset.id)}/csv`" :download="`${quality.dataset.name}.csv`">下载原始 CSV</a>
+            <button class="primary" :disabled="!qualityId || cleanBusy || !!valueMappingBusy" @click="previewCleaned">{{ cleanBusy === 'preview' ? '正在生成预览…' : '预览清理结果' }}</button>
+            <a class="button secondary" :href="`/api/demo/join/datasets/${encodeURIComponent(quality.dataset.id)}/csv`" :download="`${quality.dataset.name}.csv`">下载当前 CSV</a>
             <router-link class="button secondary" :to="{ path: '/data-dictionary', query: { dataset: quality.dataset.id } }">编辑字段说明</router-link>
-            <button v-if="cleanedPreview" class="secondary" :disabled="cleanBusy" @click="downloadCleaned">{{ cleanBusy === 'download' ? '正在准备下载…' : '下载清理后 CSV' }}</button>
+            <button v-if="cleanedPreview" class="secondary" :disabled="!!cleanBusy || !!valueMappingBusy" @click="downloadCleaned">{{ cleanBusy === 'download' ? '正在准备下载…' : '下载清理后 CSV' }}</button>
           </div>
         </div>
 
         <div class="table-scroll quality-table">
           <div class="section-heading">
-            <div><h3>原始数据预览 · {{ quality.dataset.name }}</h3></div>
+            <div><h3>当前数据预览 · {{ quality.dataset.name }}</h3></div>
             <router-link class="button secondary" :to="{ path: '/data-dictionary', query: { dataset: quality.dataset.id } }">编辑字段说明</router-link>
           </div>
-          <p v-if="quality.truncated" class="hint">显示前 {{ quality.rows.length }} 行，共 {{ quality.row_count }} 行。原始 CSV 下载包含全部数据。</p>
+          <p v-if="quality.truncated" class="hint">显示前 {{ quality.rows.length }} 行，共 {{ quality.row_count }} 行。下载当前 CSV 可获取全部数据。</p>
           <table>
-            <thead><tr><th>数据行</th><th v-for="column in quality.columns" :key="column"><button class="column-header" :aria-label="`查看字段 ${column} 的数据画像`" :aria-pressed="profileField === column" @click="loadColumnProfile(column)">{{ column }}<span>查看画像</span></button></th></tr></thead>
+            <thead><tr><th>数据行</th><th v-for="column in quality.columns" :key="column"><button class="column-header" :disabled="!!valueMappingBusy" :aria-label="`查看字段 ${column} 的数据画像`" :aria-pressed="profileField === column" @click="loadColumnProfile(column)">{{ column }}<span>查看画像</span></button></th></tr></thead>
             <tbody><tr v-for="(row, index) in quality.rows" :key="index"><td>{{ index + 1 }}</td><td v-for="column in quality.columns" :key="column">{{ row[column] ?? '' }}</td></tr></tbody>
           </table>
         </div>
@@ -160,17 +160,46 @@
             </div>
             <div class="profile-columns">
               <div>
-                <h4>常见值</h4>
-                <ol v-if="columnProfile.common_values?.length" class="common-values">
-                  <li v-for="item in columnProfile.common_values" :key="`${item.value}:${item.count}`"><span>{{ item.value === '' ? '（空字符串）' : item.value }}</span><small>{{ item.count }} 次 · {{ formatPercent(item.rate) }}</small></li>
+                <h4>取值及出现次数</h4>
+                <ol v-if="valueMappingOptions.length" class="common-values">
+                  <li v-for="item in valueMappingOptions" :key="`${item.value}:${item.count}`">
+                    <label class="common-value-choice">
+                      <input v-model="valueMappingSources" type="checkbox" :value="String(item.value)" :disabled="!!valueMappingBusy" :aria-label="`选择原值 ${item.value === '' ? '空字符串' : item.value}`" @change="resetValueMappingPreview">
+                      <span>{{ item.value === '' ? '（空字符串）' : item.value }}</span>
+                    </label>
+                    <small>{{ item.count }} 次</small>
+                  </li>
                 </ol>
-                <p v-else class="hint">没有非空常见值。</p>
+                <p v-else class="hint">此字段没有可映射的值。</p>
               </div>
               <div v-if="columnProfile.distribution?.common_lengths?.length">
                 <h4>常见文本长度</h4>
                 <ul class="distribution-buckets">
                   <li v-for="item in columnProfile.distribution.common_lengths" :key="item.length"><span>{{ item.length }} 字符</span><small>{{ item.count }} 个</small></li>
                 </ul>
+              </div>
+            </div>
+            <div class="value-mapping-controls">
+              <h4>统一字段取值</h4>
+                <p class="hint">选择一个或多个原值，再输入统一后的值。应用后数据表、图表、筛选和下载都会使用新值。</p>
+              <label>统一后的值
+                <input v-model="valueMappingTarget" :disabled="!!valueMappingBusy" maxlength="500" placeholder="例如：北京" @input="resetValueMappingPreview">
+              </label>
+              <div class="actions">
+                <button class="secondary" :disabled="!canPreviewValueMapping || !!valueMappingBusy" @click="previewValueMapping">{{ valueMappingBusy === 'preview' ? '正在生成预览…' : '预览修改结果' }}</button>
+              </div>
+              <p v-if="valueMappingError" class="error" role="alert">{{ valueMappingError }}</p>
+              <p v-if="valueMappingMessage" class="hint" role="status">{{ valueMappingMessage }}</p>
+              <div v-if="valueMappingPreview" class="table-scroll mapping-preview">
+                <div class="section-heading">
+                  <div><h4>修改预览</h4><p>受影响行数：{{ valueMappingPreview.affected_rows }}</p></div>
+                  <button class="primary" :disabled="!valueMappingPreview.affected_rows || !!valueMappingBusy" @click="applyValueMapping">{{ valueMappingBusy === 'apply' ? '正在应用…' : '确认并应用' }}</button>
+                </div>
+                <table>
+                  <thead><tr><th>数据行</th><th>修改前 · {{ profileField }}</th><th>修改后 · {{ profileField }}</th></tr></thead>
+                  <tbody><tr v-for="row in valueMappingPreview.preview" :key="row.row_number"><td>{{ row.row_number }}</td><td>{{ row.before?.[profileField] ?? '' }}</td><td>{{ row.after?.[profileField] ?? '' }}</td></tr></tbody>
+                </table>
+                <p v-if="!valueMappingPreview.preview.length" class="hint">没有符合所选原值的记录。</p>
               </div>
             </div>
             <div class="actions profile-actions">
@@ -384,11 +413,19 @@ const profileField = ref('')
 const columnProfile = ref(null)
 const profileBusy = ref(false)
 const profileError = ref('')
+const valueMappingOptions = ref([])
+const valueMappingSources = ref([])
+const valueMappingTarget = ref('')
+const valueMappingPreview = ref(null)
+const valueMappingBusy = ref('')
+const valueMappingError = ref('')
+const valueMappingMessage = ref('')
 const chartFocusRequest = reactive({field: '', kind: '', version: 0})
 let qualityVersion = 0
 let queryPresetsVersion = 0
 let resultVersion = 0
 let columnProfileVersion = 0
+let valueMappingVersion = 0
 
 const queryOperatorOptions = [
   {value: 'eq', label: '等于'},
@@ -409,6 +446,9 @@ const queryConditionsValid = computed(() => queryConditions.value.length > 0 && 
   condition.field && condition.operator && (['empty', 'not_empty'].includes(condition.operator) || condition.value.trim())
 )))
 const queryExportUrl = computed(() => `/api/demo/join/datasets/${encodeURIComponent(qualityId.value)}/query-presets/${encodeURIComponent(selectedQueryPresetId.value)}/export.csv`)
+const canPreviewValueMapping = computed(() => Boolean(
+  qualityId.value && profileField.value && valueMappingSources.value.length && valueMappingTarget.value.trim() && !cleanBusy.value
+))
 const canAddKey = computed(() => keyPairs.value.every(pair => pair.left && pair.right))
 const canPreview = computed(() => Boolean(
   leftDataset.value && rightDataset.value && leftId.value !== rightId.value &&
@@ -485,8 +525,10 @@ async function loadDatasets() {
   try {
     const result = await requestJson('/api/demo/join/datasets')
     datasets.value = result.datasets || []
+    return true
   } catch (exception) {
     error.value = exception.message
+    return false
   }
 }
 
@@ -547,6 +589,7 @@ async function loadQuality() {
   quality.value = null
   profileField.value = ''
   columnProfile.value = null
+  resetValueMapping()
   profileError.value = ''
   profileBusy.value = false
   cleanedPreview.value = null
@@ -557,7 +600,7 @@ async function loadQuality() {
   qualityBusy.value = false
   if (!qualityId.value) {
     void loadQueryPresets()
-    return
+    return false
   }
   qualityBusy.value = true
   try {
@@ -565,29 +608,112 @@ async function loadQuality() {
     if (version === qualityVersion) {
       quality.value = result
       await loadQueryPresets()
+      return true
     }
+    return false
   } catch (exception) {
     if (version === qualityVersion) qualityError.value = exception.message
+    return false
   } finally {
     if (version === qualityVersion) qualityBusy.value = false
   }
 }
 
 async function loadColumnProfile(column) {
-  if (!qualityId.value) return
+  if (!qualityId.value) return false
   const version = ++columnProfileVersion
   const datasetId = qualityId.value
   profileField.value = column
   columnProfile.value = null
+  resetValueMapping()
   profileError.value = ''
   profileBusy.value = true
   try {
-    const result = await requestJson(`/api/demo/join/datasets/${encodeURIComponent(datasetId)}/columns/${encodeURIComponent(column)}/profile`)
-    if (version === columnProfileVersion && datasetId === qualityId.value) columnProfile.value = result
+    const profilePath = `/api/demo/join/datasets/${encodeURIComponent(datasetId)}/columns/${encodeURIComponent(column)}`
+    const [profile, values] = await Promise.all([
+      requestJson(`${profilePath}/profile`),
+      requestJson(`${profilePath}/values`),
+    ])
+    if (version === columnProfileVersion && datasetId === qualityId.value) {
+      columnProfile.value = profile
+      valueMappingOptions.value = values.values || []
+      return true
+    }
+    return false
   } catch (exception) {
     if (version === columnProfileVersion) profileError.value = exception.message
+    return false
   } finally {
     if (version === columnProfileVersion) profileBusy.value = false
+  }
+}
+
+function resetValueMappingPreview() {
+  valueMappingVersion++
+  valueMappingPreview.value = null
+  valueMappingError.value = ''
+  valueMappingMessage.value = ''
+}
+
+function resetValueMapping() {
+  valueMappingVersion++
+  valueMappingOptions.value = []
+  valueMappingSources.value = []
+  valueMappingTarget.value = ''
+  valueMappingPreview.value = null
+  valueMappingError.value = ''
+  valueMappingMessage.value = ''
+}
+
+async function previewValueMapping() {
+  if (!canPreviewValueMapping.value || valueMappingBusy.value) return
+  const version = ++valueMappingVersion
+  const datasetId = qualityId.value
+  const column = profileField.value
+  valueMappingBusy.value = 'preview'
+  valueMappingError.value = ''
+  valueMappingMessage.value = ''
+  try {
+    const result = await requestJson(`/api/demo/join/datasets/${encodeURIComponent(datasetId)}/value-mapping/preview`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({column, source_values: [...valueMappingSources.value], target_value: valueMappingTarget.value}),
+    })
+    if (version === valueMappingVersion && datasetId === qualityId.value && column === profileField.value) {
+      valueMappingPreview.value = result
+    }
+  } catch (exception) {
+    if (version === valueMappingVersion) valueMappingError.value = exception.message
+  } finally {
+    valueMappingBusy.value = ''
+  }
+}
+
+async function applyValueMapping() {
+  if (!valueMappingPreview.value?.affected_rows || !canPreviewValueMapping.value || valueMappingBusy.value) return
+  const datasetId = qualityId.value
+  const column = profileField.value
+  valueMappingBusy.value = 'apply'
+  valueMappingError.value = ''
+  valueMappingMessage.value = ''
+  try {
+    await requestJson(`/api/demo/join/datasets/${encodeURIComponent(datasetId)}/value-mapping/apply`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({column, source_values: [...valueMappingSources.value], target_value: valueMappingTarget.value}),
+    })
+    valueMappingPreview.value = null
+    valueMappingSources.value = []
+    const datasetsLoaded = await loadDatasets()
+    const qualityLoaded = datasetsLoaded && await loadQuality()
+    const profileLoaded = qualityLoaded && await loadColumnProfile(column)
+    if (!profileLoaded) {
+      qualityError.value = '映射已应用，但当前数据刷新失败，请重新选择数据表后核对结果。'
+      return
+    }
+    valueMappingMessage.value = '已统一字段取值。当前数据表、图表、筛选和下载将使用更新后的数据。'
+  } catch (exception) {
+    valueMappingError.value = exception.message
+  } finally {
+    valueMappingBusy.value = ''
   }
 }
 
@@ -1035,8 +1161,16 @@ button:disabled{opacity:.5;cursor:default}.secondary{background:transparent;bord
   padding:6px 0;
   border-bottom:1px solid #e2e7e8;
 }
+.common-value-choice{display:flex;align-items:center;gap:8px;min-width:0;font-weight:400}
+.common-value-choice input{flex:0 0 auto}
 .common-values li span{min-width:0;overflow-wrap:anywhere}
 .common-values small,.distribution-buckets small{flex-shrink:0;color:#65767b;font-size:12px}
+.value-mapping-controls{margin-top:18px;padding-top:14px;border-top:1px solid #d9e0e2}
+.value-mapping-controls h4{margin:0 0 6px;font-size:14px}
+.value-mapping-controls>label{display:grid;gap:7px;max-width:480px;margin-top:12px;font-size:13px;font-weight:600}
+.mapping-preview{max-height:330px;margin-top:14px;padding-top:12px;border-top:1px solid #d9e0e2}
+.mapping-preview .section-heading{align-items:center;margin-bottom:8px}
+.mapping-preview .section-heading h4{margin:0}
 .profile-actions{margin-top:14px}
 .profile-actions button{min-height:40px}
 .query-presets{border:1px solid #ccd4d6;border-radius:10px;padding:16px;margin:18px 0}.preset-controls{display:grid;grid-template-columns:minmax(180px,1fr) minmax(220px,2fr);gap:12px;margin:14px 0}.preset-controls label,.query-condition label{display:grid;gap:7px;font-size:13px;font-weight:600}.query-condition{display:grid;grid-template-columns:minmax(140px,1fr) minmax(140px,1fr) minmax(160px,1.5fr) auto;gap:10px;align-items:end;margin:12px 0}.query-value-placeholder{padding:10px;color:#65767b;font-size:13px}.filtered-table{max-height:460px}.filtered-table .section-heading{align-items:flex-start}.filtered-table .section-heading p{margin-bottom:0}
