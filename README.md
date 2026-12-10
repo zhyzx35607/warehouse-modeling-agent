@@ -63,6 +63,12 @@ python3 -m warehouse_demo --serve
 
 可先上传仓库示例 [`examples/pivot-explorer/sales.csv`](examples/pivot-explorer/sales.csv)。分类字段选 `Region`、数值字段选 `Sales` 并求和，柱状图应显示 `North` 为 440、`South` 为 380；分类字段改为 `Month` 后选择折线图，可查看 2025-01 的 380 和 2025-02 的 440。下载的 PNG 会保留所选字段名和图中数据，便于核对图片与原表。
 
+端到端冒烟会通过本地看板上传这份真实 CSV，在页面中生成上述柱状图和折线图、下载 PNG，并检查图片可打开且包含图表内容。需安装项目开发依赖、看板依赖及 Playwright Chromium，然后在仓库根目录运行：
+
+```bash
+python3 scripts/smoke_data_chart_export.py
+```
+
 ## 字段说明书
 
 首次使用时，在仓库根目录构建并启动本地看板：
