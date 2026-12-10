@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,7 @@ from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 CSV_PATH = ROOT / "examples" / "pivot-explorer" / "sales.csv"
+PLAYWRIGHT_SMOKE = ROOT / "dashboard" / "scripts" / "smoke-data-chart-export.mjs"
 
 
 def request_json(url: str, payload: dict | None = None) -> dict:
@@ -28,6 +30,16 @@ def request_json(url: str, payload: dict | None = None) -> dict:
     )
     with urlopen(request, timeout=5) as response:
         return json.loads(response.read().decode("utf-8"))
+
+
+def verify_downloaded_png(path: Path) -> tuple[int, int]:
+    image = path.read_bytes()
+    if len(image) < 24 or image[:8] != b"\x89PNG\r\n\x1a\n" or image[12:16] != b"IHDR":
+        raise AssertionError("图表下载结果不是有效的 PNG 文件")
+    width, height = struct.unpack(">II", image[16:24])
+    if width < 1 or height < 1:
+        raise AssertionError(f"PNG 图片尺寸无效：{width}x{height}")
+    return width, height
 
 
 def main() -> int:
@@ -75,7 +87,27 @@ def main() -> int:
                 actual = {key: chart[key] for key in ("categories", "values")}
                 if actual != result or chart.get("category_field") != category or chart.get("value_field") != "Sales":
                     raise AssertionError(f"{category}/Sales 图表数据不符合 CSV：{chart}")
-            print("图表冒烟通过：真实 sales.csv 已导入；Region/Sales 与 Month/Sales 汇总正确。")
+
+            png_path = Path(data_dir) / "sales-region-sales.png"
+            subprocess.run(
+                [
+                    "node",
+                    str(PLAYWRIGHT_SMOKE),
+                    base,
+                    str(dataset_id),
+                    str(png_path),
+                ],
+                cwd=ROOT / "dashboard",
+                check=True,
+                timeout=60,
+            )
+            width, height = verify_downloaded_png(png_path)
+            if (width, height) != (900, 520):
+                raise AssertionError(f"PNG 图片尺寸与画布不符：{width}x{height}")
+            print(
+                "图表冒烟通过：真实 sales.csv 已导入；Region/Sales 与 Month/Sales 汇总正确；"
+                f"浏览器生成并下载 PNG（{width}x{height}）。"
+            )
             return 0
         finally:
             server.terminate()
