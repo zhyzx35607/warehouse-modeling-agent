@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,7 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 CSV_PATH = ROOT / "examples" / "pivot-explorer" / "sales.csv"
+PLAYWRIGHT_SMOKE = ROOT / "dashboard" / "scripts" / "smoke-data-chart-export.mjs"
 
 
 def request_json(url: str, payload: dict | None = None) -> dict:
@@ -30,6 +32,16 @@ def request_json(url: str, payload: dict | None = None) -> dict:
     )
     with urlopen(request, timeout=5) as response:
         return json.loads(response.read().decode("utf-8"))
+
+
+def verify_downloaded_png(path: Path) -> tuple[int, int]:
+    image = path.read_bytes()
+    if len(image) < 24 or image[:8] != b"\x89PNG\r\n\x1a\n" or image[12:16] != b"IHDR":
+        raise AssertionError("图表下载结果不是有效的 PNG 文件")
+    width, height = struct.unpack(">II", image[16:24])
+    if width < 1 or height < 1:
+        raise AssertionError(f"PNG 图片尺寸无效：{width}x{height}")
+    return width, height
 
 
 def main() -> int:
