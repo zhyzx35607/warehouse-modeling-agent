@@ -22,6 +22,7 @@ from warehouse_modeling_agent.customer_segments import analyze_orders as analyze
 from warehouse_modeling_agent.customer_segments import export_csv as export_customer_segments
 from warehouse_modeling_agent.customer_segments import preview_csv as preview_customer_segments
 from warehouse_modeling_agent.sample_cleaning import analyze_csv as analyze_sample_csv, clean_csv
+from warehouse_modeling_agent.column_profile import profile_values
 from warehouse_modeling_agent.query_presets import (
     apply_preset,
     create_preset,
@@ -127,6 +128,16 @@ class Handler(SimpleHTTPRequestHandler):
                         'row_count': preview['row_count'],
                         'truncated': preview['row_count'] > 100,
                     })
+                if len(parts) == 4 and parts[1] == 'columns' and parts[3] == 'profile':
+                    source = join_workbench.get_dataset(studio.data_directory(ROOT), identifier)
+                    preview = clean_csv(source['csv_text'])
+                    column = parts[2]
+                    if column not in preview['columns']:
+                        return self.send_json({'detail': '字段不存在'}, 404)
+                    return self.send_json(profile_values(
+                        (row[column] for row in preview['rows']),
+                        column_name=column,
+                    ))
                 if len(parts) == 2 and parts[1] == 'csv':
                     metadata, content = join_workbench.dataset_csv(studio.data_directory(ROOT), identifier)
                     return self.send_bytes(

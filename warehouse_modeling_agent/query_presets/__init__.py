@@ -12,6 +12,7 @@ from typing import Any, Mapping, Sequence
 from uuid import uuid4
 
 from warehouse_modeling_agent.join_workbench.core import _read_csv
+from warehouse_modeling_agent.sample_cleaning import is_missing_value
 
 _IDENTIFIER = re.compile(r"^[a-f0-9]{32}$")
 _OPERATORS = {"eq", "ne", "contains", "gt", "gte", "lt", "lte", "empty", "not_empty"}
@@ -158,7 +159,7 @@ def _matches(row: Mapping[str, str], conditions: Sequence[Mapping[str, str]]) ->
         actual = row[field]
         expected = condition["value"]
         operator = condition["operator"]
-        is_empty = not actual.strip()
+        is_empty = is_missing_value(actual)
         if operator == "empty":
             matched = is_empty
         elif operator == "not_empty":

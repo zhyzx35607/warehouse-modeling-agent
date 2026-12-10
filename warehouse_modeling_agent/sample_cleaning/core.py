@@ -47,7 +47,7 @@ def _read_csv(csv_text: str) -> tuple[list[str], list[list[str]]]:
     return columns, rows
 
 
-def _is_missing(value: str) -> bool:
+def is_missing_value(value: str) -> bool:
     return value.strip().casefold() in _MISSING_MARKERS
 
 
@@ -74,7 +74,7 @@ def _analyze_rows(
 
     for column_index, column in enumerate(columns):
         values = [row[column_index] for row in rows]
-        missing_rows = [index for index, value in enumerate(values, start=1) if _is_missing(value)]
+        missing_rows = [index for index, value in enumerate(values, start=1) if is_missing_value(value)]
         missing_by_column.append({"column": column, "count": len(missing_rows), "rows": missing_rows[:5]})
 
         whitespace_rows = [
@@ -91,7 +91,7 @@ def _analyze_rows(
 
         present_values = [
             (index, value) for index, value in enumerate(values, start=1)
-            if not _is_missing(value)
+            if not is_missing_value(value)
         ]
         formats = Counter(_value_format(value) for _, value in present_values)
         if len(formats) > 1:
@@ -165,12 +165,12 @@ def clean_csv(csv_text: str, rules: Sequence[str] = ()) -> dict[str, Any]:
     if "normalize_missing_values" in selected:
         for row in rows:
             for index, value in enumerate(row):
-                if value and _is_missing(value):
+                if value and is_missing_value(value):
                     normalized_cells += 1
                     row[index] = ""
 
     if "remove_incomplete_rows" in selected:
-        kept_rows = [row for row in rows if not any(_is_missing(value) for value in row)]
+        kept_rows = [row for row in rows if not any(is_missing_value(value) for value in row)]
         removed_incomplete_rows = len(rows) - len(kept_rows)
         rows = kept_rows
 

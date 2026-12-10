@@ -49,6 +49,7 @@ const props = defineProps({
   datasetId: { type: [String, Number], default: '' },
   datasetName: { type: String, default: '' },
   columns: { type: Array, default: () => [] },
+  focusRequest: { type: Object, default: () => ({field: '', kind: '', version: 0}) },
 })
 
 const canvas = ref(null)
@@ -59,6 +60,8 @@ const chartType = ref('bar')
 const chartData = ref(null)
 const busy = ref(false)
 const error = ref('')
+const metadataReady = ref(false)
+const appliedFocusVersion = ref(0)
 let requestVersion = 0
 
 const availableColumns = computed(() => props.columns.map(column => typeof column === 'string'
@@ -71,6 +74,7 @@ const canvasHeight = 520
 
 watch(() => [props.datasetId, props.columns], async () => {
   const version = ++requestVersion
+  metadataReady.value = false
   chartData.value = null
   busy.value = false
   error.value = ''
@@ -88,7 +92,30 @@ watch(() => [props.datasetId, props.columns], async () => {
   if (version === requestVersion) {
     categoryField.value = availableColumns.value.find(column => !numericColumns.value.some(item => item.name === column.name))?.name || availableColumns.value[0]?.name || ''
     valueField.value = numericColumns.value[0]?.name || ''
+    metadataReady.value = true
   }
+}, { immediate: true })
+
+watch(() => [props.focusRequest?.version, metadataReady.value], ([version, ready]) => {
+  const request = props.focusRequest
+  if (!ready || !request?.field || version <= appliedFocusVersion.value) return
+  const focusedColumn = availableColumns.value.find(column => column.name === request.field)
+  if (!focusedColumn) return
+
+  const isNumeric = numericColumns.value.some(column => column.name === request.field)
+  if (isNumeric) {
+    valueField.value = request.field
+    if (categoryField.value === request.field) {
+      categoryField.value = availableColumns.value.find(column => column.name !== request.field && !numericColumns.value.some(item => item.name === column.name))?.name
+        || availableColumns.value.find(column => column.name !== request.field)?.name
+        || request.field
+    }
+  } else {
+    categoryField.value = request.field
+  }
+  chartData.value = null
+  error.value = ''
+  appliedFocusVersion.value = version
 }, { immediate: true })
 
 watch([chartData, chartType], async () => {

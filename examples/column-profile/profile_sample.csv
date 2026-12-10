@@ -1,0 +1,7 @@
+amount,channel,event_date,comment
+8.5,organic,2026-01-01,first visit
+12.5,paid,2026-01-02,returning
+32,organic,2026-01-03,clicked ad
+15,referral,2026-01-04,short
+,paid,2026-01-05,
+24,organic,2026-01-06,follow-up

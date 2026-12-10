@@ -60,3 +60,18 @@ def test_numeric_comparison_ignores_non_numeric_cells():
     )
 
     assert result["rows"] == [{"amount": "10"}]
+
+
+def test_empty_preset_uses_shared_missing_value_markers():
+    csv_text = 'comment\n""\nNA\nn/a\nNULL\nNone\n?\nready\n'
+    empty = apply_preset(
+        csv_text,
+        {"conditions": [{"field": "comment", "operator": "empty", "value": ""}]},
+    )
+    not_empty = apply_preset(
+        csv_text,
+        {"conditions": [{"field": "comment", "operator": "not_empty", "value": ""}]},
+    )
+
+    assert [row["comment"] for row in empty["rows"]] == ["", "NA", "n/a", "NULL", "None", "?"]
+    assert [row["comment"] for row in not_empty["rows"]] == ["ready"]

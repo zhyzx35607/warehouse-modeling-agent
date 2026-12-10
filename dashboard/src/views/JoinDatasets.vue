@@ -38,7 +38,7 @@
         </div>
 
         <div class="query-presets">
-          <div class="section-heading">
+          <div id="query-presets" class="section-heading">
             <div><h3>筛选方案</h3><p>按字段设置条件并保存为方案。方案按数据表分别保存，之后可重新应用并导出全部匹配记录。</p></div>
           </div>
           <p v-if="queryError" class="error" role="alert">{{ queryError }}</p>
@@ -139,16 +139,55 @@
           </div>
           <p v-if="quality.truncated" class="hint">显示前 {{ quality.rows.length }} 行，共 {{ quality.row_count }} 行。原始 CSV 下载包含全部数据。</p>
           <table>
-            <thead><tr><th>数据行</th><th v-for="column in quality.columns" :key="column">{{ column }}</th></tr></thead>
+            <thead><tr><th>数据行</th><th v-for="column in quality.columns" :key="column"><button class="column-header" :aria-label="`查看字段 ${column} 的数据画像`" :aria-pressed="profileField === column" @click="loadColumnProfile(column)">{{ column }}<span>查看画像</span></button></th></tr></thead>
             <tbody><tr v-for="(row, index) in quality.rows" :key="index"><td>{{ index + 1 }}</td><td v-for="column in quality.columns" :key="column">{{ row[column] ?? '' }}</td></tr></tbody>
           </table>
         </div>
 
+        <section v-if="profileField" class="column-profile" aria-live="polite" aria-labelledby="profile-title">
+          <div class="section-heading">
+            <div><h3 id="profile-title">字段画像 · {{ profileField }}</h3><p v-if="columnProfile">{{ profileKindLabel(columnProfile.kind) }}字段 · 基于 {{ columnProfile.row_count }} 行</p></div>
+            <span v-if="profileBusy" class="hint" role="status">正在计算字段画像…</span>
+          </div>
+          <p v-if="profileError" class="error" role="alert">{{ profileError }}</p>
+          <template v-if="columnProfile">
+            <div class="profile-summary">
+              <article><span>非空率</span><strong>{{ formatPercent(columnProfile.non_null_rate) }}</strong><small>{{ columnProfile.non_null_count }} 个非空 · {{ columnProfile.null_count }} 个空值</small></article>
+              <article><span>唯一值</span><strong>{{ columnProfile.unique_count }}</strong></article>
+              <article v-if="columnProfile.distribution?.min != null"><span>最小值</span><strong>{{ columnProfile.distribution.min }}</strong></article>
+              <article v-if="columnProfile.distribution?.max != null"><span>最大值</span><strong>{{ columnProfile.distribution.max }}</strong></article>
+              <article v-if="columnProfile.distribution?.average != null"><span>{{ columnProfile.distribution.type === 'text_length' ? '平均文本长度' : '平均值' }}</span><strong>{{ formatNumber(columnProfile.distribution.average) }}</strong></article>
+            </div>
+            <div class="profile-columns">
+              <div>
+                <h4>常见值</h4>
+                <ol v-if="columnProfile.common_values?.length" class="common-values">
+                  <li v-for="item in columnProfile.common_values" :key="`${item.value}:${item.count}`"><span>{{ item.value === '' ? '（空字符串）' : item.value }}</span><small>{{ item.count }} 次 · {{ formatPercent(item.rate) }}</small></li>
+                </ol>
+                <p v-else class="hint">没有非空常见值。</p>
+              </div>
+              <div v-if="columnProfile.distribution?.common_lengths?.length">
+                <h4>常见文本长度</h4>
+                <ul class="distribution-buckets">
+                  <li v-for="item in columnProfile.distribution.common_lengths" :key="item.length"><span>{{ item.length }} 字符</span><small>{{ item.count }} 个</small></li>
+                </ul>
+              </div>
+            </div>
+            <div class="actions profile-actions">
+              <button class="secondary" @click="focusQueryField(columnProfile)">在筛选中使用此字段</button>
+              <button class="secondary" @click="focusChartField(columnProfile)">在图表中使用此字段</button>
+            </div>
+          </template>
+        </section>
+
+        <div id="data-chart">
         <DataChartPanel
           :dataset-id="quality.dataset.id"
           :dataset-name="quality.dataset.name"
           :columns="quality.columns"
+          :focus-request="chartFocusRequest"
         />
+        </div>
 
         <div v-if="cleanedPreview" class="table-scroll quality-table cleaned-table">
           <div class="section-heading"><div><h3>清理结果预览 · {{ cleanedPreview.row_count }} 行</h3><p>以下数据仅用于当前预览和下载，原始数据仍保留。</p></div></div>
@@ -341,9 +380,15 @@ const queryError = ref('')
 const cleanRules = ref([])
 const cleanedPreview = ref(null)
 const cleanBusy = ref('')
+const profileField = ref('')
+const columnProfile = ref(null)
+const profileBusy = ref(false)
+const profileError = ref('')
+const chartFocusRequest = reactive({field: '', kind: '', version: 0})
 let qualityVersion = 0
 let queryPresetsVersion = 0
 let resultVersion = 0
+let columnProfileVersion = 0
 
 const queryOperatorOptions = [
   {value: 'eq', label: '等于'},
@@ -495,7 +540,15 @@ async function uploadFiles(event) {
 
 async function loadQuality() {
   const version = ++qualityVersion
+  columnProfileVersion++
+  chartFocusRequest.field = ''
+  chartFocusRequest.kind = ''
+  chartFocusRequest.version++
   quality.value = null
+  profileField.value = ''
+  columnProfile.value = null
+  profileError.value = ''
+  profileBusy.value = false
   cleanedPreview.value = null
   cleanRules.value = []
   qualityError.value = ''
@@ -518,6 +571,58 @@ async function loadQuality() {
   } finally {
     if (version === qualityVersion) qualityBusy.value = false
   }
+}
+
+async function loadColumnProfile(column) {
+  if (!qualityId.value) return
+  const version = ++columnProfileVersion
+  const datasetId = qualityId.value
+  profileField.value = column
+  columnProfile.value = null
+  profileError.value = ''
+  profileBusy.value = true
+  try {
+    const result = await requestJson(`/api/demo/join/datasets/${encodeURIComponent(datasetId)}/columns/${encodeURIComponent(column)}/profile`)
+    if (version === columnProfileVersion && datasetId === qualityId.value) columnProfile.value = result
+  } catch (exception) {
+    if (version === columnProfileVersion) profileError.value = exception.message
+  } finally {
+    if (version === columnProfileVersion) profileBusy.value = false
+  }
+}
+
+function focusQueryField(profile) {
+  const commonValue = profile.common_values?.[0]?.value
+  const hasCommonValue = commonValue != null
+  selectedQueryPresetId.value = ''
+  queryPresetName.value = `${profile.column} 字段筛选`
+  queryConditions.value = [{
+    field: profile.column,
+    operator: hasCommonValue ? 'eq' : 'not_empty',
+    value: hasCommonValue ? String(commonValue) : '',
+  }]
+  queryResult.value = null
+  queryError.value = ''
+  document.getElementById('query-presets')?.scrollIntoView({behavior: 'smooth', block: 'start'})
+}
+
+function focusChartField(profile) {
+  chartFocusRequest.field = profile.column
+  chartFocusRequest.kind = profile.kind
+  chartFocusRequest.version++
+  document.getElementById('data-chart')?.scrollIntoView({behavior: 'smooth', block: 'start'})
+}
+
+function formatPercent(value) {
+  return `${(Number(value || 0) * 100).toFixed(1)}%`
+}
+
+function formatNumber(value) {
+  return new Intl.NumberFormat('zh-CN', {maximumFractionDigits: 2}).format(Number(value))
+}
+
+function profileKindLabel(kind) {
+  return ({numeric: '数值', date: '日期', boolean: '布尔值', text: '文本', empty: '空值'})[kind] || '未知类型'
 }
 
 async function loadQueryPresets(preferredPresetId = '') {
@@ -888,8 +993,54 @@ button:disabled{opacity:.5;cursor:default}.secondary{background:transparent;bord
 .executed-sql{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--color-bg-elevated,#f7fafb);padding:12px;border-radius:8px}
 .save-controls,.actions{display:flex;align-items:end;gap:12px;flex-wrap:wrap}.save-controls label{min-width:min(360px,100%);flex:1}.saved-result{margin-top:20px;padding-top:14px;border-top:1px solid #ccd4d6}.saved-result p{color:#546374}.actions{align-items:center}
 .quality-picker{display:grid;gap:7px;min-width:min(300px,100%);font-size:13px;font-weight:600}.quality-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:18px 0}.quality-summary article{border:1px solid #a6b4b8;border-radius:10px;padding:14px}.quality-summary span{display:block;color:#65767b;font-size:13px}.quality-summary strong{display:block;font-size:24px;margin-top:5px;font-variant-numeric:tabular-nums}.quality-details{display:grid;grid-template-columns:1fr 1fr;gap:20px;padding:12px 0;border-top:1px solid #ccd4d6}.quality-details h3,.clean-controls h3,.quality-table h3{margin:8px 0}.quality-details ul{padding-left:20px;margin:8px 0}.quality-details li{margin:6px 0;line-height:1.5}.quality-note,.clean-stats{line-height:1.6;color:#546374}.rule-options{display:flex;flex-wrap:wrap;gap:10px 20px;margin:14px 0 18px}.rule-options label{display:flex;align-items:center;gap:7px;font-size:14px}.quality-table{max-height:460px;border-top:1px solid #ccd4d6;padding-top:12px}.quality-table table{min-width:max-content}.quality-table thead{position:sticky;top:0;background:var(--color-bg-elevated,#f7fafb)}.cleaned-table{margin-top:22px}.cleaned-table .section-heading{align-items:flex-start}
+.quality-table thead .column-header{display:grid;gap:3px;width:100%;padding:4px 2px;border:0;border-radius:6px;background:transparent;color:inherit;text-align:left;white-space:normal;font-weight:600}.quality-table thead .column-header span{color:var(--color-accent,#087f8c);font-size:11px;font-weight:400}.quality-table thead .column-header:hover{background:rgba(8,127,140,.08)}.quality-table thead .column-header:focus-visible{outline:2px solid var(--color-accent,#087f8c);outline-offset:2px}.quality-table thead .column-header[aria-pressed="true"]{background:rgba(8,127,140,.12)}
+.column-profile{
+  margin:14px 0 20px;
+  padding:16px;
+  border:1px solid #ccd4d6;
+  border-radius:10px;
+  background:var(--color-bg-elevated,#f7fafb);
+}
+.column-profile .section-heading{margin-bottom:14px}
+.column-profile .section-heading h3{margin:0}
+.profile-summary{
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(130px,1fr));
+  gap:9px;
+}
+.profile-summary article{
+  display:grid;
+  align-content:start;
+  gap:4px;
+  min-width:0;
+  padding:10px 12px;
+  border:1px solid #d9e0e2;
+  border-radius:8px;
+  background:var(--color-bg,#fff);
+}
+.profile-summary span,.profile-summary small{color:#65767b;font-size:12px;line-height:1.5}
+.profile-summary strong{font-size:17px;line-height:1.4;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.profile-columns{
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:16px;
+  margin-top:15px;
+}
+.profile-columns h4{margin:0 0 7px;font-size:13px}
+.common-values,.distribution-buckets{display:grid;gap:5px;margin:0;padding:0;list-style:none}
+.common-values li,.distribution-buckets li{
+  display:flex;
+  justify-content:space-between;
+  gap:12px;
+  padding:6px 0;
+  border-bottom:1px solid #e2e7e8;
+}
+.common-values li span{min-width:0;overflow-wrap:anywhere}
+.common-values small,.distribution-buckets small{flex-shrink:0;color:#65767b;font-size:12px}
+.profile-actions{margin-top:14px}
+.profile-actions button{min-height:40px}
 .query-presets{border:1px solid #ccd4d6;border-radius:10px;padding:16px;margin:18px 0}.preset-controls{display:grid;grid-template-columns:minmax(180px,1fr) minmax(220px,2fr);gap:12px;margin:14px 0}.preset-controls label,.query-condition label{display:grid;gap:7px;font-size:13px;font-weight:600}.query-condition{display:grid;grid-template-columns:minmax(140px,1fr) minmax(140px,1fr) minmax(160px,1.5fr) auto;gap:10px;align-items:end;margin:12px 0}.query-value-placeholder{padding:10px;color:#65767b;font-size:13px}.filtered-table{max-height:460px}.filtered-table .section-heading{align-items:flex-start}.filtered-table .section-heading p{margin-bottom:0}
 @media(max-width:760px){.join-page{padding:0 15px 48px}.panel{padding:15px}.section-heading{align-items:flex-start;flex-direction:column}.selection-grid,.summary-grid,.example-columns{grid-template-columns:1fr 1fr}.key-row{grid-template-columns:1fr 1fr}.equals{display:none}}
 @media(max-width:760px){.quality-summary{grid-template-columns:1fr 1fr}.quality-details{grid-template-columns:1fr}}
-@media(max-width:520px){.selection-grid,.summary-grid,.example-columns,.key-row,.quality-summary,.preset-controls,.query-condition{grid-template-columns:1fr}.file-picker input{max-width:100%}}
+@media(max-width:520px){.selection-grid,.summary-grid,.example-columns,.key-row,.quality-summary,.preset-controls,.query-condition,.profile-columns{grid-template-columns:1fr}.file-picker input{max-width:100%}.column-profile{padding:12px}.profile-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>
