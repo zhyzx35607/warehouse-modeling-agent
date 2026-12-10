@@ -36,11 +36,12 @@
 
 “执行 SQL 并查看结果”会从已保存的两份 CSV 在内存 SQLite 中建表，运行服务端按当前关联配置生成的 SQL，只允许查询，并显示实际行数和最多 100 行结果。下载的 SQL 可在其他 SQLite 执行环境运行：表名取上传 CSV 文件名并去掉 `.csv` 后缀，例如 `customers.csv` 对应 `"customers"`、`orders.csv` 对应 `"orders"`；需先将相同 CSV 导入这些同名表并保留原字段名。SQL 会保留连接方式、关联字段和勾选的输出列，输出别名与下载 CSV 的表头一致。运行 `python3 scripts/smoke_join_preview.py` 会经网页入口导入示例 CSV、预览并实际执行生成的 SQL，核对执行结果与完整 CSV；同时检查导出 SQL 在只读 SQLite 数据库中的完整结果。
 
-定向检查命令如下。网页冒烟会检查或按需构建看板，通过 HTTP 打开关联页面并上传两份合成 CSV，运行单键和复合键的左连接与内连接，再把执行结果和完整 CSV 对账；它不访问外部服务。单元测试和敏感数据回归测试使用项目的开发及 Live 依赖环境。Linux 或 macOS 可在项目虚拟环境中运行以下命令安装依赖，Windows 安装步骤见“配置 Live”：
+定向检查命令如下。网页冒烟会检查或按需构建看板，通过 HTTP 打开关联页面并上传两份合成 CSV，运行单键和复合键的左连接与内连接，再把执行结果和完整 CSV 对账；它不访问外部服务。单元测试和敏感数据回归测试使用项目的开发及 Live 依赖环境。Linux 或 macOS 可将虚拟环境放在临时目录并运行以下命令安装依赖，Windows 安装步骤见“配置 Live”：
 
 ```bash
-python3 -m venv .venv
-. .venv/bin/activate
+export TMPDIR="${TMPDIR:-/tmp}"
+python3 -m venv "$TMPDIR/venv"
+. "$TMPDIR/venv/bin/activate"
 python -m pip install -r requirements.txt
 python3 scripts/smoke_join_preview.py
 python3 -m pytest tests/test_join_preview.py tests/test_join_workbench.py -q
@@ -51,10 +52,18 @@ python3 -m pytest tests/test_sensitive_samples.py tests/test_sensitive_api_outpu
 
 ## 从数据表生成图表并下载 PNG
 
-在仓库根目录构建并启动看板，需要 Python 3.11+ 和 Node.js 20+：
+首次运行时，在仓库根目录安装 Python 依赖并构建看板；需要 Python 3.11+ 和 Node.js 20+。虚拟环境和 Playwright 浏览器均放在临时目录中：
 
 ```bash
+export TMPDIR="${TMPDIR:-/tmp}"
+python3 -m venv "$TMPDIR/venv"
+. "$TMPDIR/venv/bin/activate"
+python -m pip install -e '.[dev]'
 npm --prefix dashboard ci
+(
+  cd dashboard
+  PLAYWRIGHT_BROWSERS_PATH="$TMPDIR/playwright" npx playwright install chromium
+)
 npm --prefix dashboard run build
 python3 -m warehouse_demo --serve
 ```
@@ -245,9 +254,10 @@ python -m warehouse_demo --serve
 ## 配置 Live
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\python -m pip install -e .\vendor\cli-anything-dolphinscheduler
-.\.venv\Scripts\python -m pip install -e ".[live,dev]"
+$venvPath = Join-Path $env:TEMP "venv"
+python -m venv $venvPath
+& "$venvPath\Scripts\python.exe" -m pip install -e .\vendor\cli-anything-dolphinscheduler
+& "$venvPath\Scripts\python.exe" -m pip install -e ".[live,dev]"
 Copy-Item .env.example .env
 ```
 
@@ -256,7 +266,7 @@ Copy-Item .env.example .env
 支持 OpenAI 兼容端点（`custom` / `openai` / `deepseek`）和 Ollama；后者另装 `pip install -e ".[ollama]"`。模型提供商、模型名、上下文和输出上限须与实际服务一致。embedding 使用独立的 `LLM_EMBEDDING_API_BASE` / `LLM_EMBEDDING_API_KEY`，未配置时明确跳过语义补充；它不会误用聊天服务的地址。
 
 ```powershell
-.\.venv\Scripts\python run.py
+& "$venvPath\Scripts\python.exe" run.py
 ```
 
 Live 工作台位于 `/live`，原有任务监控、人工澄清、审批、设计方案、报告、资产目录和指标库页面均保留。数据库变更和部署流程需要用户自行连接外部服务；本次验证均基于本地合成数据，未连接外部生产数据库或调度服务。
