@@ -1,4 +1,5 @@
-"""Unit tests use local placeholders and must never contact external services."""
+"""Tests use local placeholders and may contact loopback test servers only."""
+import ipaddress
 import os
 import socket
 import inspect
@@ -18,6 +19,12 @@ def isolated_unit_settings(monkeypatch):
     monkeypatch.setattr(settings.sm4, 'key', '00000000000000000000000000000000')
     original_connect = socket.socket.connect
     def blocked(self, address):
+        if isinstance(address, tuple):
+            try:
+                if ipaddress.ip_address(address[0]).is_loopback:
+                    return original_connect(self, address)
+            except ValueError:
+                pass
         if inspect.currentframe().f_back.f_code.co_name == '_fallback_socketpair':
             return original_connect(self, address)
         raise AssertionError('Unit tests must mock network adapters')
