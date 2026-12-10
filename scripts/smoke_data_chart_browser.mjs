@@ -10,9 +10,11 @@ const [baseUrl, datasetId, downloadDirectory] = process.argv.slice(2)
 assert.ok(baseUrl && datasetId && downloadDirectory, '用法：node scripts/smoke_data_chart_browser.mjs <看板地址> <数据表编号> <下载目录>')
 await mkdir(downloadDirectory, { recursive: true })
 
-const browser = await chromium.launch({ headless: true })
+const browser = await chromium.launch({ headless: true, timeout: 30000 })
 try {
   const page = await browser.newPage({ acceptDownloads: true })
+  page.setDefaultTimeout(15000)
+  page.setDefaultNavigationTimeout(30000)
   page.on('pageerror', error => console.error(`页面脚本错误：${error.message}`))
   page.on('console', message => {
     if (message.type() === 'error') console.error(`页面控制台错误：${message.text()}`)

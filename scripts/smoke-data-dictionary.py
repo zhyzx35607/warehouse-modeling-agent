@@ -8,9 +8,8 @@ import os
 from pathlib import Path
 import shutil
 import socket
-import sys
 import subprocess
-import socket
+import sys
 import tempfile
 import time
 from urllib.error import HTTPError, URLError
@@ -71,27 +70,44 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix=".data-dictionary-smoke-", dir=ROOT) as data_directory:
         os.environ["WAREHOUSE_STUDIO_DATA"] = data_directory
         server_process = None
+        port = _available_port()
+        base = f"http://127.0.0.1:{port}"
+        server_command = [
+            sys.executable,
+            "-m",
+            "warehouse_demo",
+            "--serve",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+        ]
 
-        try:
-            port = _available_port()
+        def start_server() -> None:
+            nonlocal server_process
             server_process = subprocess.Popen(
-                [
-                    sys.executable,
-                    "-m",
-                    "warehouse_demo",
-                    "--serve",
-                    "--host",
-                    "127.0.0.1",
-                    "--port",
-                    str(port),
-                ],
+                server_command,
                 cwd=ROOT,
                 env=os.environ.copy(),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.STDOUT,
             )
-            base = f"http://127.0.0.1:{port}"
             _wait_for_server(server_process, base)
+
+        def stop_server() -> None:
+            nonlocal server_process
+            if server_process is None:
+                return
+            server_process.terminate()
+            try:
+                server_process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                server_process.kill()
+                server_process.wait(timeout=5)
+            server_process = None
+
+        try:
+            start_server()
 
             def call(path: str, payload: dict | None = None) -> tuple[bytes, object]:
                 body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
@@ -115,7 +131,7 @@ def main() -> None:
             bundles = list(assets.glob("*.js"))
             assert bundles, "请先运行 npm --prefix dashboard run build"
             bundle = "\n".join(path.read_text(encoding="utf-8") for path in bundles)
-            assert "/api/demo/data-dictionary/" in bundle and "数据字典" in bundle
+            assert "/api/demo/data-dictionary/" in bundle and "字段说明书" in bundle
             assert "编辑字段说明" in bundle, "数据表预览缺少字段说明入口"
             assert "编辑字段说明" in bundle and "/data-dictionary" in bundle
 
@@ -165,13 +181,7 @@ def main() -> None:
             assert markdown_headers.get_content_type() == "text/markdown"
             assert "| 实付金额（分） | amount_cents | 整数 | 1 | 25.0% | 1250、2450、800 | 订单实际支付金额，单位为分。 |" in markdown
         finally:
-            if server_process is not None:
-                server_process.terminate()
-                try:
-                    server_process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    server_process.kill()
-                    server_process.wait(timeout=5)
+            stop_server()
             if previous_data_directory is None:
                 os.environ.pop("WAREHOUSE_STUDIO_DATA", None)
             else:

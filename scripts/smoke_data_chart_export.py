@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import signal
 import socket
 import subprocess
 import sys
@@ -18,6 +19,8 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 CSV_PATH = ROOT / "examples" / "pivot-explorer" / "sales.csv"
+SERVER_START_TIMEOUT_SECONDS = 15
+BROWSER_SMOKE_TIMEOUT_SECONDS = 90
 
 
 def request_json(url: str, payload: dict | None = None) -> dict:
@@ -29,6 +32,37 @@ def request_json(url: str, payload: dict | None = None) -> dict:
     )
     with urlopen(request, timeout=5) as response:
         return json.loads(response.read().decode("utf-8"))
+
+
+def wait_for_server(process: subprocess.Popen, base: str) -> None:
+    deadline = time.monotonic() + SERVER_START_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError("看板服务意外退出")
+        try:
+            remaining = deadline - time.monotonic()
+            with urlopen(f"{base}/health", timeout=min(1.0, remaining)):
+                return
+        except (URLError, TimeoutError):
+            time.sleep(min(0.1, max(0.0, deadline - time.monotonic())))
+    raise RuntimeError(f"看板服务未能在 {SERVER_START_TIMEOUT_SECONDS} 秒内启动")
+
+
+def run_browser_smoke(command: list[str]) -> None:
+    process = subprocess.Popen(command, cwd=ROOT, start_new_session=True)
+    try:
+        process.communicate(timeout=BROWSER_SMOKE_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired as error:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.communicate()
+        raise TimeoutError(
+            f"图表浏览器冒烟超过 {BROWSER_SMOKE_TIMEOUT_SECONDS} 秒"
+        ) from error
+    if process.returncode:
+        raise subprocess.CalledProcessError(process.returncode, command)
 
 
 def main() -> int:
@@ -50,16 +84,7 @@ def main() -> int:
         )
         base = f"http://127.0.0.1:{port}"
         try:
-            for _ in range(50):
-                if server.poll() is not None:
-                    raise RuntimeError("看板服务意外退出")
-                try:
-                    request_json(f"{base}/health")
-                    break
-                except (URLError, TimeoutError):
-                    time.sleep(0.1)
-            else:
-                raise RuntimeError("看板服务未能启动")
+            wait_for_server(server, base)
 
             imported = request_json(
                 f"{base}/api/demo/join/datasets",
@@ -68,7 +93,7 @@ def main() -> int:
             dataset_id = imported["dataset"]["id"]
             categories = ("Region", "Month")
             download_dir = Path(data_dir) / "downloads"
-            subprocess.run(
+            run_browser_smoke(
                 [
                     "node",
                     str(ROOT / "scripts" / "smoke_data_chart_browser.mjs"),
@@ -76,8 +101,6 @@ def main() -> int:
                     dataset_id,
                     str(download_dir),
                 ],
-                cwd=ROOT,
-                check=True,
             )
             for category in categories:
                 image_path = download_dir / f"sales_csv_{category}_Sales.png"

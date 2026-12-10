@@ -52,7 +52,6 @@ jobs:
       - run: python3 ../scripts/smoke_dbt_scaffold.py
       - run: python3 ../scripts/smoke-retention-cohorts.py
       - run: python3 ../scripts/smoke_conversion_funnels.py
-      - run: npx playwright install --with-deps chromium
       - run: python3 ../scripts/smoke_data_chart_export.py
   docker:
     runs-on: ubuntu-latest
