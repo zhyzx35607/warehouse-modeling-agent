@@ -126,7 +126,7 @@
           <p class="hint">规则按去除空格、统一空值、删除含空值行、去重的顺序应用。日期与混合类型问题可在原始数据表中核对。</p>
           <div class="actions">
             <button class="primary" :disabled="!qualityId || cleanBusy || !!valueMappingBusy || !!columnOperationBusy" @click="previewCleaned">{{ cleanBusy === 'preview' ? '正在生成预览…' : '预览清理结果' }}</button>
-            <a class="button secondary" :href="`/api/demo/join/datasets/${encodeURIComponent(quality.dataset.id)}/csv`" :download="`${quality.dataset.name}.csv`">下载当前 CSV</a>
+            <a class="button secondary" :href="`/api/demo/join/datasets/${encodeURIComponent(quality.dataset.id)}/csv`" :download="quality.dataset.name">下载当前 CSV</a>
             <router-link class="button secondary" :to="{ path: '/data-dictionary', query: { dataset: quality.dataset.id } }">编辑字段说明</router-link>
             <button v-if="cleanedPreview" class="secondary" :disabled="!!cleanBusy || !!valueMappingBusy || !!columnOperationBusy" @click="downloadCleaned">{{ cleanBusy === 'download' ? '正在准备下载…' : '下载清理后 CSV' }}</button>
           </div>
@@ -453,7 +453,7 @@
         <div v-if="savedDataset" class="saved-result" role="status">
           <p><strong>{{ savedDataset.name }}</strong> · {{ savedDataset.row_count }} 行 · {{ savedDataset.columns.length }} 列</p>
           <div class="actions">
-            <a class="button secondary" :href="`/api/demo/join/datasets/${encodeURIComponent(savedDataset.id)}/csv`" :download="`${savedDataset.name}.csv`">下载合并 CSV</a>
+            <a class="button secondary" :href="`/api/demo/join/datasets/${encodeURIComponent(savedDataset.id)}/csv`" :download="savedDataset.name">下载合并 CSV</a>
             <button class="primary" @click="openModeling">在建模工作台中打开</button>
           </div>
         </div>

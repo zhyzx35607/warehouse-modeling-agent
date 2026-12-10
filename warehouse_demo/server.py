@@ -7,7 +7,7 @@ import json
 import re
 import sqlite3
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 import uuid
 from zipfile import ZIP_DEFLATED, ZipFile
 from .pipeline import run
@@ -58,7 +58,18 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Cache-Control', 'no-store')
         if filename:
-            self.send_header('Content-Disposition', f'attachment; filename="{filename}"')
+            try:
+                filename.encode('ascii')
+            except UnicodeEncodeError:
+                fallback = re.sub(r'[^A-Za-z0-9._-]', '_', filename) or 'download'
+                encoded_filename = quote(filename, safe='')
+                disposition = (
+                    f"attachment; filename*=UTF-8''{encoded_filename}; "
+                    f'filename="{fallback}"'
+                )
+            else:
+                disposition = f'attachment; filename="{filename}"'
+            self.send_header('Content-Disposition', disposition)
         self.end_headers()
         self.wfile.write(data)
 

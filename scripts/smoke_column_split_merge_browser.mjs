@@ -80,7 +80,7 @@ try {
     ['1', '棉麻，M，蓝', '棉麻', 'M', '蓝', '林', '小雨', '上海', 'A1'],
     ['2', '羊毛，L', '羊毛', 'L', '', '林', '', '北京', 'A2'],
     ['3', '灯芯绒，均码，藏青，修身', '灯芯绒', '均码', '藏青，修身', '张', '三', '杭州', 'A3'],
-    ['4', '', '', '', '', '李', '雷', '', '南京', 'A4'],
+    ['4', '', '', '', '', '李', '雷', '', 'A4'],
   ])
 
   await operationPreview.getByRole('button', { name: '确认并应用到数据表' }).click()
@@ -94,8 +94,8 @@ try {
   await page.getByRole('button', { name: '查看字段 姓 的数据画像' }).click()
   await profile.getByRole('heading', { name: '字段画像 · 姓' }).waitFor()
   await operations.getByLabel('字段操作').selectOption('merge')
-  await operations.getByLabel('名').check()
-  await operations.getByLabel('姓').check()
+  await operations.getByRole('checkbox', { name: '名', exact: true }).check()
+  await operations.getByRole('checkbox', { name: '姓', exact: true }).check()
   const mergeOrder = operations.locator('.merge-column-order ol[aria-label="拼接字段顺序"] li span')
   assert.deepEqual(await mergeOrder.allTextContents(), ['名', '姓'])
   await operations.getByRole('button', { name: '将字段 名 下移' }).click()
@@ -113,7 +113,7 @@ try {
     ['1', '棉麻，M，蓝', '棉麻', 'M', '蓝', '林', '林 小雨', '小雨', '上海', 'A1'],
     ['2', '羊毛，L', '羊毛', 'L', '', '林', '林', '', '北京', 'A2'],
     ['3', '灯芯绒，均码，藏青，修身', '灯芯绒', '均码', '藏青，修身', '张', '张 三', '三', '杭州', 'A3'],
-    ['4', '', '', '', '', '李', '李 雷', '雷', '', '南京', 'A4'],
+    ['4', '', '', '', '', '李', '李 雷', '雷', '', 'A4'],
   ])
 
   await operationPreview.getByRole('button', { name: '确认并应用到数据表' }).click()
@@ -141,7 +141,7 @@ try {
     [
       '规格,材质,尺码,规格其他,姓,姓名,名,城市,编号',
       '棉麻，M，蓝,棉麻,M,蓝,林,林 小雨,小雨,上海,A1',
-      '羊毛，L,羊毛,L,,林,林,北京,A2',
+      '羊毛，L,羊毛,L,,林,林,,北京,A2',
       '灯芯绒，均码，藏青，修身,灯芯绒,均码,藏青，修身,张,张 三,三,杭州,A3',
       ',,,,李,李 雷,雷,,A4',
     ].join('\n'),
