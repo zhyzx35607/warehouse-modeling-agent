@@ -59,9 +59,9 @@ npm --prefix dashboard run build
 python3 -m warehouse_demo --serve
 ```
 
-打开 `http://127.0.0.1:8000/join-datasets`，在“业务数据表”中上传 UTF-8 CSV，再从导航进入“数据透视与图表”（`/pivot-explorer`）。选择已导入的数据表、分类字段和数值字段，运行后即可在当前页面查看柱状图或折线图，并点击“下载 PNG”保存图片。图表使用完整导入数据，按所选分类汇总数值字段；切换字段或图表类型后可重新生成并下载，便于放入报告。
+打开 `http://127.0.0.1:8000/join-datasets`，在“业务数据表”中上传 UTF-8 CSV，再从导航进入“数据透视与图表”（`/pivot-explorer`）。选择已导入的数据表后，页面会在透视表设置区上方显示图表面板；选择分类字段、数值字段和柱状图或折线图，点击“生成图表”即可在面板中预览，再点击“下载 PNG”保存图片。图表使用整张导入表，按分类汇总数值字段并保持类别在原表中的首次出现顺序；字段值变化后重新生成即可更新预览和下载内容。
 
-可先上传仓库示例 [`examples/pivot-explorer/sales.csv`](examples/pivot-explorer/sales.csv)。分类字段选 `Region`、数值字段选 `Sales` 并求和，柱状图应显示 `North` 为 440、`South` 为 380；分类字段改为 `Month` 后选择折线图，可查看 2025-01 的 380 和 2025-02 的 440。下载的 PNG 会保留所选字段名和图中数据，便于核对图片与原表。
+可先上传仓库示例 [`examples/pivot-explorer/sales.csv`](examples/pivot-explorer/sales.csv)。分类字段选 `Region`、数值字段选 `Sales`，生成柱状图后应显示 `North` 为 440、`South` 为 380；分类字段改为 `Month` 并选择折线图，可查看 2025-01 的 380 和 2025-02 的 440。PNG 文件名包含数据表名和所选字段，图片标题也会标出字段名，便于核对图片与原表。
 
 端到端冒烟会通过本地看板上传这份真实 CSV，在页面中生成上述柱状图和折线图、下载 PNG，并检查图片可打开且包含图表内容。需安装项目开发依赖、看板依赖及 Playwright Chromium，然后在仓库根目录运行：
 
