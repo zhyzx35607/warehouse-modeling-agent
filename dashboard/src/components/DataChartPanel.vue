@@ -7,7 +7,7 @@
       </div>
     </div>
 
-    <div v-if="datasetId && availableColumns.length && numericColumns.length" class="chart-controls">
+    <div v-if="datasetId && metadataReady && availableColumns.length && numericColumns.length" class="chart-controls">
       <label>分类字段
         <select v-model="categoryField" @change="clearChart">
           <option v-for="column in availableColumns" :key="column.name" :value="column.name">{{ column.name }}</option>
@@ -29,7 +29,9 @@
         <button class="secondary" :disabled="!chartData || busy" @click="downloadPng">下载 PNG</button>
       </div>
     </div>
-    <p v-else-if="datasetId" class="chart-hint">这张数据表没有可绘制的数值字段。</p>
+    <p v-else-if="datasetId && !metadataReady" class="chart-hint" role="status">正在读取字段类型…</p>
+    <p v-else-if="datasetId && !availableColumns.length" class="chart-hint">这张数据表没有可用字段，暂时无法生成图表。</p>
+    <p v-else-if="datasetId" class="chart-hint">未检测到可绘制的数值字段，无法生成图表。请检查导入的字段类型；文本和日期字段不能作为数值字段。</p>
     <p v-else class="chart-hint">请先选择或保存一张数据表。</p>
 
     <p v-if="error" class="chart-error" role="alert">{{ error }}</p>
@@ -38,6 +40,20 @@
       <div class="chart-scroll">
         <canvas ref="canvas" :width="canvasWidth" :height="canvasHeight" role="img" :aria-label="`${chartType === 'bar' ? '柱状图' : '折线图'}：${chartData.value_field} 按 ${chartData.category_field} 汇总`"></canvas>
       </div>
+      <details class="chart-data" open>
+        <summary>查看汇总数据（{{ chartData.categories.length }} 行）</summary>
+        <div class="chart-table-scroll">
+          <table>
+            <thead><tr><th>{{ chartData.category_field }}</th><th>{{ chartData.value_field }} 合计</th></tr></thead>
+            <tbody>
+              <tr v-for="(category, index) in chartData.categories" :key="`${category}-${index}`">
+                <th scope="row">{{ category }}</th>
+                <td>{{ formatNumber(chartData.values[index]) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </details>
     </div>
   </section>
 </template>
@@ -236,6 +252,10 @@ function drawChart() {
   })
 }
 
+function formatNumber(value) {
+  return new Intl.NumberFormat('zh-CN', {maximumFractionDigits: 6}).format(value)
+}
+
 function downloadPng() {
   const data = chartData.value
   const element = canvas.value
@@ -267,6 +287,6 @@ function safeFilename(value) {
 .chart-controls{display:grid;grid-template-columns:repeat(3,minmax(150px,1fr)) auto;align-items:end;gap:12px;margin-top:20px}
 label{display:grid;gap:6px;font-size:13px;font-weight:600}select{width:100%;box-sizing:border-box;padding:10px;border:1px solid var(--color-border,#b7c5c9);border-radius:8px;background:var(--color-bg,#fff);color:inherit;font:inherit;font-weight:400;min-width:0}
 button{border:0;border-radius:8px;padding:10px 15px;background:var(--color-accent,#087f8c);color:#fff;font:inherit;font-weight:600;cursor:pointer;white-space:nowrap}button:disabled{opacity:.5;cursor:default}.primary{background:var(--color-accent,#087f8c);color:#fff}.secondary{background:transparent;border:1px solid var(--color-border,#aab9bd);color:var(--color-accent,#087f8c)}
-.chart-actions{display:flex;gap:8px}.chart-result{margin-top:22px}.chart-summary{margin-bottom:8px}.chart-scroll{overflow-x:auto;border:1px solid var(--color-border,#e0e5e6);border-radius:8px}canvas{display:block;max-width:none}.chart-hint{margin-top:16px}.chart-error{color:#c33;margin:14px 0}
+.chart-actions{display:flex;gap:8px}.chart-result{margin-top:22px}.chart-summary{margin-bottom:8px}.chart-scroll{overflow-x:auto;border:1px solid var(--color-border,#e0e5e6);border-radius:8px}canvas{display:block;max-width:none}.chart-data{margin-top:14px}.chart-data summary{cursor:pointer;color:var(--color-accent,#087f8c);font-size:14px;font-weight:600}.chart-table-scroll{max-height:300px;overflow:auto;margin-top:10px;border:1px solid var(--color-border,#e0e5e6);border-radius:8px}.chart-data table{width:100%;border-collapse:collapse;font-size:13px}.chart-data th,.chart-data td{padding:8px 12px;text-align:left;border-bottom:1px solid var(--color-border,#e6ebed)}.chart-data td{text-align:right;font-variant-numeric:tabular-nums}.chart-hint{margin-top:16px}.chart-error{color:#c33;margin:14px 0}
 @media(max-width:900px){.chart-controls{grid-template-columns:repeat(2,minmax(140px,1fr))}.chart-actions{grid-column:1/-1}}@media(max-width:560px){.chart-panel{padding:16px}.chart-heading{align-items:flex-start;flex-direction:column}.chart-controls{grid-template-columns:1fr}.chart-actions{grid-column:auto;flex-wrap:wrap}}
 </style>

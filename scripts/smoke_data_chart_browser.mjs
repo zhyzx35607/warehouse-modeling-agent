@@ -65,6 +65,12 @@ try {
     await canvas.waitFor()
     assert.equal(await canvas.getAttribute('aria-label'), `${chart.type === 'bar' ? '柱状图' : '折线图'}：Sales 按 ${chart.category} 汇总`)
     assert.equal(await page.locator('.chart-summary').innerText(), `${chart.category} × Sales · 2 个分类`)
+    assert.deepEqual(
+      await chartPanel.locator('.chart-data tbody tr').evaluateAll(rows =>
+        rows.map(row => [...row.querySelectorAll('th, td')].map(cell => cell.innerText.trim())),
+      ),
+      chart.categories.map((category, index) => [category, String(chart.values[index])]),
+    )
 
     const [download] = await Promise.all([
       page.waitForEvent('download'),
