@@ -67,4 +67,4 @@ jobs:
       - run: docker compose up --build --wait
       - run: curl --fail --silent http://localhost:18080/studio
       - if: always()
-        run: docker compose down --remove-orphans
+        run: docker compose down --remove-orphans -v

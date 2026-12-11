@@ -24,8 +24,12 @@ def test_real_sales_csv_counts_aggregates_blank_group_and_download_rows():
 
     sums = summarize_csv(csv_text, "地区", "销售额", "sum")
     averages = summarize_csv(csv_text, "地区", "销售额", "avg")
+    maximums = summarize_csv(csv_text, "地区", "销售额", "max")
+    minimums = summarize_csv(csv_text, "地区", "销售额", "min")
     assert [row["stat_value"] for row in sums["rows"]] == [300, 350, 120, 200]
     assert [row["stat_value"] for row in averages["rows"]] == [100, 175, 60, 100]
+    assert [row["stat_value"] for row in maximums["rows"]] == [120, 200, 70, 110]
+    assert [row["stat_value"] for row in minimums["rows"]] == [80, 150, 50, 90]
 
     downloaded = list(csv.DictReader(io.StringIO(export_csv(csv_text, "地区", "销售额", "sum"))))
     assert [(row["地区"], row["求和（销售额）"], row["记录数"]) for row in downloaded] == [

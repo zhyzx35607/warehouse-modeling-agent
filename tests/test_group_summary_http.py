@@ -57,12 +57,16 @@ def test_uploaded_sales_csv_summarizes_and_downloads_over_http(group_summary_api
     counts = summarize("count")
     sums = summarize("sum")
     averages = summarize("avg")
+    maximums = summarize("max")
+    minimums = summarize("min")
     assert counts["record_count"] == 9
     assert [(row["group_value"], row["stat_value"]) for row in counts["rows"]] == [
         ("华东", 3), ("华南", 2), (None, 2), ("华北", 2),
     ]
     assert [row["stat_value"] for row in sums["rows"]] == [300, 350, 120, 200]
     assert [row["stat_value"] for row in averages["rows"]] == [100, 175, 60, 100]
+    assert [row["stat_value"] for row in maximums["rows"]] == [120, 200, 70, 110]
+    assert [row["stat_value"] for row in minimums["rows"]] == [80, 150, 50, 90]
 
     downloaded, headers = post_json(group_summary_api, "/api/demo/group-summary/export.csv", {
         "dataset_id": dataset_id,

@@ -307,6 +307,12 @@
         />
         </div>
 
+        <GroupSummaryPanel
+          :dataset-id="quality.dataset.id"
+          :dataset-name="quality.dataset.name"
+          :columns="summaryColumns"
+        />
+
         <div v-if="cleanedPreview" class="table-scroll quality-table cleaned-table">
           <div class="section-heading"><div><h3>清理结果预览 · {{ cleanedPreview.row_count }} 行</h3><p>以下数据仅用于当前预览和下载，原始数据仍保留。</p></div></div>
           <p class="clean-stats">删除不完整行 {{ cleanedPreview.removed_incomplete_rows }} 行 · 删除重复行 {{ cleanedPreview.removed_duplicate_rows }} 行 · 修剪空格 {{ cleanedPreview.trimmed_cells }} 个 · 规范空值 {{ cleanedPreview.normalized_missing_cells }} 个</p>
@@ -466,6 +472,7 @@
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import DataChartPanel from '../components/DataChartPanel.vue'
+import GroupSummaryPanel from '../components/GroupSummaryPanel.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -486,6 +493,7 @@ const selectedOutputFields = ref([])
 const exportMessage = ref('')
 const qualityId = ref('')
 const quality = ref(null)
+const qualityColumnMetadata = ref([])
 const qualityBusy = ref(false)
 const qualityError = ref('')
 const queryPresets = ref([])
@@ -549,6 +557,9 @@ const queryConditionsValid = computed(() => queryConditions.value.length > 0 && 
   condition.field && condition.operator && (['empty', 'not_empty'].includes(condition.operator) || condition.value.trim())
 )))
 const queryExportUrl = computed(() => `/api/demo/join/datasets/${encodeURIComponent(qualityId.value)}/query-presets/${encodeURIComponent(selectedQueryPresetId.value)}/export.csv`)
+const summaryColumns = computed(() => qualityColumnMetadata.value.length
+  ? qualityColumnMetadata.value
+  : quality.value?.columns || [])
 const canPreviewValueMapping = computed(() => Boolean(
   qualityId.value && profileField.value && valueMappingSources.value.length && valueMappingTarget.value.trim() && !cleanBusy.value
 ))
@@ -709,6 +720,7 @@ async function loadQuality() {
   chartFocusRequest.kind = ''
   chartFocusRequest.version++
   quality.value = null
+  qualityColumnMetadata.value = []
   profileField.value = ''
   columnProfile.value = null
   resetValueMapping()
@@ -731,6 +743,12 @@ async function loadQuality() {
       quality.value = result
       splitSourceColumn.value = result.columns[0] || ''
       splitNewColumns.value = splitColumnDefaults(splitColumnCount.value)
+      try {
+        const metadata = await requestJson(`/api/demo/pivot/datasets/${encodeURIComponent(qualityId.value)}/columns`)
+        if (version === qualityVersion) qualityColumnMetadata.value = metadata.columns || []
+      } catch {
+        // 字段名称仍可用于数量汇总，元数据接口不可用时保留此能力。
+      }
       await loadQueryPresets()
       return true
     }
