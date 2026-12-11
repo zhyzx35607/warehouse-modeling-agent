@@ -53,6 +53,14 @@ def test_applying_preset_rejects_unknown_fields_and_invalid_conditions():
         )
 
 
+def test_applying_preset_rejects_unknown_field_when_dataset_has_no_rows():
+    with pytest.raises(ValueError, match="不存在字段"):
+        apply_preset(
+            "name\n",
+            {"conditions": [{"field": "amount", "operator": "eq", "value": "20"}]},
+        )
+
+
 def test_numeric_comparison_ignores_non_numeric_cells():
     result = apply_preset(
         "amount\nnot-a-number\n2\n10\n",

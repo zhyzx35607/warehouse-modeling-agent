@@ -6,6 +6,29 @@
 
 ![v0.2 实际 CSV 导入、历史运行与六阶段执行轨迹](docs/screenshots/v02-lab.jpg)
 
+## 快速开始
+
+本地数据实验室无需外部数据库或模型服务即可运行。需要 Python 3.11+、Node.js 20+，并将依赖装在临时虚拟环境中：
+
+```bash
+export TMPDIR="${TMPDIR:-/tmp}"
+python3 -m venv "$TMPDIR/venv"
+. "$TMPDIR/venv/bin/activate"
+python -m pip install -e vendor/cli-anything-dolphinscheduler
+python -m pip install -e '.[live,dev]'
+npm --prefix dashboard ci
+npm --prefix dashboard run build
+python3 -m warehouse_demo --serve
+```
+
+打开 <http://127.0.0.1:8000/join-datasets>，上传 UTF-8 CSV 即可预览真实记录、筛选、分析和导出。若只想运行离线演示，可直接执行 `python3 -m warehouse_demo`。
+
+常用的筛选方案操作位于数据表预览的“筛选方案”区域：设置条件后保存命名方案，刷新或重新打开数据集后应用方案；方案也支持重命名和删除，筛选结果可继续预览并下载完整 CSV。对应的真实 CSV 冒烟验证命令为：
+
+```bash
+python3 scripts/smoke_query_presets.py
+```
+
 ## v0.2 可操作的完整链路
 
 | 功能 | 实际行为 |

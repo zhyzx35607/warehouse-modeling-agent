@@ -25,6 +25,7 @@ jobs:
       - run: python -m warehouse_backend.scd2_compiler.verify --scenario late-arrival --scenario duplicate-batch --scenario null-change --scenario tombstone --require-idempotence
       - run: python -m pytest tests -q
       - run: python -m pytest tests/test_group_summary.py -q
+      - run: python scripts/smoke_query_presets.py
   dashboard:
     runs-on: ubuntu-latest
     defaults:

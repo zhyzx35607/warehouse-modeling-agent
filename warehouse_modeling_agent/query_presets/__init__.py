@@ -154,8 +154,6 @@ def delete_preset(data_directory: str | Path, dataset_id: str, preset_id: str) -
 def _matches(row: Mapping[str, str], conditions: Sequence[Mapping[str, str]]) -> bool:
     for condition in conditions:
         field = condition["field"]
-        if field not in row:
-            raise ValueError(f"数据表中不存在字段：{field}")
         actual = row[field]
         expected = condition["value"]
         operator = condition["operator"]
@@ -196,6 +194,9 @@ def apply_preset(
         raise ValueError("筛选方案格式无效")
     columns, rows = _read_csv(csv_text, "Dataset")
     conditions = _normalize_conditions(preset.get("conditions", []))
+    for condition in conditions:
+        if condition["field"] not in columns:
+            raise ValueError(f"数据表中不存在字段：{condition['field']}")
     filtered_rows = [row for row in rows if _matches(row, conditions)]
     output = StringIO(newline="")
     writer = csv.DictWriter(output, fieldnames=columns, lineterminator="\n")
