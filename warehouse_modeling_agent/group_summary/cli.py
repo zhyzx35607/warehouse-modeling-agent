@@ -20,7 +20,7 @@ class ChineseHelpFormatter(argparse.HelpFormatter):
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="读取 CSV，按字段分组汇总数量或数值，并输出 JSON 或汇总 CSV。",
+        description="读取 CSV，按字段分组统计记录数或数值，并输出 JSON 或汇总 CSV。",
         epilog=(
             "示例：python -m warehouse_modeling_agent.group_summary examples/group-summary/sales.csv "
             "--group 地区 --value 销售额 --aggregation 求和 --output 汇总.csv"
@@ -58,13 +58,13 @@ def _parser() -> argparse.ArgumentParser:
         choices=("count", "数量", "sum", "求和", "avg", "average", "平均值", "max", "最大值", "min", "最小值"),
         default="count",
         metavar="方式",
-        help="聚合方式支持 count（数量）、sum（求和）、avg（平均值）、max（最大值）、min（最小值）",
+        help="聚合方式：数量、求和、平均值、最大值或最小值，也支持 count、sum、avg、max、min",
     )
     parser.add_argument(
         "--format",
         choices=("csv", "json"),
         default="csv",
-        help="输出格式，默认输出汇总 CSV",
+        help="输出格式：csv（汇总文件）或 json（结构化文本），默认输出汇总 CSV",
     )
     parser.add_argument(
         "--output",

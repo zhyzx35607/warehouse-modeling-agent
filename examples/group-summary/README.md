@@ -14,3 +14,24 @@
 选择 `件数` 作为统计字段时，四组的求和分别为 5、7、4、2。选择“数量”聚合可以直接统计每组记录数，无需统计字段。选择 `渠道` 进行求和或平均值时，页面应提示统计字段必须是数字，且不会生成误导性的结果。
 
 汇总结果支持表格或柱状图查看，并可下载带有 `地区` 和统计值列的 CSV，下载文件可在表格软件中继续核对。
+
+也可以从仓库根目录运行命令行汇总。以下命令会把结果写入标准输出，默认输出 CSV：
+
+```bash
+python3 -m warehouse_modeling_agent.group_summary examples/group-summary/sales.csv \
+  --group 地区 --value 销售额 --aggregation 求和
+python3 -m warehouse_modeling_agent.group_summary examples/group-summary/sales.csv \
+  --group 地区 --aggregation 数量
+```
+
+第一条命令的结果如下，空值分组在 CSV 中以空字段保存：
+
+```csv
+地区,求和（销售额）,记录数
+华东,300,3
+华南,350,2
+,120,2
+华北,200,2
+```
+
+执行 `python3 -m warehouse_modeling_agent.group_summary --help` 可查看中文参数说明。命令行与看板使用同一套汇总逻辑，支持多个分组字段及数量、求和、平均值、最大值和最小值聚合。
