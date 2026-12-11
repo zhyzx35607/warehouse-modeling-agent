@@ -73,6 +73,7 @@ def _call(
     path: str,
     payload: dict | None = None,
     method: str | None = None,
+    expected_status: int = 200,
 ) -> tuple[bytes, object]:
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
     request = Request(
@@ -87,7 +88,7 @@ def _call(
         response = error
     with response:
         response_body = response.read()
-        assert response.code == 200, (path, response.code, response_body[:500])
+        assert response.code == expected_status, (path, response.code, response_body[:500])
         return response_body, response.headers
 
 
@@ -119,6 +120,12 @@ def main() -> None:
             dataset_id = uploaded["id"]
             dataset_path = f"/api/demo/join/datasets/{dataset_id}"
             presets_path = f"{dataset_path}/query-presets"
+            other_uploaded = _json(base, "/api/demo/join/datasets", {
+                "name": "other-orders.csv",
+                "csv_text": source_csv,
+            })["dataset"]
+            other_presets_path = f"/api/demo/join/datasets/{other_uploaded['id']}/query-presets"
+            assert other_uploaded["id"] != dataset_id
             created = _json(base, presets_path, {
                 "name": "已付款订单",
                 "conditions": [{
@@ -139,6 +146,19 @@ def main() -> None:
             assert persisted_dataset["csv_text"] == source_csv
             presets = _json(base, presets_path)["presets"]
             assert presets == [created]
+            assert _json(base, other_presets_path)["presets"] == []
+
+            other_preset_path = f"{other_presets_path}/{created['id']}"
+            _call(base, f"{other_preset_path}/apply", {}, expected_status=404)
+            _call(base, f"{other_preset_path}/export.csv", expected_status=404)
+            _call(
+                base,
+                f"{other_preset_path}/rename",
+                {"name": "越界重命名"},
+                expected_status=404,
+            )
+            _call(base, other_preset_path, method="DELETE", expected_status=404)
+            assert _json(base, presets_path)["presets"] == [created]
 
             applied = _json(base, f"{presets_path}/{created['id']}/apply", {"limit": 100})
             expected_columns = list(source_rows[0])
@@ -163,7 +183,11 @@ def main() -> None:
         finally:
             _stop_app(process)
 
-    print("通过：真实订单 CSV 上传、筛选方案重载与应用、预览行和导出 CSV 一致，并验证重命名与删除。")
+    print(
+        "通过：真实订单 CSV 共核对 "
+        f"{len(source_rows)} 行，已付款预览与导出均为 {len(expected_rows)} 行；"
+        "服务重启后方案仍可读取并应用，重命名、删除及第二数据集隔离均通过。"
+    )
 
 
 if __name__ == "__main__":
