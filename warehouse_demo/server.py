@@ -42,6 +42,10 @@ from warehouse_modeling_agent.query_presets import (
     rename_preset,
 )
 from warehouse_modeling_agent.data_chart_export import build_chart_data
+from warehouse_modeling_agent.group_summary import (
+    export_csv as export_group_summary_csv,
+    summarize_csv,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 DBT_SCAFFOLD_MAX_REQUEST_BYTES = MAX_SOURCE_BYTES * 2 + 65536
@@ -291,6 +295,7 @@ class Handler(SimpleHTTPRequestHandler):
             data_dictionary_request = path.startswith('/api/demo/data-dictionary/')
             dbt_scaffold_request = path.startswith('/api/demo/dbt-scaffold/')
             pivot_explorer_request = path.startswith('/api/demo/pivot/')
+            group_summary_request = path.startswith('/api/demo/group-summary/')
             revenue_drivers = path.startswith('/api/demo/revenue-drivers/')
             inventory_analysis = path == '/api/demo/inventory-planner/analyze'
             customer_segments = path.startswith('/api/demo/customer-segments/')
@@ -302,7 +307,7 @@ class Handler(SimpleHTTPRequestHandler):
                 studio.MAX_REQUEST
                 if version_two or inventory_analysis or customer_segments or conversion_funnels or cohort_analysis or retention_analysis or revenue_analysis
                 else MAX_SOURCE_BYTES * 2 + 65536 if path == '/api/demo/join/datasets'
-                else 65536 if join_workbench_request or pivot_explorer_request or data_dictionary_request
+                else 65536 if join_workbench_request or pivot_explorer_request or group_summary_request or data_dictionary_request
                 else DBT_SCAFFOLD_MAX_REQUEST_BYTES if dbt_scaffold_request
                 else MAX_SOURCE_BYTES * 2 if path == '/api/demo/import' else 4096
             )
@@ -605,6 +610,40 @@ class Handler(SimpleHTTPRequestHandler):
                 if path == '/api/demo/pivot/views':
                     return self.send_json({'view': pivot_explorer.save_view(studio.data_directory(ROOT), payload)})
                 return self.send_json({'detail': 'Unknown pivot route'}, 404)
+            if group_summary_request:
+                allowed = {'dataset_id', 'group_field', 'stat_field', 'aggregation'}
+                if set(payload) - allowed or not {'dataset_id', 'group_field', 'aggregation'} <= set(payload):
+                    raise ValueError('请提供数据表、分组字段和聚合方式')
+                dataset_id = payload['dataset_id']
+                group_field = payload['group_field']
+                stat_field = payload.get('stat_field')
+                aggregation = payload['aggregation']
+                if not isinstance(dataset_id, str) or not isinstance(group_field, str):
+                    raise ValueError('数据表编号和分组字段必须是文本')
+                if stat_field is not None and not isinstance(stat_field, str):
+                    raise ValueError('统计字段必须是文本')
+                data_directory = studio.data_directory(ROOT)
+                dataset = join_workbench.get_dataset(data_directory, dataset_id)
+                if path == '/api/demo/group-summary/query':
+                    return self.send_json(summarize_csv(
+                        dataset['csv_text'],
+                        [group_field],
+                        stat_field=stat_field,
+                        aggregation=aggregation,
+                    ))
+                if path == '/api/demo/group-summary/export.csv':
+                    content = export_group_summary_csv(
+                        dataset['csv_text'],
+                        [group_field],
+                        stat_field=stat_field,
+                        aggregation=aggregation,
+                    )
+                    return self.send_bytes(
+                        content.encode('utf-8-sig'),
+                        'text/csv; charset=utf-8',
+                        filename='分组汇总.csv',
+                    )
+                return self.send_json({'detail': 'Unknown group summary route'}, 404)
             if revenue_drivers:
                 csv_text = payload.get('csv')
                 if not isinstance(csv_text, str) or len(csv_text.encode('utf-8')) > MAX_SOURCE_BYTES:

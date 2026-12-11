@@ -33,6 +33,8 @@
 
     <DataChartPanel v-if="datasetId && columns.length" :dataset-id="datasetId" :dataset-name="selectedDataset?.name || '数据表'" :columns="columns" />
 
+    <GroupSummaryPanel v-if="datasetId && columns.length" :dataset-id="datasetId" :dataset-name="selectedDataset?.name || '数据表'" :columns="columns" />
+
     <section v-if="datasetId && columns.length" class="panel setup-panel" aria-label="透视字段设置">
       <div class="section-heading">
         <div><h2>构建数据透视表</h2><p>选择行字段、可选列字段和数值字段。</p></div>
@@ -174,6 +176,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import DataChartPanel from '../components/DataChartPanel.vue'
+import GroupSummaryPanel from '../components/GroupSummaryPanel.vue'
 
 const route = useRoute()
 const router = useRouter()

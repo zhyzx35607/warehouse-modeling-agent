@@ -5,6 +5,9 @@ description = "AI-powered data warehouse modeling agent"
 requires-python = ">=3.11"
 dependencies = ["duckdb>=1.1.0,<3", "openpyxl>=3.1.0,<4"]
 
+[project.scripts]
+warehouse-group-summary = "warehouse_modeling_agent.group_summary.cli:main"
+
 [project.optional-dependencies]
 live = [
     "langgraph>=0.2.0",
