@@ -1,48 +1,48 @@
-# Pivot Explorer walkthrough
+# 数据透视表示例
 
-This small synthetic dataset has eight sales rows for two months, two regions, and two channels. The walkthrough uploads it through the dashboard's existing saved-dataset flow, then uses that saved dataset in Pivot Explorer.
+示例文件 [`sales.csv`](sales.csv) 包含 8 条合成销售记录，覆盖两个月、两个地区和两种渠道。按下面步骤导入真实 CSV，生成交叉汇总表并下载结果。
 
-## Run the dashboard
+## 启动看板并导入数据
 
-From the repository root, build the dashboard:
-
-```sh
-cd dashboard
-npm ci
-NODE_OPTIONS=--max-old-space-size=1024 npm run build
-cd ..
-```
-
-Start the local dashboard server:
+在仓库根目录构建看板并启动本地服务：
 
 ```sh
+npm --prefix dashboard ci
+npm --prefix dashboard run build
 python3 -m warehouse_demo --serve --host 127.0.0.1 --port 8000
 ```
 
-Open `http://127.0.0.1:8000/join-datasets`. Under **Upload CSV datasets**, choose `examples/pivot-explorer/sales.csv` from this repository. The upload saves it in the same dataset list used by the other dashboard tools.
+打开 <http://127.0.0.1:8000/join-datasets>，在 CSV 上传区域选择本目录中的 `sales.csv`。导入后，从导航打开 <http://127.0.0.1:8000/pivot-explorer>，并在“数据表”中选择 `sales.csv`。
 
-## Build, save, reload, and export a pivot
+## 生成交叉汇总表并下载
 
-1. Open `http://127.0.0.1:8000/pivot-explorer` and choose `sales.csv` in **Dataset**.
-2. Set **Rows** to `Region`, **Columns** to `Month`, **Measure** to `Sales`, and **Aggregation** to **Sum**.
-3. Under **Filters**, choose **Add filter**, then set **Field** to `Channel`, **Condition** to **is**, and **Value** to `Online`. Select **Run pivot**.
-4. Confirm the displayed table has North totals of 120 for 2025-01 and 150 for 2025-02 (row total 270), South totals of 80 and 90 (row total 170), and a grand total of 440.
-5. Enter `Online sales by region and month` under **View name** and select **Save view**. The saved view belongs to `sales.csv`.
-6. Reload the page in the browser. The saved view is restored from the URL and the filtered pivot is recalculated against the selected saved dataset. The filter should still read `Channel is Online` and the displayed grand total should remain 440.
-7. Select **Download CSV** above the displayed table. The downloaded CSV contains the filtered result and totals.
+在“构建数据透视表”中依次设置：
 
-The fixture contains only invented values and no customer or personal data.
+1. “行字段”选择 `Region`。
+2. “列字段”选择 `Month`。
+3. “数值字段”选择 `Sales`。
+4. “汇总方式”选择“求和”，点击“运行透视”。
 
-## Run the end-to-end HTTP smoke check
+结果表按地区和月份交叉展示销售额，最右侧为各地区的行总计，最下方为各月份的列总计和交叉汇总总计。示例数据的结果应为：
 
-After building the dashboard as above, run this from the repository root in another terminal. It starts the real offline HTTP server on a temporary local port, uploads the fixture through the saved-dataset API used by **Join datasets**, then verifies the filtered query, saved-view reload, and exported CSV:
+| 地区 | 2025-01 | 2025-02 | 行总计 |
+|---|---:|---:|---:|
+| North | 200 | 240 | 440 |
+| South | 180 | 200 | 380 |
+| 列总计 | 380 | 440 | 820 |
+
+选择“平均值”可计算各交叉单元格的平均销售额；选择“计数”可统计记录数，无需选择数值字段。若不需要横向拆分，将“列字段”设为“不按列分组”。设置筛选条件后，点击“运行透视”即可查看筛选后的汇总结果。点击结果表上方的“下载 CSV”会下载当前结果，包含行、列及交叉汇总总计。
+
+## 运行端到端冒烟检查
+
+先完成上方的看板构建。在仓库根目录运行以下命令，脚本会启动本地 HTTP 服务，通过页面上传示例数据，生成 `Region × Month` 销售额交叉汇总表，并核对总计和实际下载的 CSV：
 
 ```sh
 python3 scripts/smoke-pivot-explorer.py
 ```
 
-Expected output:
+成功时输出：
 
 ```text
-PASS: saved sales dataset selection, filtered pivot, dataset-linked save/reload, and CSV export
+透视表冒烟通过：真实入口已导入 sales.csv，完成字段选择、交叉汇总、总计核对和 CSV 下载。
 ```

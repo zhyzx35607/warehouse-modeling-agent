@@ -56,6 +56,7 @@ jobs:
       - run: python3 ../scripts/smoke-retention-cohorts.py
       - run: python3 ../scripts/smoke_conversion_funnels.py
       - run: python3 ../scripts/smoke_data_chart_export.py
+      - run: python3 ../scripts/smoke-pivot-explorer.py
       - run: python3 ../scripts/smoke_column_profile.py
       - run: python3 ../scripts/smoke_column_split_merge.py
   docker:

@@ -17,7 +17,7 @@ python3 -m venv "$TMPDIR/venv"
 python -m pip install -e vendor/cli-anything-dolphinscheduler
 python -m pip install -e '.[live,dev]'
 npm --prefix dashboard ci
-npm --prefix dashboard run build
+NODE_OPTIONS=--max-old-space-size=1024 npm --prefix dashboard run build
 python3 -m warehouse_demo --serve
 ```
 
@@ -122,21 +122,24 @@ python3 -m warehouse_demo --serve
 
 ```bash
 export TMPDIR="${TMPDIR:-/tmp}"
+export PLAYWRIGHT_BROWSERS_PATH="$TMPDIR/playwright"
 python3 -m venv "$TMPDIR/venv"
 . "$TMPDIR/venv/bin/activate"
 python -m pip install -e '.[dev]'
 npm --prefix dashboard ci
 (
   cd dashboard
-  PLAYWRIGHT_BROWSERS_PATH="$TMPDIR/playwright" npx playwright install chromium
+  npx playwright install chromium
 )
-npm --prefix dashboard run build
+NODE_OPTIONS=--max-old-space-size=1024 npm --prefix dashboard run build
 python3 -m warehouse_demo --serve
 ```
 
 打开 `http://127.0.0.1:8000/join-datasets`，在“业务数据表”中上传 UTF-8 CSV，再从导航进入“数据透视与图表”（`/pivot-explorer`）。选择已导入的数据表后，页面会在透视表设置区上方显示图表面板；选择分类字段、数值字段和柱状图或折线图，点击“生成图表”即可在面板中预览，再点击“下载 PNG”保存图片。图表使用整张导入表，按分类汇总数值字段并保持类别在原表中的首次出现顺序；字段值变化后重新生成即可更新预览和下载内容。
 
 可先上传仓库示例 [`examples/pivot-explorer/sales.csv`](examples/pivot-explorer/sales.csv)。分类字段选 `Region`、数值字段选 `Sales`，生成柱状图后应显示 `North` 为 440、`South` 为 380；分类字段改为 `Month` 并选择折线图，可查看 2025-01 的 380 和 2025-02 的 440。PNG 文件名包含数据表名和所选字段，图片标题也会标出字段名，便于核对图片与原表。
+
+同一页面也可将数据透视成交叉汇总表：在“构建数据透视表”中选择行字段、可选的列字段、数值字段和汇总方式（求和、平均值或计数），点击“运行透视”。例如用示例 CSV 选择 `Region` 为行字段、`Month` 为列字段、`Sales` 为数值字段并按求和汇总，表格会显示 North 两个月分别为 200 和 240、行总计 440，South 分别为 180 和 200、行总计 380；底部列总计为 380 和 440，交叉汇总总计为 820。选择计数可统计记录数，无需选择数值字段。点击“下载 CSV”可导出当前交叉汇总结果及行、列和总计。字段选择和导出步骤见[透视表示例说明](examples/pivot-explorer/README.md)。运行 `python3 scripts/smoke-pivot-explorer.py` 可通过本地 HTTP 入口上传示例、生成透视表并核对 CSV 导出。
 
 端到端冒烟会通过本地看板上传这份真实 CSV，在页面中生成上述柱状图和折线图、下载 PNG，并检查图片可打开且包含图表内容。需安装项目开发依赖、看板依赖及 Playwright Chromium，然后在仓库根目录运行：
 

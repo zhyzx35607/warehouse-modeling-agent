@@ -53,3 +53,75 @@ def test_saved_view_reload_exports_its_filtered_result_and_is_dataset_scoped(tmp
     assert rows[-1] == ["Grand total", "200", "150", "350"]
     with pytest.raises(ValueError, match="numeric"):
         pivot_explorer.query(tmp_path, {"dataset_id": dataset_id, **(online_definition() | {"measure": "Region"})})
+
+
+def test_blank_categories_and_measures_keep_correct_totals_in_csv(tmp_path):
+    csv_text = """Region,Month,Sales
+North,2025-01,10
+North,2025-02,
+,2025-01,5
+South,,7
+South,2025-02,
+"""
+    dataset_id = upload_dataset(tmp_path, "sales-with-blanks", csv_text)["dataset"]["id"]
+    definition = {
+        "row": "Region",
+        "column": "Month",
+        "measure": "Sales",
+        "aggregation": "sum",
+    }
+
+    result = pivot_explorer.query(tmp_path, {"dataset_id": dataset_id, **definition})
+    assert result["columns"] == ["2025-01", "2025-02", "(Missing)"]
+    assert [(row["row"], row["values"], row["total"]) for row in result["rows"]] == [
+        ("North", {"2025-01": 10, "2025-02": 0, "(Missing)": 0}, 10),
+        ("South", {"2025-01": 0, "2025-02": 0, "(Missing)": 7}, 7),
+        ("(Missing)", {"2025-01": 5, "2025-02": 0, "(Missing)": 0}, 5),
+    ]
+    assert result["totals"] == {
+        "values": {"2025-01": 15, "2025-02": 0, "(Missing)": 7},
+        "total": 22,
+    }
+
+    view = pivot_explorer.save_view(tmp_path, {
+        "dataset_id": dataset_id,
+        "name": "Sales with blank categories",
+        "definition": definition,
+    })
+    exported = list(csv.reader(io.StringIO(
+        pivot_explorer.export_csv(tmp_path, view["id"]).decode("utf-8-sig")
+    )))
+    assert exported == [
+        ["Region", "2025-01", "2025-02", "(Missing)", "Total"],
+        ["North", "10", "0", "0", "10"],
+        ["South", "0", "0", "7", "7"],
+        ["(Missing)", "5", "0", "0", "5"],
+        ["Grand total", "15", "0", "7", "22"],
+    ]
+
+
+def test_missing_label_does_not_merge_a_literal_category(tmp_path):
+    csv_text = """Region,Month,Sales
+(Missing),(Missing),10
+,(Missing),20
+(Missing),,30
+"""
+    dataset_id = upload_dataset(tmp_path, "sales-with-label", csv_text)["dataset"]["id"]
+    result = pivot_explorer.query(tmp_path, {
+        "dataset_id": dataset_id,
+        "row": "Region",
+        "column": "Month",
+        "measure": "Sales",
+        "aggregation": "sum",
+    })
+
+    missing_label = "(Missing) [empty]"
+    assert result["columns"] == ["(Missing)", missing_label]
+    assert [(row["row"], row["values"], row["total"]) for row in result["rows"]] == [
+        ("(Missing)", {"(Missing)": 10, missing_label: 30}, 40),
+        (missing_label, {"(Missing)": 20, missing_label: 0}, 20),
+    ]
+    assert result["totals"] == {
+        "values": {"(Missing)": 30, missing_label: 30},
+        "total": 60,
+    }

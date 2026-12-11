@@ -135,7 +135,10 @@
         <div class="table-scroll quality-table">
           <div class="section-heading">
             <div><h3>当前数据预览 · {{ quality.dataset.name }}</h3></div>
-            <router-link class="button secondary" :to="{ path: '/data-dictionary', query: { dataset: quality.dataset.id } }">编辑字段说明</router-link>
+            <div class="actions">
+              <router-link class="button primary" :to="{ path: '/pivot-explorer', query: { dataset_id: quality.dataset.id } }">生成透视表</router-link>
+              <router-link class="button secondary" :to="{ path: '/data-dictionary', query: { dataset: quality.dataset.id } }">编辑字段说明</router-link>
+            </div>
           </div>
           <p v-if="quality.truncated" class="hint">显示前 {{ quality.rows.length }} 行，共 {{ quality.row_count }} 行。下载当前 CSV 可获取全部数据。</p>
           <table>

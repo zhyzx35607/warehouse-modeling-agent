@@ -64,22 +64,24 @@ def query(data_directory: Path, payload: dict) -> dict:
             column_keys.add(column_key)
 
     category_keys = sorted(column_keys, key=_sort_key) if column_field else []
-    categories = [_category(key) for key in category_keys]
+    column_labels = _category_labels(column_keys)
+    row_labels = _category_labels(row_keys)
+    categories = [column_labels[key] for key in category_keys]
     output_rows = []
     for row_key in sorted(row_keys, key=_sort_key):
         cells = {}
         for category_key in category_keys:
-            cells[_category(category_key)] = _aggregate(
+            cells[column_labels[category_key]] = _aggregate(
                 grouped.get((row_key, category_key), []), aggregation
             )
         output_rows.append({
-            "row": row_key,
+            "row": row_labels[row_key],
             "values": cells,
             "total": _aggregate(row_values.get(row_key, []), aggregation),
         })
     totals = {
         "values": {
-            _category(key): _aggregate(column_values.get(key, []), aggregation)
+            column_labels[key]: _aggregate(column_values.get(key, []), aggregation)
             for key in category_keys
         },
         "total": _aggregate(all_values, aggregation),
@@ -267,6 +269,17 @@ def _sort_key(value: str | None):
 
 def _category(value: str | None) -> str:
     return value if value not in (None, "") else "(Missing)"
+
+
+def _category_labels(values: set[str | None]) -> dict[str | None, str]:
+    """Give blank categories a visible label without merging a literal label value."""
+    labels = {value: value for value in values if value is not None}
+    if None in values:
+        missing_label = "(Missing)"
+        while missing_label in labels.values():
+            missing_label += " [empty]"
+        labels[None] = missing_label
+    return labels
 
 
 def _safe_csv_text(value: str) -> str:
