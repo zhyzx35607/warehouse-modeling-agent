@@ -129,10 +129,19 @@ python3 scripts/smoke_data_chart_export.py
 
 仓库提供了可重复核对的真实样例 [`examples/group-summary/sales.csv`](examples/group-summary/sales.csv)，说明和手工计算见 [`examples/group-summary/README.md`](examples/group-summary/README.md)。例如按 `地区` 分组并对 `销售额` 求和时，华东、华南、华北和“（空）”四组分别为 300、350、200 和 120；选择平均值时分别为 100、175、100 和 60。选择“数量”时四组记录数分别为 3、2、2 和 2。将 `渠道` 选为统计字段并选择求和或平均值会得到非数字字段提示。
 
-启动看板并导入样例后，可在同一页面完成分组、图表查看和汇总 CSV 下载。端到端冒烟命令会通过真实 HTTP 入口导入样例，核对数量、求和、平均值、最大值、最小值、空值分组、非数字字段提示和下载文件内容：
+启动看板后，下面的浏览器冒烟会导入真实样例，选择分组和统计字段，检查数量、求和、平均值、空值分组及非数字字段提示，在表格和柱状图间切换，并下载后逐行核对 CSV 内容。先构建并在一个终端启动服务：
 
 ```bash
-python3 scripts/smoke_group_summary.py
+npm --prefix dashboard ci
+npm --prefix dashboard run build
+WAREHOUSE_STUDIO_DATA=/tmp/group-summary-demo python3 -m warehouse_demo --serve --host 127.0.0.1 --port 8765
+```
+
+再在另一个终端运行浏览器冒烟和相关测试：
+
+```bash
+node scripts/smoke_group_summary_browser.mjs http://127.0.0.1:8765 examples/group-summary/sales.csv /tmp/group-summary-download
+pytest -q tests/test_group_summary.py tests/test_group_summary_http.py tests/test_pivot_explorer.py
 ```
 
 ## 字段说明书

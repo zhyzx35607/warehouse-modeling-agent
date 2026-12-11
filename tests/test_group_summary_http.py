@@ -75,3 +75,29 @@ def test_uploaded_sales_csv_summarizes_and_downloads_over_http(group_summary_api
     assert [(row["地区"], row["求和（销售额）"], row["记录数"]) for row in exported_rows] == [
         ("华东", "300", "3"), ("华南", "350", "2"), ("", "120", "2"), ("华北", "200", "2"),
     ]
+
+
+def test_empty_uploaded_csv_returns_empty_summary_and_header_only_export(group_summary_api):
+    upload, _ = post_json(group_summary_api, "/api/demo/join/datasets", {
+        "name": "empty.csv",
+        "csv_text": "地区,销售额\n",
+    })
+    dataset_id = json.loads(upload)["dataset"]["id"]
+    payload = {
+        "dataset_id": dataset_id,
+        "group_field": "地区",
+        "stat_field": "销售额",
+        "aggregation": "sum",
+    }
+
+    summary, _ = post_json(group_summary_api, "/api/demo/group-summary/query", payload)
+    summary = json.loads(summary)
+    assert summary["rows"] == []
+    assert summary["record_count"] == 0
+    assert summary["group_count"] == 0
+
+    downloaded, headers = post_json(group_summary_api, "/api/demo/group-summary/export.csv", payload)
+    assert "text/csv" in headers["Content-Type"]
+    assert list(csv.reader(io.StringIO(downloaded.decode("utf-8-sig")))) == [[
+        "地区", "求和（销售额）", "记录数",
+    ]]

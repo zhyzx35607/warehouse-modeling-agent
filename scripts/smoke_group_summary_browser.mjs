@@ -49,7 +49,12 @@ try {
   async function query({ group = '地区', stat = '销售额', aggregation }) {
     const responsePromise = page.waitForResponse(async response => {
       if (!response.url().includes('/api/demo/group-summary/query') || !response.ok()) return false
-      const body = await response.request().postDataJSON().catch(() => null)
+      let body
+      try {
+        body = response.request().postDataJSON()
+      } catch {
+        return false
+      }
       return body?.dataset_id === datasetId && body.group_field === group && body.stat_field === stat && body.aggregation === aggregation
     })
     await groupSelector.selectOption(group)
@@ -72,13 +77,13 @@ try {
 
   const sum = await query({ aggregation: 'sum' })
   assert.deepEqual(sum.rows.map(row => [row.group_value, row.stat_value, row.record_count]), [
-    ['华东', 300, 3], ['华南', 350, 2], ['华北', 200, 2], [null, 120, 2],
+    ['华东', 300, 3], ['华南', 350, 2], [null, 120, 2], ['华北', 200, 2],
   ])
   assert.match(await panel.locator('.summary-table-scroll').innerText(), /（空）/)
   assert.match(await panel.locator('.summary-table-scroll').innerText(), /300/)
 
   const average = await query({ aggregation: 'avg' })
-  assert.deepEqual(average.rows.map(row => row.stat_value), [100, 175, 100, 60])
+  assert.deepEqual(average.rows.map(row => row.stat_value), [100, 175, 60, 100])
   assert.match(await panel.locator('.summary-table-scroll').innerText(), /175/)
 
   const counts = await query({ aggregation: 'count', stat: null })
@@ -90,7 +95,7 @@ try {
   assert.equal(await panel.getByRole('button', { name: '刷新汇总' }).isDisabled(), true)
 
   const finalSum = await query({ aggregation: 'sum' })
-  assert.deepEqual(finalSum.rows.map(row => row.stat_value), [300, 350, 200, 120])
+  assert.deepEqual(finalSum.rows.map(row => row.stat_value), [300, 350, 120, 200])
   await resultSelector.selectOption('chart')
   const chart = panel.locator('.summary-chart')
   await chart.waitFor()
@@ -108,7 +113,7 @@ try {
   const lines = downloadedCsv.trim().split(/\r?\n/)
   assert.deepEqual(lines[0].split(','), ['地区', '求和（销售额）', '记录数'])
   assert.deepEqual(lines.slice(1).map(line => line.split(',')), [
-    ['华东', '300', '3'], ['华南', '350', '2'], ['华北', '200', '2'], ['', '120', '2'],
+    ['华东', '300', '3'], ['华南', '350', '2'], ['', '120', '2'], ['华北', '200', '2'],
   ])
   assert.deepEqual(pageErrors, [], `看板发生脚本错误：${pageErrors.join('；')}`)
   console.log(`浏览器实跑通过：导入 ${expectedSourceRows} 条销售记录，核对数量、求和、平均值和空值分组，展示柱状图并下载汇总 CSV。数据表编号：${datasetId}`)
