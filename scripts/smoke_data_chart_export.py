@@ -2,7 +2,6 @@
 """使用真实 CSV 验证图表页面、字段聚合与 PNG 下载。"""
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 import signal
@@ -12,7 +11,7 @@ import sys
 import tempfile
 import time
 from urllib.error import URLError
-from urllib.request import Request, urlopen
+from urllib.request import urlopen
 
 from PIL import Image
 
@@ -21,17 +20,6 @@ ROOT = Path(__file__).resolve().parents[1]
 CSV_PATH = ROOT / "examples" / "pivot-explorer" / "sales.csv"
 SERVER_START_TIMEOUT_SECONDS = 15
 BROWSER_SMOKE_TIMEOUT_SECONDS = 90
-
-
-def request_json(url: str, payload: dict | None = None) -> dict:
-    data = None if payload is None else json.dumps(payload).encode("utf-8")
-    request = Request(
-        url,
-        data=data,
-        headers={"Content-Type": "application/json"} if data is not None else {},
-    )
-    with urlopen(request, timeout=5) as response:
-        return json.loads(response.read().decode("utf-8"))
 
 
 def wait_for_server(process: subprocess.Popen, base: str) -> None:
@@ -66,7 +54,6 @@ def run_browser_smoke(command: list[str]) -> None:
 
 
 def main() -> int:
-    csv_text = CSV_PATH.read_text(encoding="utf-8")
     temp_parent = ROOT / ".tmp"
     temp_parent.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="chart-smoke-", dir=temp_parent) as data_dir:
@@ -86,11 +73,6 @@ def main() -> int:
         try:
             wait_for_server(server, base)
 
-            imported = request_json(
-                f"{base}/api/demo/join/datasets",
-                {"name": CSV_PATH.name, "csv_text": csv_text},
-            )
-            dataset_id = imported["dataset"]["id"]
             categories = ("Region", "Month")
             download_dir = Path(data_dir) / "downloads"
             run_browser_smoke(
@@ -98,7 +80,7 @@ def main() -> int:
                     "node",
                     str(ROOT / "scripts" / "smoke_data_chart_browser.mjs"),
                     base,
-                    dataset_id,
+                    str(CSV_PATH),
                     str(download_dir),
                 ],
             )
@@ -113,7 +95,7 @@ def main() -> int:
                     minimum_pixels = 1000 if category == "Region" else 100
                     if teal_pixels < minimum_pixels:
                         raise AssertionError(f"{image_path.name} 缺少所选字段对应的图表内容：{teal_pixels} 个标记像素")
-            print("图表冒烟通过：真实 sales.csv 已导入；页面生成并下载两类 PNG，文件可打开且包含图表像素。")
+            print("浏览器实跑通过：从页面上传真实 sales.csv，选择字段和图表类型，生成并下载两张 PNG；文件可打开且包含图表像素。")
             return 0
         finally:
             server.terminate()

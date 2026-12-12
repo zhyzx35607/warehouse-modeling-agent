@@ -6,8 +6,8 @@ import path from 'node:path'
 const require = createRequire(new URL('../dashboard/package.json', import.meta.url))
 const { chromium } = require('playwright')
 
-const [baseUrl, datasetId, downloadDirectory] = process.argv.slice(2)
-assert.ok(baseUrl && datasetId && downloadDirectory, '用法：node scripts/smoke_data_chart_browser.mjs <看板地址> <数据表编号> <下载目录>')
+const [baseUrl, csvPath, downloadDirectory] = process.argv.slice(2)
+assert.ok(baseUrl && csvPath && downloadDirectory, '用法：node scripts/smoke_data_chart_browser.mjs <看板地址> <CSV 文件> <下载目录>')
 await mkdir(downloadDirectory, { recursive: true })
 
 const browser = await chromium.launch({ headless: true, timeout: 30000 })
@@ -15,17 +15,26 @@ try {
   const page = await browser.newPage({ acceptDownloads: true })
   page.setDefaultTimeout(15000)
   page.setDefaultNavigationTimeout(30000)
-  page.on('pageerror', error => console.error(`页面脚本错误：${error.message}`))
-  page.on('console', message => {
-    if (message.type() === 'error') console.error(`页面控制台错误：${message.text()}`)
-  })
-  const navigation = await page.goto(`${baseUrl}/pivot-explorer`)
+  const pageErrors = []
+  page.on('pageerror', error => pageErrors.push(error.message))
+  await page.goto(`${baseUrl}/join-datasets`)
+  const uploadResponse = page.waitForResponse(response =>
+    response.url().includes('/api/demo/join/datasets') && response.request().method() === 'POST',
+  )
+  await page.getByLabel('导入 CSV 数据表').setInputFiles(csvPath)
+  const upload = await (await uploadResponse).json()
+  const datasetId = upload.dataset.id
+  assert.equal(upload.dataset.name, 'sales.csv')
+  assert.equal(upload.dataset.row_count, 8, 'sales.csv 应包含 8 条记录')
+
+  await page.getByRole('link', { name: '生成透视表' }).click()
+  await page.waitForURL(url => url.pathname === '/pivot-explorer' && url.searchParams.get('dataset_id') === datasetId)
   const datasetSelector = page.locator('.dataset-grid label select').first()
   try {
     await datasetSelector.waitFor({ state: 'visible', timeout: 10000 })
   } catch (error) {
     const body = (await page.locator('body').innerText()).slice(0, 300)
-    throw new Error(`数据表选择器未加载（HTTP ${navigation?.status()}）：${body}`, { cause: error })
+    throw new Error(`数据表选择器未加载：${body}`, { cause: error })
   }
   await datasetSelector.selectOption(datasetId)
   const chartPanel = page.locator('section[aria-label="数据表图表"]')
@@ -80,8 +89,9 @@ try {
     assert.equal(download.suggestedFilename(), expectedFilename)
     await download.saveAs(path.join(downloadDirectory, expectedFilename))
   }
+  assert.deepEqual(pageErrors, [], `看板发生脚本错误：${pageErrors.join('；')}`)
 } finally {
   await browser.close()
 }
 
-console.log('浏览器已从数据表页面分别生成并下载 Region/Sales 柱状图和 Month/Sales 折线图。')
+console.log('浏览器实跑通过：上传 sales.csv 后，分别生成并下载 Region/Sales 柱状图和 Month/Sales 折线图。')
