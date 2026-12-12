@@ -21,8 +21,8 @@ from warehouse_modeling_agent.revenue_drivers import analyze_csv, export_csv, ex
 from warehouse_modeling_agent.customer_segments import analyze_orders as analyze_customer_segments
 from warehouse_modeling_agent.customer_segments import export_csv as export_customer_segments
 from warehouse_modeling_agent.customer_segments import preview_csv as preview_customer_segments
-from warehouse_modeling_agent.sample_cleaning import analyze_csv as analyze_sample_csv, clean_csv
-from warehouse_modeling_agent.column_profile import profile_values
+from warehouse_modeling_agent.sample_cleaning import clean_csv
+from warehouse_modeling_agent import column_profile
 from warehouse_modeling_agent.value_mapping import (
     apply_value_mapping,
     common_column_values,
@@ -148,19 +148,38 @@ class Handler(SimpleHTTPRequestHandler):
                     preview = clean_csv(source['csv_text'])
                     return self.send_json({
                         'dataset': source['dataset'],
-                        'quality': analyze_sample_csv(source['csv_text'], source['dataset']['name']),
+                        'quality': {**preview['quality'], 'source': source['dataset']['name']},
+                        'profiles': column_profile.profile_columns(preview['columns'], preview['rows']),
                         'columns': preview['columns'],
                         'rows': preview['rows'][:100],
                         'row_count': preview['row_count'],
                         'truncated': preview['row_count'] > 100,
                     })
+                if len(parts) == 3 and parts[1] == 'column-profile' and parts[2] in {'export.csv', 'export.md'}:
+                    source = join_workbench.get_dataset(studio.data_directory(ROOT), identifier)
+                    preview = clean_csv(source['csv_text'])
+                    profiles = column_profile.profile_columns(preview['columns'], preview['rows'])
+                    dataset_name = source['dataset']['name']
+                    if parts[2] == 'export.csv':
+                        content = column_profile.export_csv(profiles).encode('utf-8-sig')
+                        return self.send_bytes(
+                            content,
+                            'text/csv; charset=utf-8',
+                            filename=f'{dataset_name}-字段概览.csv',
+                        )
+                    content = column_profile.export_markdown(profiles, dataset_name, preview['row_count'])
+                    return self.send_bytes(
+                        content.encode('utf-8'),
+                        'text/markdown; charset=utf-8',
+                        filename=f'{dataset_name}-字段概览.md',
+                    )
                 if len(parts) == 4 and parts[1] == 'columns' and parts[3] == 'profile':
                     source = join_workbench.get_dataset(studio.data_directory(ROOT), identifier)
                     preview = clean_csv(source['csv_text'])
                     column = parts[2]
                     if column not in preview['columns']:
                         return self.send_json({'detail': '字段不存在'}, 404)
-                    return self.send_json(profile_values(
+                    return self.send_json(column_profile.profile_values(
                         (row[column] for row in preview['rows']),
                         column_name=column,
                     ))
