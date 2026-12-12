@@ -21,7 +21,7 @@ NODE_OPTIONS=--max-old-space-size=1024 npm --prefix dashboard run build
 python3 -m warehouse_demo --serve
 ```
 
-打开 <http://127.0.0.1:8000/join-datasets>，上传 UTF-8 CSV 即可预览真实记录、筛选、分析和导出。若只想运行离线演示，可直接执行 `python3 -m warehouse_demo`。
+打开 <http://127.0.0.1:8000/join-datasets>，上传 UTF-8 CSV 即可预览真实记录、筛选、分析和导出。关联两张已导入表时，可从 Studio 数据表预览点击“进入关联工作台”，也可直接打开“关联预览”；单表和复合键关联、结果核对与下载方式见[双表关联预览](#双表关联预览)。若只想运行离线演示，可直接执行 `python3 -m warehouse_demo`。
 
 常用的筛选方案操作位于数据表预览的“筛选方案”区域：设置条件后保存命名方案，刷新或重新打开数据集后应用方案；方案也支持重命名和删除，筛选结果可继续预览并下载完整 CSV。对应的真实 CSV 冒烟验证命令为：
 
@@ -58,11 +58,22 @@ python3 scripts/smoke_query_presets.py
 
 在 Studio 导入 CSV 并查看表预览后，点击“进入关联工作台”可将已选 CSV 保存为关联数据集，并自动预选前两张表；也可从分析导航打开“关联预览”（`/join-datasets`）并上传 CSV。选择左表、右表和连接方式后，每一行关联字段是一组相等条件，全部字段匹配才会合并，因此可用多个字段组成复合键；左连接保留左表全部记录，内连接只保留两侧均匹配的记录。字段选择器显示数据样例，预览会列出输入、匹配、未匹配和输出行数，并展示重复键产生的展开组合及未匹配样例。勾选需要的输出列后，可执行生成的 SQL 并查看结果，也可下载所选列对应的完整结果 CSV 或 SQL；同名字段会按来源加后缀。
 
-仓库提供了包含跨租户同号客户、重复关联键、未下单客户和孤儿订单的示例：[订单与客户 CSV 说明](examples/join-workbench/README.md)。点击“载入订单与客户示例”后，页面会自动以 `tenant_id` 和 `customer_id` 两列组成复合键。按复合键关联时，客户表左连接订单表得到 10 行，内连接得到 8 行；其中有 2 位客户未匹配、1 笔孤儿订单未匹配，北区重复客户键展开为 4 行。只按 `customer_id` 关联会把不同租户混在一起，左连接变为 18 行、内连接变为 16 行。
+仓库提供了包含跨租户同号客户、重复关联键、空关联键、未下单客户和孤儿订单的示例：[订单与客户 CSV 说明](examples/join-workbench/README.md)。点击“载入订单与客户示例”后，页面会自动以 `tenant_id` 和 `customer_id` 两列组成复合键。按复合键关联时，客户表左连接订单表得到 11 行，内连接得到 8 行；其中有 3 条客户记录、2 笔订单未匹配，空关联键不会互相匹配，北区重复客户键展开为 4 行。只按 `customer_id` 关联会把不同租户混在一起，左连接变为 19 行、内连接变为 16 行。
 
-“执行 SQL 并查看结果”会从已保存的两份 CSV 在内存 SQLite 中建表，运行服务端按当前关联配置生成的 SQL，只允许查询，并显示实际行数和最多 100 行结果。下载的 SQL 可在其他 SQLite 执行环境运行：表名取上传 CSV 文件名并去掉 `.csv` 后缀，例如 `customers.csv` 对应 `"customers"`、`orders.csv` 对应 `"orders"`；需先将相同 CSV 导入这些同名表并保留原字段名。SQL 会保留连接方式、关联字段和勾选的输出列，输出别名与下载 CSV 的表头一致。运行 `python3 scripts/smoke_join_preview.py` 会经网页入口导入示例 CSV、预览并实际执行生成的 SQL，核对执行结果与完整 CSV；同时检查导出 SQL 在只读 SQLite 数据库中的完整结果。
+“执行 SQL 并查看结果”会从已保存的两份 CSV 在内存 SQLite 中建表，运行服务端按当前关联配置生成的 SQL，只允许查询，并显示实际行数和最多 100 行结果。下载的 SQL 可在其他 SQLite 执行环境运行：表名取上传 CSV 文件名并去掉 `.csv` 后缀，例如 `customers.csv` 对应 `"customers"`、`orders.csv` 对应 `"orders"`；需先将相同 CSV 导入这些同名表并保留原字段名。SQL 会保留连接方式、关联字段和勾选的输出列，输出别名与下载 CSV 的表头一致。运行 `python3 scripts/smoke_join_preview.py` 会经网页入口导入订单与客户示例 CSV，预览并实际执行生成的 SQL，核对执行结果与完整 CSV；同时检查导出 SQL 在只读 SQLite 数据库中的完整结果。输入文件、各场景结果 CSV、SQL 和预览 JSON 保存在 `.demo-data/join-preview-smoke-artifacts/`。
 
-定向检查命令如下。网页冒烟会检查或按需构建看板，通过 HTTP 打开关联页面并上传两份合成 CSV，运行单键和复合键的左连接与内连接，再把执行结果和完整 CSV 对账；它不访问外部服务。单元测试和敏感数据回归测试使用项目的开发及 Live 依赖环境。Linux 或 macOS 可将虚拟环境放在临时目录并运行以下命令安装依赖，Windows 安装步骤见“配置 Live”：
+也可通过中文命令行帮助直接关联两份 CSV。下面的示例以租户和客户编号组成复合键，生成左连接结果 CSV 与对应 SQL：
+
+```bash
+python3 -m warehouse_modeling_agent.join_preview --help
+python3 -m warehouse_modeling_agent.join_preview examples/join-workbench/customers.csv examples/join-workbench/orders.csv \
+  --key tenant_id=tenant_id --key customer_id=customer_id --type left \
+  --csv-out /tmp/customer-orders.csv --sql-out /tmp/customer-orders.sql
+```
+
+命令会打印匹配统计、未匹配记录、重复键展开样例和有限行数的结果预览；省略 `--column` 时导出全部结果字段，也可重复指定 `--column left:customer_id` 或 `--column right:order_id` 选择输出列。结果 CSV 与 SQL 写入 `--csv-out` 和 `--sql-out` 指定的位置。
+
+定向检查命令如下。网页冒烟会检查或按需构建看板，通过 HTTP 打开关联页面并上传包含重复键、空关联键和未匹配记录的客户与订单示例 CSV，运行单键和复合键的左连接与内连接，再把执行结果和完整 CSV 对账；它不访问外部服务。单元测试和敏感数据回归测试使用项目的开发及 Live 依赖环境。Linux 或 macOS 可将虚拟环境放在临时目录并运行以下命令安装依赖，Windows 安装步骤见“配置 Live”：
 
 ```bash
 export TMPDIR="${TMPDIR:-/tmp}"

@@ -87,6 +87,10 @@ def main() -> None:
     examples = ROOT / "examples" / "join-workbench"
     customers = (examples / "customers.csv").read_text(encoding="utf-8")
     orders = (examples / "orders.csv").read_text(encoding="utf-8")
+    artifacts = ROOT / ".demo-data" / "join-preview-smoke-artifacts"
+    artifacts.mkdir(parents=True, exist_ok=True)
+    (artifacts / "customers.csv").write_text(customers, encoding="utf-8")
+    (artifacts / "orders.csv").write_text(orders, encoding="utf-8")
 
     with tempfile.TemporaryDirectory(prefix=".join-preview-smoke-", dir=ROOT) as workspace:
         os.environ["WAREHOUSE_STUDIO_DATA"] = workspace
@@ -151,20 +155,22 @@ def main() -> None:
             ]
             single_keys = [{"left": "customer_id", "right": "customer_id"}]
             expected_common = {
-                "left_row_count": 6,
-                "right_row_count": 7,
+                "left_row_count": 7,
+                "right_row_count": 8,
                 "matched_left_rows": 4,
-                "unmatched_left_rows": 2,
+                "unmatched_left_rows": 3,
                 "matched_right_rows": 6,
-                "unmatched_right_rows": 1,
+                "unmatched_right_rows": 2,
                 "many_to_many_key_groups": 1,
+                "missing_left_key_rows": 1,
+                "missing_right_key_rows": 1,
             }
             scenarios = (
-                ("composite left", composite_keys, "left", 10,
+                ("composite left", composite_keys, "left", 11,
                  {"tenant_id": "north", "customer_id": "1002"}, 2, 2, 4),
                 ("composite inner", composite_keys, "inner", 8,
                  {"tenant_id": "north", "customer_id": "1002"}, 2, 2, 4),
-                ("single left", single_keys, "left", 18,
+                ("single left", single_keys, "left", 19,
                  {"customer_id": "1002"}, 3, 5, 15),
                 ("single inner", single_keys, "inner", 16,
                  {"customer_id": "1002"}, 3, 5, 15),
@@ -177,6 +183,12 @@ def main() -> None:
                 stats = preview["stats"]
                 expected_stats = {**expected_common, "output_row_count": output_count}
                 assert {key: stats[key] for key in expected_stats} == expected_stats, (label, stats)
+                assert any(
+                    item["values"]["customer_id"] == "" for item in preview["unmatched_left_examples"]
+                ), (label, preview["unmatched_left_examples"])
+                assert any(
+                    item["values"]["customer_id"] == "" for item in preview["unmatched_right_examples"]
+                ), (label, preview["unmatched_right_examples"])
 
                 expansion = next(example for example in preview["expansion_examples"] if example["key"] == expansion_key)
                 assert (
@@ -193,6 +205,12 @@ def main() -> None:
                 csv_columns, csv_result = _csv_rows(csv_body.decode("utf-8"))
                 sql = sql_body.decode("utf-8")
                 assert len(csv_result) == output_count and sql.endswith(";"), label
+                artifact_prefix = label.replace(" ", "-")
+                (artifacts / f"{artifact_prefix}.csv").write_bytes(csv_body)
+                (artifacts / f"{artifact_prefix}.sql").write_text(sql, encoding="utf-8")
+                (artifacts / f"{artifact_prefix}-preview.json").write_text(
+                    json.dumps(preview, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
                 assert csv_columns == ["customer_id_customer", "order_id", "amount_cents"], (label, csv_columns)
                 assert execution["sql"] == sql, label
                 assert execution["columns"] == csv_columns, label
@@ -232,7 +250,7 @@ def main() -> None:
             else:
                 os.environ["WAREHOUSE_STUDIO_DATA"] = previous_data_directory
 
-    print("PASS: HTTP CSV 上传、网页关联与 SQL 执行、单/复合键 left/inner、未匹配/重复键及完整 CSV 结果一致")
+    print(f"PASS: HTTP 上传、复合/单键 left/inner、空值与未匹配明细、重复键 SQL/CSV 对账。产物保存在 {artifacts.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":
