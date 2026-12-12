@@ -51,8 +51,8 @@ def run_browser_smoke(command: list[str]) -> None:
 def main() -> int:
     if not CSV_PATH.is_file():
         raise FileNotFoundError(CSV_PATH)
-    temp_parent = ROOT / ".tmp"
-    temp_parent.mkdir(exist_ok=True)
+    temp_parent = Path(os.environ.get("TMPDIR", tempfile.gettempdir()))
+    temp_parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="pivot-smoke-", dir=temp_parent) as data_dir:
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))

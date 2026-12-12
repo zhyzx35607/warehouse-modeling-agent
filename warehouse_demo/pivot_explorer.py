@@ -50,8 +50,10 @@ def query(data_directory: Path, payload: dict) -> dict:
     row_keys: set[str | None] = set()
     column_keys: set[str | None] = set()
     for record in filtered:
-        row_key = record[row_field] or None
-        column_key = (record[column_field] or None) if column_field else None
+        row_value = record[row_field]
+        row_key = row_value if row_value.strip() else None
+        column_value = record[column_field] if column_field else ""
+        column_key = column_value if column_value.strip() else None
         value = _decimal(record[measure]) if aggregation != "count" else None
         if aggregation == "count" or value is not None:
             grouped.setdefault((row_key, column_key), []).append(value if value is not None else Decimal(1))
@@ -198,7 +200,7 @@ def _validate_definition(definition: dict, names: list[str], records: list[dict[
             raise ValueError("Choose a valid measure field")
     elif not isinstance(measure, str) or measure not in names:
         raise ValueError("Choose a valid numeric measure field")
-    elif not all(value == "" or _decimal(value) is not None for record in records for value in [record[measure]]):
+    elif not all(value.strip() == "" or _decimal(value) is not None for record in records for value in [record[measure]]):
         raise ValueError("Sum and average require a numeric measure field")
     if not isinstance(filters, list) or len(filters) > _MAX_FILTERS:
         raise ValueError(f"A pivot can have at most {_MAX_FILTERS} filters")

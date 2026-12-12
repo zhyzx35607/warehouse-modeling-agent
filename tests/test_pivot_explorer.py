@@ -100,6 +100,49 @@ South,2025-02,
     ]
 
 
+def test_whitespace_only_cells_are_missing_for_categories_and_measures(tmp_path):
+    csv_text = (
+        "Region,Month,Sales\n"
+        "North,2025-01,10\n"
+        "North,2025-02,30\n"
+        "South,2025-01,40\n"
+        "   ,2025-01,5\n"
+        "South,   ,   \n"
+    )
+    dataset_id = upload_dataset(tmp_path, "sales-with-whitespace", csv_text)["dataset"]["id"]
+    definition = {
+        "row": "Region",
+        "column": "Month",
+        "measure": "Sales",
+        "aggregation": "avg",
+    }
+
+    result = pivot_explorer.query(tmp_path, {"dataset_id": dataset_id, **definition})
+    assert result["columns"] == ["2025-01", "2025-02", "(Missing)"]
+    assert [(row["row"], row["values"], row["total"]) for row in result["rows"]] == [
+        ("North", {"2025-01": 10, "2025-02": 30, "(Missing)": None}, 20),
+        ("South", {"2025-01": 40, "2025-02": None, "(Missing)": None}, 40),
+        ("(Missing)", {"2025-01": 5, "2025-02": None, "(Missing)": None}, 5),
+    ]
+    assert result["totals"] == {
+        "values": {"2025-01": "18.33333333333333333333333333", "2025-02": 30, "(Missing)": None},
+        "total": "21.25",
+    }
+
+    count = pivot_explorer.query(tmp_path, {
+        "dataset_id": dataset_id,
+        "row": "Region",
+        "column": "Month",
+        "aggregation": "count",
+    })
+    assert [(row["row"], row["values"], row["total"]) for row in count["rows"]] == [
+        ("North", {"2025-01": 1, "2025-02": 1, "(Missing)": 0}, 2),
+        ("South", {"2025-01": 1, "2025-02": 0, "(Missing)": 1}, 2),
+        ("(Missing)", {"2025-01": 1, "2025-02": 0, "(Missing)": 0}, 1),
+    ]
+    assert count["totals"] == {"values": {"2025-01": 3, "2025-02": 1, "(Missing)": 1}, "total": 5}
+
+
 def test_missing_label_does_not_merge_a_literal_category(tmp_path):
     csv_text = """Region,Month,Sales
 (Missing),(Missing),10

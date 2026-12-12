@@ -17,7 +17,15 @@ try {
   page.setDefaultTimeout(15000)
   page.setDefaultNavigationTimeout(30000)
   const pageErrors = []
+  const consoleErrors = []
+  const serverErrors = []
   page.on('pageerror', error => pageErrors.push(error.message))
+  page.on('console', message => {
+    if (message.type() === 'error') consoleErrors.push(message.text())
+  })
+  page.on('response', response => {
+    if (response.status() >= 500) serverErrors.push(`${response.status()} ${response.url()}`)
+  })
 
   await page.goto(`${baseUrl}/join-datasets`)
   const uploadResponse = page.waitForResponse(response =>
@@ -80,6 +88,8 @@ try {
     ['Grand total', '380', '440', '820'],
   ])
   assert.deepEqual(pageErrors, [], `看板发生脚本错误：${pageErrors.join('；')}`)
+  assert.deepEqual(consoleErrors, [], `看板发生控制台错误：${consoleErrors.join('；')}`)
+  assert.deepEqual(serverErrors, [], `看板请求返回服务器错误：${serverErrors.join('；')}`)
 } finally {
   await browser.close()
 }
