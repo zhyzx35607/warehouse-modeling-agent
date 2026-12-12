@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import date, datetime, time, timezone
 import math
 import re
@@ -17,6 +17,8 @@ _DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)
 _NUMERIC_TYPES = ("int", "integer", "real", "numeric", "decimal", "float", "double")
 _DATE_TYPES = ("date", "time", "timestamp")
 _BOOLEAN_VALUES = {"true", "false"}
+
+
 def _is_null(value: Any) -> bool:
     return value is None or isinstance(value, str) and is_missing_value(value)
 
@@ -83,9 +85,8 @@ def _json_value(value: Any) -> str | int | float | bool | None:
     return str(value)
 
 
-def _kind(values: list[Any], column_name: str, declared_type: str) -> str:
+def _kind(present: list[Any], declared_type: str) -> str:
     type_name = declared_type.casefold()
-    present = [value for value in values if not _is_null(value)]
     if not present:
         return "empty"
     if "bool" in type_name:
@@ -135,7 +136,7 @@ def profile_values(
     """
     materialized = list(values)
     present = [value for value in materialized if not _is_null(value)]
-    kind = _kind(materialized, column_name, declared_type)
+    kind = _kind(present, declared_type)
     value_counts: Counter[tuple[str, Any]] = Counter(_value_key(value) for value in present)
     values_by_key = {_value_key(value): value for value in present}
     non_null_count = len(present)
@@ -193,8 +194,16 @@ def profile_values(
         "row_count": row_count,
         "non_null_count": non_null_count,
         "null_count": row_count - non_null_count,
+        "null_ratio": (row_count - non_null_count) / row_count if row_count else 0.0,
         "non_null_rate": non_null_count / row_count if row_count else 0.0,
         "unique_count": len(value_counts),
         "common_values": common_values,
         "distribution": distribution,
     }
+
+
+def profile_columns(
+    columns: Iterable[str], rows: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Profile all rows in the original CSV column order."""
+    return [profile_values((row[column] for row in rows), column) for column in columns]

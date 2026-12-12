@@ -84,16 +84,22 @@ def main() -> int:
             assert quality["quality"]["rows"] == 6
             assert quality["quality"]["missing_cells"] == 2
             assert quality["columns"] == ["amount", "channel", "event_date", "comment"]
+            assert [profile["column"] for profile in quality["profiles"]] == quality["columns"]
 
             profiles = {}
             for column in quality["columns"]:
                 profiles[column] = request_json(
                     f"{base_url}/api/demo/join/datasets/{dataset_id}/columns/{column}/profile"
                 )
+                overview_profile = next(
+                    profile for profile in quality["profiles"] if profile["column"] == column
+                )
+                assert overview_profile == profiles[column]
 
             amount = profiles["amount"]
             assert amount["kind"] == "numeric"
             assert amount["non_null_count"] == 5 and amount["null_count"] == 1
+            assert math.isclose(amount["null_ratio"], 1 / 6)
             assert math.isclose(amount["non_null_rate"], 5 / 6)
             assert amount["unique_count"] == 5
             assert amount["distribution"]["min"] == 8.5
@@ -119,7 +125,7 @@ def main() -> int:
             assert comment["distribution"]["max"] == 11
             assert math.isclose(comment["distribution"]["average"], 8.8)
 
-            print("HTTP 实跑通过：真实导入记录、空值统计和四个字段画像均与 CSV 内容一致。")
+            print("HTTP 实跑通过：总览画像与单字段接口一致，四个字段统计均与真实 CSV 内容一致。")
             return 0
         finally:
             server.terminate()

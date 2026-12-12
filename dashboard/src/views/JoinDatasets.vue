@@ -37,6 +37,49 @@
           <article><span>格式问题组</span><strong>{{ quality.quality.format_issues.length }}</strong></article>
         </div>
 
+        <section class="column-profile-overview" aria-labelledby="column-profile-overview-title">
+          <div class="section-heading">
+            <div><h3 id="column-profile-overview-title">字段画像总览</h3><p>点击字段名可定位预览并打开详细画像。筛选只影响总览，下载包含全部字段。</p></div>
+            <div class="actions">
+              <a class="button secondary" :href="`/api/demo/join/datasets/${encodeURIComponent(quality.dataset.id)}/column-profile/export.csv`" :download="`${quality.dataset.name}-字段概览.csv`">下载 CSV</a>
+              <a class="button secondary" :href="`/api/demo/join/datasets/${encodeURIComponent(quality.dataset.id)}/column-profile/export.md`" :download="`${quality.dataset.name}-字段概览.md`">下载 Markdown</a>
+            </div>
+          </div>
+          <div class="profile-overview-controls">
+            <label>搜索字段
+              <input v-model.trim="profileSearch" type="search" placeholder="输入字段名">
+            </label>
+            <label>字段类型
+              <select v-model="profileKindFilter">
+                <option value="all">全部类型</option>
+                <option value="numeric">数值</option>
+                <option value="date">日期</option>
+                <option value="boolean">布尔值</option>
+                <option value="text">文本</option>
+                <option value="empty">空值</option>
+              </select>
+            </label>
+            <label class="profile-null-filter"><input v-model="onlyProfilesWithNull" type="checkbox">仅看有空值</label>
+          </div>
+          <div class="table-scroll profile-overview-table">
+            <table>
+              <thead><tr><th>字段</th><th>推断类型</th><th>空值数</th><th>空值率</th><th>唯一值数</th><th>常见取值（频次）</th><th>数值范围</th></tr></thead>
+              <tbody>
+                <tr v-for="item in filteredProfileRows" :key="item.column">
+                  <th scope="row"><button class="profile-field-link" :disabled="!!valueMappingBusy || !!columnOperationBusy" :aria-label="`定位字段 ${item.column} 并查看画像`" @click="focusPreviewColumn(item.column)">{{ item.column }}</button></th>
+                  <td>{{ profileKindLabel(item.kind) }}</td>
+                  <td>{{ item.null_count }}</td>
+                  <td>{{ formatPercent(item.null_ratio) }}</td>
+                  <td>{{ item.unique_count }}</td>
+                  <td class="profile-top-values">{{ item.common_values.slice(0, 3).map(entry => `${entry.value}（${entry.count} 次）`).join('、') || '—' }}</td>
+                  <td>{{ item.kind === 'numeric' ? `${item.distribution.min} 至 ${item.distribution.max}` : '—' }}</td>
+                </tr>
+                <tr v-if="!filteredProfileRows.length"><td colspan="7" class="hint">没有符合筛选条件的字段。</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
         <div class="query-presets">
           <div id="query-presets" class="section-heading">
             <div><h3>筛选方案</h3><p>按字段设置条件并保存为方案。方案按数据表分别保存，之后可重新应用并导出全部匹配记录。</p></div>
@@ -142,7 +185,7 @@
           </div>
           <p v-if="quality.truncated" class="hint">显示前 {{ quality.rows.length }} 行，共 {{ quality.row_count }} 行。下载当前 CSV 可获取全部数据。</p>
           <table>
-            <thead><tr><th>数据行</th><th v-for="column in quality.columns" :key="column"><button class="column-header" :disabled="!!valueMappingBusy || !!columnOperationBusy" :aria-label="`查看字段 ${column} 的数据画像`" :aria-pressed="profileField === column" @click="loadColumnProfile(column)">{{ column }}<span>查看画像</span></button></th></tr></thead>
+            <thead><tr><th>数据行</th><th v-for="column in quality.columns" :key="column"><button :id="previewColumnHeaderId(column)" class="column-header" :disabled="!!valueMappingBusy || !!columnOperationBusy" :aria-label="`查看字段 ${column} 的数据画像`" :aria-pressed="profileField === column" @click="loadColumnProfile(column)">{{ column }}<span>查看画像</span></button></th></tr></thead>
             <tbody><tr v-for="(row, index) in quality.rows" :key="index"><td>{{ index + 1 }}</td><td v-for="column in quality.columns" :key="column">{{ row[column] ?? '' }}</td></tr></tbody>
           </table>
         </div>
@@ -499,6 +542,9 @@ const quality = ref(null)
 const qualityColumnMetadata = ref([])
 const qualityBusy = ref(false)
 const qualityError = ref('')
+const profileSearch = ref('')
+const profileKindFilter = ref('all')
+const onlyProfilesWithNull = ref(false)
 const queryPresets = ref([])
 const selectedQueryPresetId = ref('')
 const queryPresetName = ref('')
@@ -560,6 +606,14 @@ const queryConditionsValid = computed(() => queryConditions.value.length > 0 && 
   condition.field && condition.operator && (['empty', 'not_empty'].includes(condition.operator) || condition.value.trim())
 )))
 const queryExportUrl = computed(() => `/api/demo/join/datasets/${encodeURIComponent(qualityId.value)}/query-presets/${encodeURIComponent(selectedQueryPresetId.value)}/export.csv`)
+const filteredProfileRows = computed(() => {
+  const search = profileSearch.value.trim().toLocaleLowerCase()
+  return (quality.value?.profiles || []).filter(profile => (
+    profile.column.toLocaleLowerCase().includes(search) &&
+    (profileKindFilter.value === 'all' || profile.kind === profileKindFilter.value) &&
+    (!onlyProfilesWithNull.value || profile.null_count > 0)
+  ))
+})
 const summaryColumns = computed(() => qualityColumnMetadata.value.length
   ? qualityColumnMetadata.value
   : quality.value?.columns || [])
@@ -718,6 +772,9 @@ async function uploadFiles(event) {
 async function loadQuality() {
   const version = ++qualityVersion
   columnProfileVersion++
+  profileSearch.value = ''
+  profileKindFilter.value = 'all'
+  onlyProfilesWithNull.value = false
   resetColumnOperation()
   chartFocusRequest.field = ''
   chartFocusRequest.kind = ''
@@ -762,6 +819,18 @@ async function loadQuality() {
   } finally {
     if (version === qualityVersion) qualityBusy.value = false
   }
+}
+
+function previewColumnHeaderId(column) {
+  return `quality-column-${encodeURIComponent(column)}`
+}
+
+async function focusPreviewColumn(column) {
+  void loadColumnProfile(column)
+  await nextTick()
+  const header = document.getElementById(previewColumnHeaderId(column))
+  header?.focus({preventScroll: true})
+  header?.scrollIntoView({block: 'center', inline: 'center'})
 }
 
 async function loadColumnProfile(column) {
@@ -1400,6 +1469,17 @@ button:disabled{opacity:.5;cursor:default}.secondary{background:transparent;bord
 .save-controls,.actions{display:flex;align-items:end;gap:12px;flex-wrap:wrap}.save-controls label{min-width:min(360px,100%);flex:1}.saved-result{margin-top:20px;padding-top:14px;border-top:1px solid #ccd4d6}.saved-result p{color:#546374}.actions{align-items:center}
 .quality-picker{display:grid;gap:7px;min-width:min(300px,100%);font-size:13px;font-weight:600}.quality-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:18px 0}.quality-summary article{border:1px solid #a6b4b8;border-radius:10px;padding:14px}.quality-summary span{display:block;color:#65767b;font-size:13px}.quality-summary strong{display:block;font-size:24px;margin-top:5px;font-variant-numeric:tabular-nums}.quality-details{display:grid;grid-template-columns:1fr 1fr;gap:20px;padding:12px 0;border-top:1px solid #ccd4d6}.quality-details h3,.clean-controls h3,.quality-table h3{margin:8px 0}.quality-details ul{padding-left:20px;margin:8px 0}.quality-details li{margin:6px 0;line-height:1.5}.quality-note,.clean-stats{line-height:1.6;color:#546374}.rule-options{display:flex;flex-wrap:wrap;gap:10px 20px;margin:14px 0 18px}.rule-options label{display:flex;align-items:center;gap:7px;font-size:14px}.quality-table{max-height:460px;border-top:1px solid #ccd4d6;padding-top:12px}.quality-table table{min-width:max-content}.quality-table thead{position:sticky;top:0;background:var(--color-bg-elevated,#f7fafb)}.cleaned-table{margin-top:22px}.cleaned-table .section-heading{align-items:flex-start}
 .quality-table thead .column-header{display:grid;gap:3px;width:100%;padding:4px 2px;border:0;border-radius:6px;background:transparent;color:inherit;text-align:left;white-space:normal;font-weight:600}.quality-table thead .column-header span{color:var(--color-accent,#087f8c);font-size:11px;font-weight:400}.quality-table thead .column-header:hover{background:rgba(8,127,140,.08)}.quality-table thead .column-header:focus-visible{outline:2px solid var(--color-accent,#087f8c);outline-offset:2px}.quality-table thead .column-header[aria-pressed="true"]{background:rgba(8,127,140,.12)}
+.column-profile-overview{margin:18px 0;padding-top:10px;border-top:1px solid #ccd4d6}
+.column-profile-overview .actions{flex-shrink:0}
+.profile-overview-controls{display:flex;flex-wrap:wrap;align-items:end;gap:12px}
+.profile-overview-controls label{display:grid;gap:7px;min-width:0;font-size:13px;font-weight:600}
+.profile-overview-controls label:first-child{flex:1 1 200px;max-width:420px}
+.profile-overview-controls .profile-null-filter{display:flex;align-items:center;min-height:38px;cursor:pointer}
+.profile-overview-table{max-height:340px;font-variant-numeric:tabular-nums}
+.profile-overview-table thead{position:sticky;top:0;background:var(--color-bg-elevated,#f7fafb)}
+.profile-top-values{min-width:180px;white-space:normal;overflow-wrap:anywhere;line-height:1.6}
+.profile-field-link{padding:2px 0;background:transparent;color:var(--color-accent,#087f8c);font-weight:600;text-align:left}
+.profile-field-link:hover,.profile-field-link:focus-visible{text-decoration:underline}
 .column-profile{
   margin:14px 0 20px;
   padding:16px;

@@ -1,17 +1,30 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 const require = createRequire(new URL('../dashboard/package.json', import.meta.url))
 const { chromium } = require('playwright')
 
 const [baseUrl, csvPath] = process.argv.slice(2)
 assert.ok(baseUrl && csvPath, '用法：node scripts/smoke_column_profile_browser.mjs <看板地址> <CSV 文件>')
+const temporaryRoot = process.env.TMPDIR || tmpdir()
+const downloadDirectory = await mkdtemp(join(temporaryRoot, 'column-profile-download-'))
 
 const browser = await chromium.launch({ headless: true })
 try {
   const page = await browser.newPage()
   const pageErrors = []
+  const consoleErrors = []
+  const failedResponses = []
   page.on('pageerror', error => pageErrors.push(error.message))
+  page.on('console', message => {
+    if (message.type() === 'error') consoleErrors.push(message.text())
+  })
+  page.on('response', response => {
+    if (response.status() >= 500) failedResponses.push(`${response.status()} ${response.url()}`)
+  })
 
   await page.goto(`${baseUrl}/join-datasets`)
   await page.getByLabel('导入 CSV 数据表').setInputFiles(csvPath)
@@ -20,6 +33,54 @@ try {
 
   const datasetId = await page.locator('.quality-picker select').evaluate(select => select.value)
   assert.ok(datasetId, '上传 CSV 后没有自动选择数据表')
+
+  const overview = page.locator('.column-profile-overview')
+  const overviewRows = overview.locator('tbody tr')
+  assert.equal(await overviewRows.count(), 4)
+  assert.match(await overview.innerText(), /amount[\s\S]*数值[\s\S]*1[\s\S]*16\.7%[\s\S]*8\.5 至 32/)
+  assert.match(await overview.innerText(), /organic（3 次）/)
+
+  const search = overview.getByLabel('搜索字段')
+  await search.fill('comment')
+  assert.equal(await overviewRows.count(), 1)
+  assert.match(await overviewRows.first().innerText(), /comment/)
+  await search.fill('')
+
+  await overview.getByLabel('字段类型').selectOption('numeric')
+  assert.equal(await overviewRows.count(), 1)
+  assert.match(await overviewRows.first().innerText(), /amount/)
+  await overview.getByLabel('字段类型').selectOption('all')
+
+  await overview.getByLabel('仅看有空值').check()
+  assert.equal(await overviewRows.count(), 2)
+  assert.match(await overview.innerText(), /amount/)
+  assert.match(await overview.innerText(), /comment/)
+  await overview.getByLabel('仅看有空值').uncheck()
+
+  await overview.getByRole('button', {name: '定位字段 comment 并查看画像'}).click()
+  await page.getByRole('heading', {name: '字段画像 · comment'}).waitFor()
+  await page.waitForFunction(() => document.activeElement?.id === 'quality-column-comment')
+
+  const csvDownloadPromise = page.waitForEvent('download')
+  await overview.getByRole('link', {name: '下载 CSV'}).click()
+  const csvDownload = await csvDownloadPromise
+  const csvPathname = join(downloadDirectory, csvDownload.suggestedFilename())
+  await csvDownload.saveAs(csvPathname)
+  const csvReport = await readFile(csvPathname, 'utf8')
+  for (const column of ['amount', 'channel', 'event_date', 'comment']) assert.ok(csvReport.includes(column))
+  assert.match(csvReport, /16\.7%/)
+  assert.match(csvReport, /organic（3 次，50\.0%）/)
+  assert.match(csvReport, /8\.5,32,18\.4/)
+
+  const markdownDownloadPromise = page.waitForEvent('download')
+  await overview.getByRole('link', {name: '下载 Markdown'}).click()
+  const markdownDownload = await markdownDownloadPromise
+  const markdownPath = join(downloadDirectory, markdownDownload.suggestedFilename())
+  await markdownDownload.saveAs(markdownPath)
+  const markdownReport = await readFile(markdownPath, 'utf8')
+  assert.match(markdownReport, /# 字段概览：profile_sample\.csv/)
+  for (const column of ['amount', 'channel', 'event_date', 'comment']) assert.ok(markdownReport.includes(`| ${column} |`))
+  assert.match(markdownReport, /organic（3 次，50\.0%）/)
 
   const profile = page.locator('.column-profile')
   const openProfile = async (column) => {
@@ -103,9 +164,12 @@ try {
   })
   assert.equal(await valueSelector.inputValue(), 'amount')
   assert.deepEqual(pageErrors, [], `看板页面发生脚本错误：${pageErrors.join('；')}`)
+  assert.deepEqual(consoleErrors, [], `看板页面发生 console.error：${consoleErrors.join('；')}`)
+  assert.deepEqual(failedResponses, [], `看板请求发生 HTTP 5xx：${failedResponses.join('；')}`)
 
   console.log(`COLUMN_PROFILE_DATASET_ID=${datasetId}`)
-  console.log('浏览器实跑通过：上传真实 CSV，逐字段核对数值、分类、日期和含空值文本画像，应用筛选并由画像预填图表字段。')
+  console.log('浏览器实跑通过：真实 CSV 导入、字段搜索/类型/空值筛选、定位原始列、下载并核对 CSV/Markdown 报告，以及逐字段画像和筛选/图表联动。')
 } finally {
   await browser.close()
+  await rm(downloadDirectory, {recursive: true, force: true})
 }
