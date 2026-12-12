@@ -64,7 +64,7 @@ def main() -> None:
 
             preview_body, _ = call(f"/api/demo/join/datasets/{dataset_id}")
             preview = json.loads(preview_body)
-            assert preview["dataset"]["row_count"] == 7
+            assert preview["dataset"]["row_count"] == 8
             assert preview["csv_text"].splitlines()[0] == (
                 "tenant_id,customer_id,order_id,order_date,status,amount_cents"
             )
@@ -149,7 +149,7 @@ def main() -> None:
                 os.environ["WAREHOUSE_STUDIO_DATA"] = previous_data_directory
 
     print(
-        "通过：从仓库 orders.csv 导入 7 行，确认字段类型并保存业务说明，"
+        "通过：从仓库 orders.csv 导入 8 行，确认字段类型并保存业务说明，"
         "生成并编辑 SQL 与 schema.yml 草稿，核对主键建议、ZIP 内容及原有 CSV 导出。"
     )
 
