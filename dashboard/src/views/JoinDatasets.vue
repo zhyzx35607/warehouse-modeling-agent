@@ -7,7 +7,7 @@
     <section class="panel">
       <div class="section-heading">
         <div><h2>业务数据表</h2><p>上传 CSV，或载入订单示例；载入后会自动选择 tenant_id + customer_id 复合键。</p></div>
-        <button class="secondary" :disabled="busy || !!valueMappingBusy || !!columnOperationBusy" @click="loadExamples">载入订单与客户示例</button>
+        <button class="secondary" :disabled="!!busy || !!valueMappingBusy || !!columnOperationBusy" @click="loadExamples">载入订单与客户示例</button>
       </div>
       <label class="file-picker">选择 CSV 文件
         <input type="file" accept=".csv,text/csv" multiple :disabled="!!valueMappingBusy || !!columnOperationBusy" @change="uploadFiles" aria-label="导入 CSV 数据表">
@@ -382,7 +382,7 @@
         <p class="hint">仅当两张表都包含同名字段时，才会添加后缀。</p>
       </details>
 
-      <button class="primary" :disabled="busy || !canPreview || !selectedOutputFields.length" @click="previewJoin">{{ busy === 'preview' ? '正在计算预览…' : '预览关联结果' }}</button>
+      <button class="primary" :disabled="!!busy || !canPreview || !selectedOutputFields.length" @click="previewJoin">{{ busy === 'preview' ? '正在计算预览…' : '预览关联结果' }}</button>
     </section>
 
     <p v-if="error" class="error" role="alert">{{ error }}</p>
@@ -436,10 +436,10 @@
         <details><summary>查看可执行 SQL</summary><pre class="executed-sql">{{ preview.sql }}</pre></details>
         <label class="export-name">输出数据表名称<input v-model.trim="saveName" maxlength="100" placeholder="orders_customers_joined"></label>
         <div class="actions">
-          <button class="secondary" :disabled="busy" @click="downloadCsv">{{ busy === 'csv' ? '正在生成 CSV…' : '下载完整合并 CSV' }}</button>
-          <button class="secondary" :disabled="busy" @click="executeSql">{{ busy === 'execute' ? '正在执行 SQL…' : '执行 SQL 并查看结果' }}</button>
-          <button class="primary" :disabled="busy" @click="downloadSql">{{ busy === 'sql' ? '正在生成 SQL…' : '下载可执行 SQL' }}</button>
-          <button class="secondary" :disabled="busy || !saveName" @click="saveJoin">{{ busy === 'save' ? '正在保存…' : '保存到数据表' }}</button>
+          <button class="secondary" :disabled="!!busy" @click="downloadCsv">{{ busy === 'csv' ? '正在生成 CSV…' : '下载完整合并 CSV' }}</button>
+          <button class="secondary" :disabled="!!busy" @click="executeSql">{{ busy === 'execute' ? '正在执行 SQL…' : '执行 SQL 并查看结果' }}</button>
+          <button class="primary" :disabled="!!busy" @click="downloadSql">{{ busy === 'sql' ? '正在生成 SQL…' : '下载可执行 SQL' }}</button>
+          <button class="secondary" :disabled="!!busy || !saveName" @click="saveJoin">{{ busy === 'save' ? '正在保存…' : '保存到数据表' }}</button>
         </div>
         <p v-if="exportMessage" class="hint" role="status">{{ exportMessage }}</p>
       </section>

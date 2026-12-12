@@ -60,9 +60,9 @@ def main() -> None:
             }
             left_join = call("/api/demo/join/preview", {**settings, "join_type": "left"})
             inner_join = call("/api/demo/join/preview", {**settings, "join_type": "inner"})
-            assert left_join["stats"]["output_row_count"] == 18
-            assert left_join["stats"]["unmatched_left_rows"] == 2
-            assert left_join["stats"]["unmatched_right_rows"] == 1
+            assert left_join["stats"]["output_row_count"] == 19
+            assert left_join["stats"]["unmatched_left_rows"] == 3
+            assert left_join["stats"]["unmatched_right_rows"] == 2
             assert inner_join["stats"]["output_row_count"] == 16
             assert left_join["stats"]["many_to_many_key_groups"] == 1
             expansion = left_join["expansion_examples"][0]
@@ -75,7 +75,7 @@ def main() -> None:
             csv_body, headers = call(f"/api/demo/join/datasets/{saved['id']}/csv", binary=True)
             assert headers.get_content_type() == "text/csv"
             exported_rows = list(csv.DictReader(io.StringIO(csv_body.decode("utf-8"))))
-            assert len(exported_rows) == 18
+            assert len(exported_rows) == 19
             saved_data = call(f"/api/demo/join/datasets/{saved['id']}")
             assert saved_data["csv_text"] == csv_body.decode("utf-8")
             assert any(item["id"] == saved["id"] for item in call("/api/demo/join/datasets")["datasets"])

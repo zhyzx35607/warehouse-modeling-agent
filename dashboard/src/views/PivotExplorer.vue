@@ -10,7 +10,7 @@
           <h2>选择数据表</h2>
           <p>选择已保存的数据表；可先在“关联预览”页面上传 CSV。</p>
         </div>
-        <button class="secondary" :disabled="busy" @click="loadDatasets(true)">刷新数据表</button>
+        <button class="secondary" :disabled="!!busy" @click="loadDatasets(true)">刷新数据表</button>
       </div>
       <div class="control-grid dataset-grid">
         <label>数据表
@@ -22,7 +22,7 @@
           </select>
         </label>
         <label>已保存的透视视图
-          <select v-model="selectedViewId" :disabled="!views.length || busy" @change="loadSelectedView">
+          <select v-model="selectedViewId" :disabled="!views.length || !!busy" @change="loadSelectedView">
             <option value="">请选择已保存的视图</option>
             <option v-for="view in views" :key="view.id" :value="view.id">{{ view.name }}</option>
           </select>
@@ -69,7 +69,7 @@
 
       <div class="filter-heading">
         <h3>筛选条件</h3>
-        <button class="text-button" :disabled="busy" @click="addFilter">添加筛选</button>
+        <button class="text-button" :disabled="!!busy" @click="addFilter">添加筛选</button>
       </div>
       <div v-for="(filter, index) in definition.filters" :key="index" class="filter-row">
         <label>字段
@@ -92,11 +92,11 @@
         <label class="filter-value">筛选值
           <input v-model="filter.value" type="text" placeholder="请输入筛选值" @input="clearResult">
         </label>
-        <button class="remove-button" :disabled="busy" :aria-label="`删除筛选条件 ${index + 1}`" @click="removeFilter(index)">删除</button>
+        <button class="remove-button" :disabled="!!busy" :aria-label="`删除筛选条件 ${index + 1}`" @click="removeFilter(index)">删除</button>
       </div>
 
       <div class="run-row">
-        <button class="primary" :disabled="busy || !canRun" @click="runPivot">{{ busy === 'query' ? '正在计算…' : '运行透视' }}</button>
+        <button class="primary" :disabled="!!busy || !canRun" @click="runPivot">{{ busy === 'query' ? '正在计算…' : '运行透视' }}</button>
         <span v-if="!numericColumns.length" class="hint">求和与平均值需要数值字段。</span>
       </div>
     </section>
@@ -118,7 +118,7 @@
                 <option value="chart">条形图</option>
               </select>
             </label>
-            <button class="secondary" :disabled="busy" @click="exportResult">下载 CSV</button>
+            <button class="secondary" :disabled="!!busy" @click="exportResult">下载 CSV</button>
           </div>
         </div>
 
@@ -164,7 +164,7 @@
         <div class="section-heading"><div><h2>保存透视视图</h2><p>之后可使用同一数据表重新打开这组设置。</p></div></div>
         <div class="save-row">
           <label>视图名称<input v-model.trim="viewName" maxlength="100" placeholder="按地区和月份汇总销售额"></label>
-          <button class="primary" :disabled="busy || !viewName" @click="saveView">{{ busy === 'save' ? '正在保存…' : savedViewId ? '保存修改' : '保存视图' }}</button>
+          <button class="primary" :disabled="!!busy || !viewName" @click="saveView">{{ busy === 'save' ? '正在保存…' : savedViewId ? '保存修改' : '保存视图' }}</button>
           <span v-if="savedViewId" class="saved-label" role="status">已保存</span>
         </div>
       </section>
