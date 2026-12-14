@@ -137,7 +137,7 @@
                 <td v-for="column in resultColumns" :key="column">{{ formatValue(rowValue(row, column)) }}</td>
                 <td class="numeric-cell">{{ formatValue(rowTotal(row)) }}</td>
               </tr>
-              <tr v-if="!sortedRows.length"><td :colspan="resultColumns.length + 2" class="empty-state">没有符合筛选条件的数据。</td></tr>
+              <tr v-if="!sortedRows.length"><td :colspan="resultColumns.length + 2" class="empty-state">没有符合筛选条件的数据；本次 SQL 仍可在下方查看和下载。</td></tr>
             </tbody>
             <tfoot v-if="sortedRows.length">
               <tr>
@@ -155,9 +155,22 @@
             <div class="chart-track"><div class="chart-bar" :style="{width: chartWidth(rowTotal(row))}"></div></div>
             <span class="chart-value">{{ formatValue(rowTotal(row)) }}</span>
           </div>
-          <p v-if="!sortedRows.length" class="empty-state">没有符合筛选条件的数据。</p>
+          <p v-if="!sortedRows.length" class="empty-state">没有符合筛选条件的数据；本次 SQL 仍可在下方查看和下载。</p>
           <div v-if="sortedRows.length" class="chart-total"><span>总计</span><strong>{{ formatValue(grandTotal) }}</strong></div>
         </div>
+      </section>
+
+      <section class="panel sql-panel" aria-label="本次查询 SQL">
+        <div class="section-heading">
+          <div><h2>本次查询 SQL</h2><p>以下 SQL 来自本次透视查询结果，不会在页面中重新拼接。</p></div>
+          <div class="sql-actions">
+            <button class="secondary" :disabled="!hasSql" @click="copySql">复制 SQL</button>
+            <button class="secondary" :disabled="!hasSql" @click="downloadSql">下载 SQL</button>
+          </div>
+        </div>
+        <p v-if="sqlCopyStatus" class="hint sql-copy-status" role="status">{{ sqlCopyStatus }}</p>
+        <pre v-if="hasSql" class="sql-code"><code>{{ resultSql }}</code></pre>
+        <p v-else class="empty-state sql-empty">接口未返回本次查询的 SQL，暂不可查看或下载。</p>
       </section>
 
       <section class="panel save-panel">
@@ -191,9 +204,11 @@ const result = ref(null)
 const busy = ref('')
 const loading = ref(false)
 const error = ref('')
+const sqlCopyStatus = ref('')
 const presentation = ref('table')
 const sortKey = ref('row')
 const sortDirection = ref(1)
+let queryRevision = 0
 const definition = reactive({ row: '', column: '', measure: '', aggregation: 'sum', filters: [] })
 
 const selectedDataset = computed(() => datasets.value.find(dataset => dataset.id === datasetId.value))
@@ -203,6 +218,8 @@ const canRun = computed(() => Boolean(
   definition.filters.every(filter => filter.column && filter.value !== '')
 ))
 const resultColumns = computed(() => (result.value?.columns || []).map(value => String(value)))
+const resultSql = computed(() => typeof result.value?.sql === 'string' ? result.value.sql : '')
+const hasSql = computed(() => resultSql.value.trim().length > 0)
 const sortedRows = computed(() => {
   const rows = [...(result.value?.rows || [])]
   return rows.sort((left, right) => compareValues(sortValue(left, sortKey.value), sortValue(right, sortKey.value)) * sortDirection.value)
@@ -231,9 +248,11 @@ watch(() => route.query.view_id, async viewId => {
 })
 
 function clearResult() {
+  queryRevision += 1
   result.value = null
   savedViewId.value = ''
   error.value = ''
+  sqlCopyStatus.value = ''
 }
 
 async function requestJson(path, options) {
@@ -260,6 +279,7 @@ async function loadDatasets(refresh = false) {
 
 async function selectDataset() {
   const id = datasetId.value
+  queryRevision += 1
   columns.value = []
   views.value = []
   selectedViewId.value = ''
@@ -320,19 +340,26 @@ function payloadDefinition() {
 
 async function runPivot() {
   if (!canRun.value || busy.value) return
+  const requestRevision = ++queryRevision
   busy.value = 'query'
   error.value = ''
   savedViewId.value = ''
+  result.value = null
   try {
-    result.value = await requestJson('/api/demo/pivot/query', {
+    const response = await requestJson('/api/demo/pivot/query', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({dataset_id: datasetId.value, ...payloadDefinition()}),
     })
-    sortKey.value = 'row'
-    sortDirection.value = 1
+    if (requestRevision === queryRevision) {
+      result.value = response
+      sortKey.value = 'row'
+      sortDirection.value = 1
+    }
   } catch (exception) {
-    error.value = exception.message
-    result.value = null
+    if (requestRevision === queryRevision) {
+      error.value = exception.message
+      result.value = null
+    }
   } finally {
     busy.value = ''
   }
@@ -361,8 +388,10 @@ async function saveView() {
 
 async function loadSelectedView() {
   if (!selectedViewId.value) return
+  const requestRevision = ++queryRevision
   busy.value = 'load'
   error.value = ''
+  result.value = null
   try {
     const view = await requestJson(`/api/demo/pivot/views/${encodeURIComponent(selectedViewId.value)}`)
     const saved = view.view || view
@@ -380,14 +409,17 @@ async function loadSelectedView() {
     presentation.value = values.presentation || 'table'
     viewName.value = saved.name || ''
     savedViewId.value = saved.id
-    result.value = await requestJson('/api/demo/pivot/query', {
+    const response = await requestJson('/api/demo/pivot/query', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({dataset_id: datasetId.value, ...payloadDefinition()}),
     })
+    if (requestRevision === queryRevision) result.value = response
     await loadViews()
   } catch (exception) {
-    error.value = exception.message
-    result.value = null
+    if (requestRevision === queryRevision) {
+      error.value = exception.message
+      result.value = null
+    }
   } finally {
     busy.value = ''
   }
@@ -413,6 +445,23 @@ async function exportResult() {
     downloadBlob(new Blob(['\uFEFF', csv], {type: 'text/csv;charset=utf-8'}), `${safeFilename(selectedDataset.value?.name || 'pivot')}.csv`)
   } catch (exception) {
     error.value = exception.message
+  }
+}
+
+function downloadSql() {
+  if (!hasSql.value) return
+  const filename = safeFilename(viewName.value || selectedDataset.value?.name || 'pivot')
+  downloadBlob(new Blob([resultSql.value], {type: 'text/sql;charset=utf-8'}), `${filename}.sql`)
+}
+
+async function copySql() {
+  if (!hasSql.value) return
+  sqlCopyStatus.value = ''
+  try {
+    await navigator.clipboard.writeText(resultSql.value)
+    sqlCopyStatus.value = 'SQL 已复制到剪贴板。'
+  } catch {
+    sqlCopyStatus.value = '复制失败，请手动选中并复制 SQL。'
   }
 }
 
@@ -530,6 +579,11 @@ td.numeric-cell,tfoot td{font-variant-numeric:tabular-nums}
 tfoot th,tfoot td{border-top:2px solid var(--color-border,#aab9bd);font-weight:700}
 .sort-button{background:transparent;color:inherit;padding:0;font-weight:inherit}
 .empty-state{text-align:center!important;color:var(--color-text-secondary,#64747a);padding:28px}
+.sql-panel .section-heading{align-items:center}
+.sql-actions{display:flex;gap:8px;flex-wrap:wrap}
+.sql-copy-status{margin:14px 0 0}
+.sql-code{max-height:420px;overflow:auto;margin:18px 0 0;padding:16px;border-radius:8px;background:var(--color-bg,#f3f6f7);color:var(--color-text,#18252d);font:13px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre}
+.sql-empty{margin:18px 0 0}
 .chart-list{display:grid;gap:13px;margin-top:24px}
 .chart-row{display:grid;grid-template-columns:minmax(100px,180px) minmax(120px,1fr) 100px;gap:12px;align-items:center}
 .chart-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}

@@ -1,5 +1,6 @@
 import csv
 import io
+import sqlite3
 
 import pytest
 
@@ -17,6 +18,28 @@ SALES = """Month,Region,Channel,Sales
 
 def saved_sales(tmp_path):
     return upload_dataset(tmp_path, "sales", SALES)["dataset"]["id"]
+
+
+def execute_sql_against_csv(sql, dataset_name, csv_text):
+    table_name = dataset_name[:-4] if dataset_name.lower().endswith(".csv") else dataset_name
+    quote = lambda value: '"' + value.replace('"', '""') + '"'
+    reader = csv.DictReader(io.StringIO(csv_text))
+    columns = reader.fieldnames
+    rows = list(reader)
+    connection = sqlite3.connect(":memory:")
+    try:
+        definitions = ", ".join(f"{quote(column)} TEXT" for column in columns)
+        connection.execute(f"CREATE TABLE {quote(table_name)} ({definitions})")
+        column_list = ", ".join(quote(column) for column in columns)
+        placeholders = ", ".join("?" for _ in columns)
+        connection.executemany(
+            f"INSERT INTO {quote(table_name)} ({column_list}) VALUES ({placeholders})",
+            [tuple(row[column] for column in columns) for row in rows],
+        )
+        cursor = connection.execute(sql)
+        return [description[0] for description in cursor.description], cursor.fetchall()
+    finally:
+        connection.close()
 
 
 def online_definition():
@@ -37,6 +60,43 @@ def test_query_applies_filters_before_aggregating_saved_csv(tmp_path):
     assert result["columns"] == ["2025-01", "2025-02"]
     assert [(row["row"], row["total"]) for row in result["rows"]] == [("North", 270), ("South", 80)]
     assert result["totals"] == {"values": {"2025-01": 200, "2025-02": 150}, "total": 350}
+    assert result["sql"] == (
+        'SELECT CASE WHEN TRIM(CAST("Region" AS TEXT)) = \'\' THEN NULL ELSE CAST("Region" AS TEXT) END AS "row", '
+        'CASE WHEN TRIM(CAST("Month" AS TEXT)) = \'\' THEN NULL ELSE CAST("Month" AS TEXT) END AS "column", '
+        'COALESCE(SUM(CAST(NULLIF(TRIM("Sales"), \'\') AS NUMERIC)), 0) AS "value"\n'
+        'FROM "sales"\n'
+        'WHERE "Channel" = \'Online\'\n'
+        'GROUP BY CASE WHEN TRIM(CAST("Region" AS TEXT)) = \'\' THEN NULL ELSE CAST("Region" AS TEXT) END, '
+        'CASE WHEN TRIM(CAST("Month" AS TEXT)) = \'\' THEN NULL ELSE CAST("Month" AS TEXT) END\n'
+        'ORDER BY CASE WHEN TRIM(CAST("Region" AS TEXT)) = \'\' THEN NULL ELSE CAST("Region" AS TEXT) END, '
+        'CASE WHEN TRIM(CAST("Month" AS TEXT)) = \'\' THEN NULL ELSE CAST("Month" AS TEXT) END;'
+    )
+    sql_columns, sql_rows = execute_sql_against_csv(result["sql"], "sales.csv", SALES)
+    assert sql_columns == ["row", "column", "value"]
+    assert {(row, column): value for row, column, value in sql_rows} == {
+        ("North", "2025-01"): 120,
+        ("North", "2025-02"): 150,
+        ("South", "2025-01"): 80,
+    }
+
+
+def test_query_sql_is_available_for_empty_count_results_and_escapes_filters(tmp_path):
+    dataset_id = saved_sales(tmp_path)
+    result = pivot_explorer.query(tmp_path, {
+        "dataset_id": dataset_id,
+        "row": "Region",
+        "aggregation": "count",
+        "filters": [{"column": "Channel", "operator": "eq", "value": "O'Reilly"}],
+    })
+
+    assert result["rows"] == []
+    assert result["sql"].startswith('SELECT CASE WHEN TRIM(CAST("Region" AS TEXT))')
+    assert 'COUNT(*) AS "value"' in result["sql"]
+    assert 'WHERE "Channel" = \'O\'\'Reilly\'' in result["sql"]
+    assert 'FROM "sales"' in result["sql"]
+    sql_columns, sql_rows = execute_sql_against_csv(result["sql"], "sales.csv", SALES)
+    assert sql_columns == ["row", "value"]
+    assert sql_rows == []
 
 
 def test_saved_view_reload_exports_its_filtered_result_and_is_dataset_scoped(tmp_path):
@@ -72,6 +132,17 @@ South,2025-02,
     }
 
     result = pivot_explorer.query(tmp_path, {"dataset_id": dataset_id, **definition})
+    sql_columns, sql_rows = execute_sql_against_csv(
+        result["sql"], "sales-with-blanks.csv", csv_text
+    )
+    assert sql_columns == ["row", "column", "value"]
+    assert {(row, column): value for row, column, value in sql_rows} == {
+        ("North", "2025-01"): 10,
+        ("North", "2025-02"): 0,
+        ("South", None): 7,
+        ("South", "2025-02"): 0,
+        (None, "2025-01"): 5,
+    }
     assert result["columns"] == ["2025-01", "2025-02", "(Missing)"]
     assert [(row["row"], row["values"], row["total"]) for row in result["rows"]] == [
         ("North", {"2025-01": 10, "2025-02": 0, "(Missing)": 0}, 10),
