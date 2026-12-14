@@ -602,6 +602,20 @@ class Handler(SimpleHTTPRequestHandler):
                         'text/plain; charset=utf-8',
                         filename='join-result.sql',
                     )
+                if path == '/api/demo/join/export/dictionary.md':
+                    from warehouse_modeling_agent.column_dictionary import build_dictionary, export_markdown
+
+                    csv_text = join_workbench.export_join_csv(data_directory, payload)
+                    dictionary = build_dictionary(
+                        csv_text,
+                        {'id': 'join-result', 'name': '关联结果'},
+                    )
+                    content = export_markdown(dictionary)
+                    return self.send_bytes(
+                        content.encode('utf-8'),
+                        'text/markdown; charset=utf-8',
+                        filename='join-field-dictionary.md',
+                    )
                 if path == '/api/demo/join/save':
                     return self.send_json(join_workbench.save_join(data_directory, payload))
                 return self.send_json({'detail': 'Unknown join workbench route'}, 404)

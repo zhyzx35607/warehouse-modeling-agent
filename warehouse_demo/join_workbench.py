@@ -10,6 +10,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from warehouse_modeling_agent.join_preview import export_csv, export_sql, preview_csv
 from warehouse_modeling_agent.join_workbench.core import MAX_JOIN_ROWS, _read_csv
+from warehouse_modeling_agent.query_presets import apply_preset, list_presets
 from warehouse_demo.sources import MAX_SOURCE_BYTES
 
 _IDENTIFIER = re.compile(r"^[a-f0-9]{32}$")
@@ -176,7 +177,7 @@ def load_examples(data_directory: Path, examples_directory: Path) -> dict:
 def _joined_result(data_directory: Path, payload: dict, *, include_rows: bool = True) -> dict:
     expected = {
         "left_dataset_id", "right_dataset_id", "key_pairs", "join_type", "suffixes",
-        "output_columns",
+        "output_columns", "summary", "query_presets",
     }
     if set(payload) - expected or not {"left_dataset_id", "right_dataset_id", "key_pairs"} <= set(payload):
         raise ValueError("Provide two dataset IDs and at least one key pair")
@@ -191,9 +192,12 @@ def _joined_result(data_directory: Path, payload: dict, *, include_rows: bool = 
 
     left = get_dataset(data_directory, payload["left_dataset_id"])
     right = get_dataset(data_directory, payload["right_dataset_id"])
-    return preview_csv(
-        left["csv_text"],
-        right["csv_text"],
+    filtered_sources, source_filters = _filter_join_sources(
+        data_directory, (left, right), payload.get("query_presets")
+    )
+    result = preview_csv(
+        filtered_sources[0]["csv_text"],
+        filtered_sources[1]["csv_text"],
         left_name=left["dataset"]["name"],
         right_name=right["dataset"]["name"],
         key_pairs=payload["key_pairs"],
@@ -201,13 +205,140 @@ def _joined_result(data_directory: Path, payload: dict, *, include_rows: bool = 
         suffixes=suffixes,
         output_columns=payload.get("output_columns"),
         preview_limit=100,
-        include_rows=include_rows,
+        include_rows=include_rows and "summary" not in payload,
     )
+    result["left_table"], result["right_table"] = _resolve_sqlite_table_names((left, right))
+    result["source_filters"] = source_filters
+    if "summary" in payload:
+        summary = _validate_join_summary(payload["summary"], result)
+        _validate_summary_values(summary, result, filtered_sources)
+        result["summary"] = summary
+        result = _materialize_summary(result, (left, right), include_rows=include_rows)
+    return result
+
+
+def _filter_join_sources(
+    data_directory: Path,
+    sources: tuple[dict, dict],
+    selection: object,
+) -> tuple[tuple[dict, dict], dict[str, dict[str, list]]]:
+    if selection is None:
+        selection = {}
+    if not isinstance(selection, dict) or set(selection) - {"left", "right"}:
+        raise ValueError("来源筛选方案需要分别指定 left 和 right")
+
+    filtered_sources = []
+    source_filters = {}
+    for side, source in zip(("left", "right"), sources):
+        preset_id = selection.get(side)
+        if preset_id in (None, ""):
+            filtered_sources.append(source)
+            continue
+        if not isinstance(preset_id, str):
+            raise ValueError("筛选方案 ID 必须是文本")
+        dataset_id = source["dataset"]["id"]
+        preset = next(
+            (item for item in list_presets(data_directory, dataset_id)
+             if item.get("id") == preset_id),
+            None,
+        )
+        if preset is None:
+            raise ValueError("所选数据表中不存在该筛选方案")
+        filtered = apply_preset(source["csv_text"], preset, preview_limit=0)
+        filtered_sources.append({**source, "csv_text": filtered["csv"]})
+        _, rows = _read_csv(filtered["csv"], source["dataset"]["name"])
+        condition_columns = list(dict.fromkeys(
+            condition["field"] for condition in preset["conditions"]
+        ))
+        matching_tuples = list(dict.fromkeys(
+            tuple(row[column] for column in condition_columns) for row in rows
+        ))
+        source_filters[side] = {
+            "columns": condition_columns,
+            "tuples": [list(values) for values in matching_tuples],
+        }
+    return tuple(filtered_sources), source_filters
+
+
+def _validate_join_summary(summary: object, result: dict) -> dict[str, str]:
+    if not isinstance(summary, dict) or set(summary) != {"group_column", "value_column"}:
+        raise ValueError("summary 需要包含 group_column 和 value_column")
+    group_column = summary.get("group_column")
+    value_column = summary.get("value_column")
+    if not isinstance(group_column, str) or not isinstance(value_column, str):
+        raise ValueError("汇总字段必须是文本")
+    selected_aliases = {item["column"] for item in result["selected_columns"]}
+    if group_column not in selected_aliases or value_column not in selected_aliases:
+        raise ValueError("分组字段和统计字段必须是已选择的输出字段")
+    if group_column == value_column:
+        raise ValueError("分组字段和统计字段不能相同")
+    if group_column in {"金额合计", "记录数"}:
+        raise ValueError("分组字段不能与汇总输出名称相同")
+    return {"group_column": group_column, "value_column": value_column}
+
+
+def _validate_summary_values(
+    summary: dict[str, str], result: dict, sources: tuple[dict, dict]
+) -> None:
+    measure = next(
+        item for item in result["selected_columns"]
+        if item["column"] == summary["value_column"]
+    )
+    source = sources[0] if measure["side"] == "left" else sources[1]
+    _, rows = _read_csv(source["csv_text"], source["dataset"]["name"])
+    for row_number, row in enumerate(rows, start=2):
+        text = row[measure["source_column"]].strip()
+        if not text:
+            continue
+        numeric_text = text.replace(",", "")
+        try:
+            number = Decimal(numeric_text)
+        except InvalidOperation as exc:
+            raise ValueError(
+                f"统计字段包含非数字值：{summary['value_column']}（第 {row_number} 行：{text}）"
+            ) from exc
+        if not number.is_finite() or not re.fullmatch(
+            r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", numeric_text
+        ):
+            raise ValueError(
+                f"统计字段包含非数字值：{summary['value_column']}（第 {row_number} 行：{text}）"
+            )
+
+
+def _materialize_summary(
+    result: dict, sources: tuple[dict, dict], *, include_rows: bool
+) -> dict:
+    connection = sqlite3.connect(":memory:")
+    try:
+        _populate_sqlite_sources(connection, sources)
+        connection.execute("PRAGMA query_only = ON")
+        cursor = connection.execute(export_sql(result))
+        columns = [description[0] for description in cursor.description or ()]
+        rows = []
+        group_count = 0
+        for values in cursor:
+            if include_rows and group_count == MAX_JOIN_ROWS:
+                raise ValueError(f"汇总结果超过 {MAX_JOIN_ROWS:,} 行导出上限")
+            if include_rows or group_count < 100:
+                rows.append(dict(zip(columns, values)))
+            group_count += 1
+        stats = dict(result["stats"])
+        stats["joined_row_count"] = stats["output_row_count"]
+        stats["output_row_count"] = group_count
+        result.update({
+            "columns": columns,
+            "rows": rows,
+            "preview_rows": rows[:100],
+            "stats": stats,
+        })
+        return result
+    finally:
+        connection.close()
 
 
 def preview_join(data_directory: Path, payload: dict) -> dict:
     result = _joined_result(data_directory, payload, include_rows=False)
-    return {
+    preview = {
         "columns": result["columns"],
         "rows": result["preview_rows"],
         "preview_rows": result["preview_rows"],
@@ -220,14 +351,18 @@ def preview_join(data_directory: Path, payload: dict) -> dict:
         "suffixes": result["suffixes"],
         "join_type": result["join_type"],
         "selected_columns": result["selected_columns"],
+        "source_filters": result["source_filters"],
         "sql": export_sql(result),
     }
+    if "summary" in result:
+        preview["summary"] = result["summary"]
+    return preview
 
 
 def save_join(data_directory: Path, payload: dict) -> dict:
     allowed = {
         "left_dataset_id", "right_dataset_id", "key_pairs", "join_type", "suffixes", "name",
-        "output_columns",
+        "output_columns", "summary", "query_presets",
     }
     required = {"left_dataset_id", "right_dataset_id", "key_pairs", "name"}
     if set(payload) - allowed or not required <= set(payload):
@@ -259,8 +394,11 @@ def execute_join(data_directory: Path, payload: dict) -> dict:
     query-only mode before the SELECT runs.
     """
     result = _joined_result(data_directory, payload, include_rows=False)
-    if result["stats"]["output_row_count"] > MAX_JOIN_ROWS:
+    if ("summary" not in result
+            and result["stats"]["output_row_count"] > MAX_JOIN_ROWS):
         raise ValueError(f"关联结果超过 {MAX_JOIN_ROWS:,} 行执行上限")
+    if result["stats"]["output_row_count"] > MAX_JOIN_ROWS:
+        raise ValueError(f"汇总结果超过 {MAX_JOIN_ROWS:,} 行执行上限")
 
     left = get_dataset(data_directory, payload["left_dataset_id"])
     right = get_dataset(data_directory, payload["right_dataset_id"])
@@ -426,15 +564,23 @@ def _quote_sqlite_identifier(value: str) -> str:
     return '"' + value.replace('"', '""') + '"'
 
 
-def _populate_sqlite_sources(connection: sqlite3.Connection, sources: tuple[dict, dict]) -> tuple[str, str]:
+def _resolve_sqlite_table_names(sources: tuple[dict, dict]) -> tuple[str, str]:
     table_names = []
-    for index, source in enumerate(sources, start=1):
-        dataset = source["dataset"]
-        base_name = _sqlite_table_name(dataset["name"])
+    for source in sources:
+        base_name = _sqlite_table_name(source["dataset"]["name"])
         table_name = base_name
-        while table_name in table_names:
+        index = 2
+        while table_name.casefold() in {name.casefold() for name in table_names}:
             table_name = f"{base_name}_{index}"
             index += 1
+        table_names.append(table_name)
+    return tuple(table_names)
+
+
+def _populate_sqlite_sources(connection: sqlite3.Connection, sources: tuple[dict, dict]) -> tuple[str, str]:
+    table_names = _resolve_sqlite_table_names(sources)
+    for source, table_name in zip(sources, table_names):
+        dataset = source["dataset"]
         columns = dataset["columns"]
         quoted_table = _quote_sqlite_identifier(table_name)
         column_definitions = ", ".join(
@@ -448,8 +594,7 @@ def _populate_sqlite_sources(connection: sqlite3.Connection, sources: tuple[dict
             f"INSERT INTO {quoted_table} ({column_names}) VALUES ({placeholders})",
             [tuple(row[column] for column in columns) for row in rows],
         )
-        table_names.append(table_name)
-    return tuple(table_names)
+    return table_names
 
 
 def _sqlite_key_expression(alias: str, column: str) -> str:
