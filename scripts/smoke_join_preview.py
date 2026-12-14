@@ -88,6 +88,7 @@ def main() -> None:
     customers = (examples / "customers.csv").read_text(encoding="utf-8")
     orders = (examples / "orders.csv").read_text(encoding="utf-8")
     artifacts = Path(tempfile.mkdtemp(prefix="join-preview-smoke-artifacts-"))
+    print(f"关联预览冒烟产物目录：{artifacts}")
     (artifacts / "customers.csv").write_text(customers, encoding="utf-8")
     (artifacts / "orders.csv").write_text(orders, encoding="utf-8")
 
