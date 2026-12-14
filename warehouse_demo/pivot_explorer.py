@@ -26,10 +26,10 @@ def datasets(data_directory: Path) -> list[dict]:
 def columns(data_directory: Path, dataset_id: str) -> list[dict]:
     source = get_dataset(data_directory, dataset_id)
     names, rows = _read_csv(source["csv_text"], source["dataset"]["name"])
+    numeric_names = _numeric_columns(names, rows)
     result = []
     for name in names:
-        values = [row[name].strip() for row in rows if row[name].strip()]
-        numeric = bool(values) and all(_decimal(value) is not None for value in values)
+        numeric = name in numeric_names
         result.append({"name": name, "type": "number" if numeric else "text", "numeric": numeric})
     return result
 
@@ -39,7 +39,8 @@ def query(data_directory: Path, payload: dict) -> dict:
     source = get_dataset(data_directory, dataset_id)
     names, records = _read_csv(source["csv_text"], source["dataset"]["name"])
     definition = _validate_definition(definition, names, records)
-    filtered = [row for row in records if _matches(row, definition["filters"])]
+    numeric_names = _numeric_columns(names, records)
+    filtered = [row for row in records if _matches(row, definition["filters"], numeric_names)]
     row_field, column_field = definition["row"], definition["column"]
     measure, aggregation = definition["measure"], definition["aggregation"]
 
@@ -88,12 +89,14 @@ def query(data_directory: Path, payload: dict) -> dict:
         },
         "total": _aggregate(all_values, aggregation),
     }
+    sql = _build_sql(source["dataset"]["name"], definition, numeric_names)
     return {
         "dataset_id": dataset_id,
         "columns": categories,
         "rows": output_rows,
         "totals": totals,
         "grand_total": totals["total"],
+        "sql": sql,
     }
 
 
@@ -168,6 +171,73 @@ def export_csv(data_directory: Path, view_id: str) -> bytes:
     return output.getvalue().encode("utf-8-sig")
 
 
+def _build_sql(dataset_name: str, definition: dict, numeric_names: set[str]) -> str:
+    table_name = dataset_name[:-4] if dataset_name.lower().endswith(".csv") else dataset_name
+    row_expression = _sql_category_expression(definition["row"])
+    group_expressions = [row_expression]
+    select_expressions = [f'{row_expression} AS "row"']
+    if definition["column"]:
+        column_expression = _sql_category_expression(definition["column"])
+        select_expressions.append(f'{column_expression} AS "column"')
+        group_expressions.append(column_expression)
+
+    if definition["aggregation"] == "count":
+        aggregate_expression = 'COUNT(*) AS "value"'
+    else:
+        measure = _sql_identifier(definition["measure"])
+        numeric_measure = f"CAST(NULLIF(TRIM({measure}), '') AS NUMERIC)"
+        if definition["aggregation"] == "sum":
+            aggregate_expression = f'COALESCE(SUM({numeric_measure}), 0) AS "value"'
+        else:
+            aggregate_expression = f'AVG({numeric_measure}) AS "value"'
+    select_expressions.append(aggregate_expression)
+
+    lines = [f"SELECT {', '.join(select_expressions)}", f"FROM {_sql_identifier(table_name)}"]
+    conditions = [_sql_filter_expression(item, numeric_names) for item in definition["filters"]]
+    if conditions:
+        lines.append(f"WHERE {' AND '.join(conditions)}")
+    group_by = ", ".join(group_expressions)
+    lines.extend((f"GROUP BY {group_by}", f"ORDER BY {group_by};"))
+    return "\n".join(lines)
+
+
+def _sql_category_expression(field: str) -> str:
+    identifier = _sql_identifier(field)
+    return f"CASE WHEN TRIM(CAST({identifier} AS TEXT)) = '' THEN NULL ELSE CAST({identifier} AS TEXT) END"
+
+
+def _sql_filter_expression(filter_: dict, numeric_names: set[str]) -> str:
+    field = _sql_identifier(filter_["column"])
+    operator = filter_["operator"]
+    expected = filter_["value"]
+    if operator in {"eq", "neq"}:
+        sql_operator = "=" if operator == "eq" else "<>"
+        return f"{field} {sql_operator} {_sql_literal(expected)}"
+    if operator == "contains":
+        return (
+            f"instr(LOWER(CAST({field} AS TEXT)), "
+            f"LOWER({_sql_literal(expected)})) > 0"
+        )
+
+    sql_operator = {"gt": ">", "gte": ">=", "lt": "<", "lte": "<="}[operator]
+    expected_number = _decimal(expected)
+    if expected_number is not None and filter_["column"] in numeric_names:
+        left = f"CAST(NULLIF(TRIM({field}), '') AS NUMERIC)"
+        right = str(expected_number)
+    else:
+        left = f"LOWER(CAST({field} AS TEXT))"
+        right = f"LOWER({_sql_literal(expected)})"
+    return f"{left} {sql_operator} {right}"
+
+
+def _sql_identifier(value: str) -> str:
+    return '"' + value.replace('"', '""') + '"'
+
+
+def _sql_literal(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
 def _query_request(payload: dict) -> tuple[str, dict]:
     if not isinstance(payload, dict) or set(payload) - {"dataset_id", "row", "column", "measure", "aggregation", "filters", "presentation"}:
         raise ValueError("Invalid pivot query parameters")
@@ -221,7 +291,7 @@ def _validate_definition(definition: dict, names: list[str], records: list[dict[
     }
 
 
-def _matches(row: dict[str, str], filters: list[dict]) -> bool:
+def _matches(row: dict[str, str], filters: list[dict], numeric_names: set[str]) -> bool:
     for filter_ in filters:
         actual, expected, operator = row[filter_["column"]], filter_["value"], filter_["operator"]
         if operator == "eq" and actual != expected:
@@ -232,7 +302,10 @@ def _matches(row: dict[str, str], filters: list[dict]) -> bool:
             return False
         if operator in {"gt", "gte", "lt", "lte"}:
             left, right = _decimal(actual), _decimal(expected)
-            left_value, right_value = (left, right) if left is not None and right is not None else (actual.casefold(), expected.casefold())
+            if filter_["column"] in numeric_names and left is not None and right is not None:
+                left_value, right_value = left, right
+            else:
+                left_value, right_value = actual.casefold(), expected.casefold()
             if operator == "gt" and not left_value > right_value:
                 return False
             if operator == "gte" and not left_value >= right_value:
@@ -242,6 +315,15 @@ def _matches(row: dict[str, str], filters: list[dict]) -> bool:
             if operator == "lte" and not left_value <= right_value:
                 return False
     return True
+
+
+def _numeric_columns(names: list[str], records: list[dict[str, str]]) -> set[str]:
+    numeric_names = set()
+    for name in names:
+        values = [record[name].strip() for record in records if record[name].strip()]
+        if values and all(_decimal(value) is not None for value in values):
+            numeric_names.add(name)
+    return numeric_names
 
 
 def _decimal(value: str) -> Decimal | None:
