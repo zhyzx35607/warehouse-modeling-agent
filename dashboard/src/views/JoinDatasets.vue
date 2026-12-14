@@ -393,6 +393,25 @@
         </label>
       </div>
 
+      <template v-if="leftDataset && rightDataset">
+        <div class="selection-grid join-preset-controls">
+          <label>左表筛选方案
+            <select v-model="joinPresetSelections[leftId]" @change="resetPreview">
+              <option value="">不筛选</option>
+              <option v-for="preset in joinPresetOptions[leftId] || []" :key="preset.id" :value="preset.id">{{ preset.name }}</option>
+            </select>
+          </label>
+          <label>右表筛选方案
+            <select v-model="joinPresetSelections[rightId]" @change="resetPreview">
+              <option value="">不筛选</option>
+              <option v-for="preset in joinPresetOptions[rightId] || []" :key="preset.id" :value="preset.id">{{ preset.name }}</option>
+            </select>
+          </label>
+        </div>
+        <p class="hint">筛选在关联前应用，明细、汇总和导出沿用同一方案；也可在上方保存并应用筛选方案。</p>
+        <p v-if="joinPresetErrors[leftId] || joinPresetErrors[rightId]" class="error" role="alert">{{ joinPresetErrors[leftId] || joinPresetErrors[rightId] }}</p>
+      </template>
+
       <div v-if="leftDataset && rightDataset" class="key-section">
         <div class="section-heading"><div><h3>关联字段</h3><p>每行是一组等值条件；全部字段都相同时才匹配。字段旁显示两侧样例值。</p></div><button class="text-button" :disabled="!canAddKey" @click="addKeyPair">添加字段</button></div>
         <div v-for="(pair, index) in keyPairs" :key="index" class="key-row">
@@ -425,7 +444,37 @@
         <p class="hint">仅当两张表都包含同名字段时，才会添加后缀。</p>
       </details>
 
-      <button class="primary" :disabled="!!busy || !canPreview || !selectedOutputFields.length" @click="previewJoin">{{ busy === 'preview' ? '正在计算预览…' : '预览关联结果' }}</button>
+      <div v-if="leftDataset && rightDataset" class="join-result-controls">
+        <div class="selection-grid">
+          <label>结果模式
+            <select v-model="resultMode">
+              <option value="detail">关联明细</option>
+              <option value="summary">指标汇总</option>
+            </select>
+          </label>
+          <template v-if="resultMode === 'summary'">
+            <label>分组字段
+              <select v-model="summaryGroupColumn" aria-label="汇总分组字段">
+                <option value="">选择分组字段</option>
+                <option v-for="field in selectedSummaryFields" :key="field.id" :value="field.alias" :disabled="['金额合计', '记录数'].includes(field.alias)">{{ field.alias }} · {{ field.side === 'left' ? '左表' : '右表' }}</option>
+              </select>
+            </label>
+            <label>求和字段
+              <select v-model="summaryValueColumn" aria-label="汇总求和字段">
+                <option value="">选择数值字段</option>
+                <option v-for="field in selectedSummaryFields" :key="field.id" :value="field.alias">{{ field.alias }} · {{ field.side === 'left' ? '左表' : '右表' }}</option>
+              </select>
+            </label>
+          </template>
+        </div>
+        <template v-if="resultMode === 'summary'">
+          <p class="hint">从已勾选的输出字段中选择 1 个分组字段和 1 个数值字段，输出「金额合计」与「记录数」。数值字段须为可求和的数字。</p>
+          <p class="hint"><code>COUNT(*)</code> 统计关联结果行数，不是去重订单数；一对多关联可能使同一订单计入多行。</p>
+          <p v-if="summaryValidationMessage" class="hint" role="status">{{ summaryValidationMessage }}</p>
+        </template>
+      </div>
+
+      <button class="primary" :disabled="!!busy || !canPreview || !selectedOutputFields.length || !!summaryValidationMessage" @click="previewJoin">{{ busy === 'preview' ? '正在计算预览…' : '预览关联结果' }}</button>
 
       <section v-if="leftDataset && rightDataset" class="fanout-panel" aria-labelledby="fanout-title">
         <div class="section-heading">
@@ -444,8 +493,9 @@
               <option v-for="column in fanoutNumericColumns" :key="column.name" :value="column.name">{{ fieldLabel(fanoutMeasureDatasetId, column.name) }}</option>
             </select>
           </label>
-          <button class="primary" :disabled="!!busy || !!fanoutBusy || !canPreview || !fanoutMeasureColumn || fanoutColumnsBusy" @click="previewFanout">{{ fanoutBusy ? '正在分析…' : '分析关联扇出' }}</button>
+          <button class="primary" :disabled="!!busy || !!fanoutBusy || !canPreview || !fanoutMeasureColumn || fanoutColumnsBusy || hasJoinQueryPresets" @click="previewFanout">{{ fanoutBusy ? '正在分析…' : '分析关联扇出' }}</button>
         </div>
+        <p v-if="hasJoinQueryPresets" class="hint">扇出分析暂不支持筛选方案；请先将左右表筛选方案设为「不筛选」。汇总模式不影响扇出分析。</p>
         <p v-if="fanoutColumnsBusy" class="hint" role="status">正在识别数值字段…</p>
         <p v-else-if="fanoutColumnsError" class="error" role="alert">{{ fanoutColumnsError }}</p>
         <p v-else-if="!fanoutNumericColumns.length" class="hint">所选来源表没有可用于求和的数值字段。</p>
@@ -603,6 +653,13 @@ const datasets = ref([])
 const leftId = ref('')
 const rightId = ref('')
 const joinType = ref('left')
+const resultMode = ref('detail')
+const summaryGroupColumn = ref('')
+const summaryValueColumn = ref('')
+const joinPresetSelections = reactive({})
+const joinPresetOptions = reactive({})
+const joinPresetErrors = reactive({})
+const joinPresetVersions = new Map()
 const fanoutMeasureSide = ref('left')
 const fanoutMeasureColumn = ref('')
 const fanoutColumnMetadata = ref([])
@@ -688,6 +745,37 @@ const queryOperatorOptions = [
 
 const leftDataset = computed(() => datasets.value.find(dataset => dataset.id === leftId.value))
 const rightDataset = computed(() => datasets.value.find(dataset => dataset.id === rightId.value))
+const selectedSummaryFields = computed(() => {
+  const leftColumns = leftDataset.value?.columns || []
+  const rightColumns = rightDataset.value?.columns || []
+  const leftNames = new Set(leftColumns.map(caseFoldColumnName))
+  const rightNames = new Set(rightColumns.map(caseFoldColumnName))
+  const usedNames = new Set()
+  const fields = []
+  for (const [side, columns] of [['left', leftColumns], ['right', rightColumns]]) {
+    for (const column of columns) {
+      const nameKey = caseFoldColumnName(column)
+      const base = leftNames.has(nameKey) && rightNames.has(nameKey) ? column + suffixes[side] : column
+      let alias = base
+      let index = 2
+      while (usedNames.has(caseFoldColumnName(alias))) alias = `${base}_${index++}`
+      usedNames.add(caseFoldColumnName(alias))
+      fields.push({id: fieldId(side, column), side, alias})
+    }
+  }
+  const selected = new Set(selectedOutputFields.value)
+  return fields.filter(field => selected.has(field.id))
+})
+const summaryValidationMessage = computed(() => {
+  if (resultMode.value !== 'summary') return ''
+  if (!summaryGroupColumn.value || !summaryValueColumn.value) return '请选择分组字段和求和字段后再预览。'
+  if (summaryGroupColumn.value === summaryValueColumn.value) return '分组字段和求和字段不能相同。'
+  if (['金额合计', '记录数'].includes(summaryGroupColumn.value)) return '分组字段不能与「金额合计」或「记录数」同名。'
+  const aliases = new Set(selectedSummaryFields.value.map(field => field.alias))
+  return aliases.has(summaryGroupColumn.value) && aliases.has(summaryValueColumn.value)
+    ? '' : '汇总字段已发生变化，请重新选择。'
+})
+const hasJoinQueryPresets = computed(() => Boolean(joinPresetSelections[leftId.value] || joinPresetSelections[rightId.value]))
 const fanoutMeasureDatasetId = computed(() => fanoutMeasureSide.value === 'left' ? leftId.value : rightId.value)
 const fanoutNumericColumns = computed(() => fanoutColumnMetadata.value.filter(column => column.numeric))
 const previewRows = computed(() => preview.value?.preview_rows ?? preview.value?.rows ?? [])
@@ -754,10 +842,22 @@ watch([leftId, rightId], () => {
   selectedOutputFields.value = leftDataset.value && rightDataset.value
     ? [...leftDataset.value.columns.map(column => fieldId('left', column)), ...rightDataset.value.columns.map(column => fieldId('right', column))]
     : []
+  summaryGroupColumn.value = ''
+  summaryValueColumn.value = ''
+  void loadJoinQueryPresets(leftId.value)
+  if (rightId.value !== leftId.value) void loadJoinQueryPresets(rightId.value)
   resetPreview()
 })
 
 watch(joinType, resetPreview)
+watch([resultMode, summaryGroupColumn, summaryValueColumn], resetPreview)
+watch(selectedSummaryFields, fields => {
+  const aliases = new Set(fields.map(field => field.alias))
+  if (!aliases.has(summaryGroupColumn.value)) summaryGroupColumn.value = ''
+  if (!aliases.has(summaryValueColumn.value)) summaryValueColumn.value = ''
+  resetPreview()
+})
+watch(() => [joinPresetSelections[leftId.value], joinPresetSelections[rightId.value]], resetPreview)
 watch(fanoutMeasureDatasetId, loadFanoutColumns, {immediate: true})
 
 watch(qualityId, loadQuality)
@@ -775,6 +875,11 @@ async function requestJson(path, options) {
 
 function fieldId(side, column) {
   return `${side}::${column}`
+}
+
+function caseFoldColumnName(value) {
+  return Array.from(value, character => character === 'ı' ? character : character.toUpperCase().toLowerCase())
+    .join('').replace(/ß/g, 'ss')
 }
 
 function fieldLabel(datasetId, column) {
@@ -828,13 +933,13 @@ async function loadFanoutColumns(datasetId) {
 }
 
 async function previewFanout() {
-  if (!canPreview.value || !fanoutMeasureColumn.value || busy.value || fanoutBusy.value) return
+  if (!canPreview.value || !fanoutMeasureColumn.value || busy.value || fanoutBusy.value || hasJoinQueryPresets.value) return
   const version = ++fanoutVersion
   fanoutBusy.value = true
   fanoutError.value = ''
   fanoutResult.value = null
   const payload = {
-    ...requestPayload(),
+    ...requestPayload(false),
     measure_side: fanoutMeasureSide.value,
     measure_column: fanoutMeasureColumn.value,
   }
@@ -866,6 +971,26 @@ function outputColumns() {
     const separator = value.indexOf('::')
     return {side: value.slice(0, separator), column: value.slice(separator + 2)}
   })
+}
+
+function syncJoinQueryPresets(datasetId, presets) {
+  joinPresetVersions.set(datasetId, (joinPresetVersions.get(datasetId) || 0) + 1)
+  joinPresetOptions[datasetId] = [...presets]
+  if (!presets.some(preset => preset.id === joinPresetSelections[datasetId])) joinPresetSelections[datasetId] = ''
+}
+
+async function loadJoinQueryPresets(datasetId) {
+  if (!datasetId) return
+  const version = (joinPresetVersions.get(datasetId) || 0) + 1
+  joinPresetVersions.set(datasetId, version)
+  if (!joinPresetSelections[datasetId]) joinPresetSelections[datasetId] = ''
+  joinPresetErrors[datasetId] = ''
+  try {
+    const result = await requestJson(`/api/demo/join/datasets/${encodeURIComponent(datasetId)}/query-presets`)
+    if (version === joinPresetVersions.get(datasetId)) syncJoinQueryPresets(datasetId, result.presets || [])
+  } catch (exception) {
+    if (version === joinPresetVersions.get(datasetId)) joinPresetErrors[datasetId] = exception.message || '无法载入筛选方案。'
+  }
 }
 
 async function loadDatasets() {
@@ -1281,6 +1406,7 @@ async function loadQueryPresets(preferredPresetId = '') {
     const result = await requestJson(`/api/demo/join/datasets/${encodeURIComponent(qualityId.value)}/query-presets`)
     if (version !== queryPresetsVersion) return
     queryPresets.value = result.presets || []
+    syncJoinQueryPresets(qualityId.value, queryPresets.value)
     const selected = queryPresets.value.find(preset => preset.id === preferredPresetId) || queryPresets.value[0]
     if (selected) {
       selectedQueryPresetId.value = selected.id
@@ -1340,6 +1466,7 @@ async function saveQueryPreset() {
     })
     const preset = presetFromResponse(result)
     queryPresets.value.push(preset)
+    syncJoinQueryPresets(qualityId.value, queryPresets.value)
     selectedQueryPresetId.value = preset.id
     setQueryPresetEditor(preset)
   } catch (exception) {
@@ -1361,6 +1488,7 @@ async function renameQueryPreset() {
     const renamed = presetFromResponse(result)
     const index = queryPresets.value.findIndex(preset => preset.id === renamed.id)
     if (index !== -1) queryPresets.value[index] = renamed
+    syncJoinQueryPresets(qualityId.value, queryPresets.value)
     setQueryPresetEditor(renamed)
   } catch (exception) {
     queryError.value = exception.message
@@ -1376,6 +1504,7 @@ async function deleteQueryPreset() {
   try {
     await requestJson(`${queryPresetsPath()}/${encodeURIComponent(selectedQueryPresetId.value)}`, {method: 'DELETE'})
     queryPresets.value = queryPresets.value.filter(preset => preset.id !== selectedQueryPresetId.value)
+    syncJoinQueryPresets(qualityId.value, queryPresets.value)
     const next = queryPresets.value[0]
     selectedQueryPresetId.value = next?.id || ''
     queryResult.value = null
@@ -1393,12 +1522,15 @@ async function deleteQueryPreset() {
 
 async function applyQueryPreset() {
   if (!selectedQueryPresetId.value || queryBusy.value) return
+  const datasetId = qualityId.value
+  const presetId = selectedQueryPresetId.value
   queryBusy.value = 'apply'
   queryError.value = ''
   queryResult.value = null
   try {
-    const result = await requestJson(`${queryPresetsPath()}/${encodeURIComponent(selectedQueryPresetId.value)}/apply`, {method: 'POST'})
-    queryResult.value = result.result || result
+    const result = await requestJson(`${queryPresetsPath()}/${encodeURIComponent(presetId)}/apply`, {method: 'POST'})
+    if (datasetId === qualityId.value) queryResult.value = result.result || result
+    joinPresetSelections[datasetId] = presetId
   } catch (exception) {
     queryError.value = exception.message
   } finally {
@@ -1476,6 +1608,7 @@ function resetPreview() {
   execution.value = null
   savedDataset.value = null
   error.value = ''
+  exportMessage.value = ''
   resetFanoutResult()
 }
 
@@ -1489,8 +1622,8 @@ function removeKeyPair(index) {
   resetPreview()
 }
 
-function requestPayload() {
-  return {
+function requestPayload(includeResultOptions = true) {
+  const payload = {
     left_dataset_id: leftId.value,
     right_dataset_id: rightId.value,
     key_pairs: keyPairs.value.map(pair => ({...pair})),
@@ -1498,10 +1631,20 @@ function requestPayload() {
     suffixes: {...suffixes},
     output_columns: outputColumns(),
   }
+  if (includeResultOptions) {
+    if (resultMode.value === 'summary') {
+      payload.summary = {group_column: summaryGroupColumn.value, value_column: summaryValueColumn.value}
+    }
+    const queryPresets = {}
+    if (joinPresetSelections[leftId.value]) queryPresets.left = joinPresetSelections[leftId.value]
+    if (joinPresetSelections[rightId.value]) queryPresets.right = joinPresetSelections[rightId.value]
+    if (Object.keys(queryPresets).length) payload.query_presets = queryPresets
+  }
+  return payload
 }
 
 async function previewJoin() {
-  if (!canPreview.value || busy.value) return
+  if (!canPreview.value || !selectedOutputFields.value.length || summaryValidationMessage.value || busy.value) return
   const version = ++resultVersion
   busy.value = 'preview'
   error.value = ''
@@ -1658,6 +1801,8 @@ h2{font-size:21px;margin:0 0 12px}h3{font-size:16px;margin:10px 0}
 .file-picker,.selection-grid label,.key-row label,.save-controls label{display:grid;gap:7px;font-size:13px;font-weight:600}
 .file-picker{display:inline-grid;margin-top:14px}
 .selection-grid{display:grid;grid-template-columns:repeat(3,minmax(160px,1fr));gap:14px;margin:18px 0}
+.join-preset-controls{grid-template-columns:repeat(2,minmax(160px,1fr))}
+.join-result-controls{margin:18px 0;padding-top:4px;border-top:1px solid #ccd4d6}
 select,input{min-width:0;padding:10px;border:1px solid #a6b4b8;border-radius:8px;background:var(--color-bg-elevated,#f7fafb);color:inherit}
 button,.button{padding:10px 15px;border:1px solid transparent;border-radius:8px;background:var(--color-accent,#087f8c);color:#fff;cursor:pointer;text-decoration:none;font:inherit;font-size:13px}
 button:disabled{opacity:.5;cursor:default}.secondary{background:transparent;border-color:#789096;color:var(--color-text,#283848)}

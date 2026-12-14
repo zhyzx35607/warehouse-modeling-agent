@@ -282,8 +282,8 @@ try {
   const settings = page.locator('section.panel').filter({ has: page.getByRole('heading', { name: '关联设置', exact: true }) })
   const mode = settings.locator('select:has(option[value="summary"])')
   await mode.selectOption('summary')
-  await settings.getByLabel(/^(分组字段|维度字段)$/).selectOption('地区')
-  await settings.getByLabel(/^(金额字段|数值字段|求和字段|统计字段)$/).selectOption('金额')
+  await settings.getByLabel('汇总分组字段').selectOption('地区')
+  await settings.getByLabel('汇总求和字段').selectOption('金额')
   const initialSummary = await postThroughPage('summary-initial', '/api/demo/join/preview', () => previewButton.click())
   assert.deepEqual(initialSummary.payload.summary, { group_column: '地区', value_column: '金额' })
   assert.equal(initialSummary.payload.join_type, 'left')
@@ -308,8 +308,9 @@ try {
   const presets = page.locator('.query-presets')
   await presets.getByLabel('方案名称', { exact: true }).fill('华东订单')
   const condition = presets.locator('.query-condition').first()
-  await condition.getByLabel('字段', { exact: true }).selectOption('地区')
-  await condition.getByLabel('条件', { exact: true }).selectOption('eq')
+  const conditionFields = condition.locator('select')
+  await conditionFields.nth(0).selectOption('地区')
+  await conditionFields.nth(1).selectOption('eq')
   await condition.getByLabel('匹配值', { exact: true }).fill('华东')
   const saved = await postThroughPage('preset-saved', `/api/demo/join/datasets/${orders.id}/query-presets`, () =>
     presets.getByRole('button', { name: '保存为新方案', exact: true }).click(),
@@ -374,6 +375,7 @@ try {
   assert.deepEqual(diagnostics.pageErrors, [], '页面出现 pageerror')
   assert.deepEqual(diagnostics.consoleErrors, [], '浏览器出现 console error')
   assert.deepEqual(diagnostics.serverErrors, [], '浏览器收到 5xx 响应')
+  assert.deepEqual(diagnostics.failedRequests, [], '浏览器请求失败')
   console.log('Playwright 通过：真实上传、150/2 与 80/1 汇总、既有华东筛选、SQL 下载/执行、明细及字典回归。')
 } catch (error) {
   await saveJson('browser-failure', { message: error.message, stack: error.stack, url: page.url() })
