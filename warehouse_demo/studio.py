@@ -2,8 +2,11 @@
 from base64 import b64decode
 from binascii import Error
 from contextlib import closing
+from datetime import datetime, timezone
+import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -13,10 +16,181 @@ from .scd2 import Dimension
 
 DIALECTS = ('sqlite', 'postgresql', 'doris', 'duckdb')
 MAX_REQUEST = 16 * 1024 * 1024
+_VERSION_ID = re.compile(r'^[0-9a-f]{32}$')
+_VERSION_FILE_LIMIT = 16 * 1024 * 1024
 
 
 def data_directory(root):
     return Path(os.environ.get('WAREHOUSE_STUDIO_DATA', root / '.demo-data'))
+
+
+def _versions_directory(data_directory):
+    """Return the directory containing persisted model blueprint versions."""
+    return Path(data_directory) / 'studio' / 'versions'
+
+
+def _safe_versions_directory(directory):
+    """Return whether the managed directory path is free of redirects.
+
+    ``data_directory`` may itself be a symlink when callers configure a
+    shared data root.  The ``studio`` and ``versions`` components are owned by
+    this module, however, so following a symlink in either component could
+    make model versions read from or written to an unrelated location.
+    """
+    return not directory.is_symlink() and not directory.parent.is_symlink()
+
+
+def _version_path(data_directory, version_id):
+    if not isinstance(version_id, str) or not _VERSION_ID.fullmatch(version_id):
+        raise ValueError('Invalid model version ID')
+    directory = _versions_directory(data_directory)
+    if not _safe_versions_directory(directory):
+        raise ValueError('Invalid model version path')
+    path = directory / f'{version_id}.json'
+    # Version IDs are allow-listed above. Keep this check in place so a future
+    # change to the ID format cannot accidentally turn this into path traversal.
+    if path.resolve().parent != directory.resolve():
+        raise ValueError('Invalid model version path')
+    return path
+
+
+def _version_timestamp(path):
+    return datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(
+        timespec='microseconds'
+    ).replace('+00:00', 'Z')
+
+
+def _blueprint_counts(blueprint):
+    tables = blueprint.get('tables', []) if isinstance(blueprint, dict) else []
+    table_count = len(tables) if isinstance(tables, list) else 0
+    field_count = sum(
+        len(table.get('columns', []))
+        for table in tables
+        if isinstance(table, dict) and isinstance(table.get('columns', []), list)
+    )
+    return table_count, field_count
+
+
+def _version_metadata(version_id, created_at, blueprint):
+    table_count, field_count = _blueprint_counts(blueprint)
+    return {
+        'id': version_id,
+        'created_at': created_at,
+        'table_count': table_count,
+        'field_count': field_count,
+    }
+
+
+def _read_version_record(path, version_id):
+    if (
+        not _safe_versions_directory(path.parent)
+        or path.is_symlink()
+        or not path.is_file()
+        or path.resolve().parent != path.parent.resolve()
+    ):
+        raise FileNotFoundError('Model version not found')
+    if path.stat().st_size > _VERSION_FILE_LIMIT:
+        raise ValueError('Model version exceeds the read limit')
+    try:
+        record = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError('Model version is not valid JSON') from exc
+    if not isinstance(record, dict):
+        raise ValueError('Model version must be an object')
+
+    # Versions written by this module use an envelope so list responses can
+    # expose stable metadata without changing the reviewed blueprint shape.
+    blueprint = record.get('blueprint')
+    if isinstance(blueprint, dict):
+        created_at = record.get('created_at')
+        if not isinstance(created_at, str) or not created_at:
+            created_at = _version_timestamp(path)
+        metadata = _version_metadata(version_id, created_at, blueprint)
+        return metadata, blueprint
+
+    # Accept a direct blueprint as well. This keeps files produced by an early
+    # development build readable and makes the on-disk format forward-compatible.
+    if isinstance(record.get('tables'), list):
+        created_at = _version_timestamp(path)
+        return _version_metadata(version_id, created_at, record), record
+    raise ValueError('Model version does not contain a blueprint')
+
+
+def _persist_model_version(data_directory, version_id, blueprint, created_at=None):
+    path = _version_path(data_directory, version_id)
+    directory = path.parent
+    directory.mkdir(parents=True, exist_ok=True)
+    created_at = created_at or datetime.now(timezone.utc).isoformat(
+        timespec='microseconds'
+    ).replace('+00:00', 'Z')
+    metadata = _version_metadata(version_id, created_at, blueprint)
+    record = metadata | {'blueprint': blueprint}
+    temporary = directory / f'.{version_id}.{uuid4().hex}.tmp'
+    try:
+        temporary.write_text(
+            json.dumps(record, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False) + '\n',
+            encoding='utf-8',
+        )
+        temporary.replace(path)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+    return metadata
+
+
+def list_model_versions(data_directory):
+    """List persisted model versions, newest first.
+
+    A partially written or manually corrupted file is ignored. The compile
+    operation writes atomically, so this only affects files left by an
+    interrupted external edit and must not make the list endpoint fail.
+    """
+    directory = _versions_directory(data_directory)
+    if not _safe_versions_directory(directory) or not directory.is_dir():
+        return []
+    versions = []
+    for path in directory.glob('*.json'):
+        version_id = path.stem
+        if not _VERSION_ID.fullmatch(version_id):
+            continue
+        try:
+            metadata, _ = _read_version_record(path, version_id)
+            versions.append((path.stat().st_mtime_ns, metadata))
+        except (FileNotFoundError, OSError, ValueError, TypeError, KeyError):
+            continue
+    versions.sort(key=lambda item: (item[1]['created_at'], item[1]['id']), reverse=True)
+    return [metadata for _, metadata in versions]
+
+
+def read_model_version(data_directory, version_id):
+    """Read one persisted blueprint by its version ID."""
+    path = _version_path(data_directory, version_id)
+    _, blueprint = _read_version_record(path, version_id)
+    return blueprint
+
+
+def get_model_version(data_directory, version_id):
+    """Return the public metadata and blueprint for one model version."""
+    path = _version_path(data_directory, version_id)
+    return _read_version_record(path, version_id)
+
+
+def compare_model_versions(data_directory, before, after):
+    """Compare two saved blueprints with the deterministic model diff module."""
+    if before == after:
+        raise ValueError('Choose two different model versions')
+    left = read_model_version(data_directory, before)
+    right = read_model_version(data_directory, after)
+    from .model_diff import compare_models
+
+    return compare_models(left, right)
+
+
+# These short aliases keep transport adapters independent of the storage
+# naming while preserving the explicit public helper names above.
+list_versions = list_model_versions
+read_version = read_model_version
+diff_versions = compare_model_versions
 
 
 def dataset_from(payload):
@@ -92,12 +266,15 @@ def operate(action, payload, output):
         raise ValueError('Provide the reviewed blueprint')
     sql = {dialect: compile_blueprint(blueprint, dialect) for dialect in DIALECTS}
     lineage = blueprint_lineage(blueprint)
-    output = output / 'studio'
+    data_root = Path(output)
+    output = data_root / 'studio'
     output.mkdir(parents=True, exist_ok=True)
     identifier = uuid4().hex
     with TemporaryDirectory(dir=output) as temp:
         working = Path(temp) / 'warehouse.sqlite'
         counts = materialize_sqlite(dataset, blueprint, working)
         working.replace(output / (identifier + '.sqlite'))
+    model_version = _persist_model_version(data_root, identifier, blueprint)
     return dict(sql=sql, lineage=lineage, materialized=counts,
-                download=f'/api/demo/v2/database/{identifier}')
+                download=f'/api/demo/v2/database/{identifier}',
+                model_version=model_version)

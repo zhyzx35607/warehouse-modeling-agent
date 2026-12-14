@@ -85,6 +85,66 @@
       </div>
     </section>
 
+    <section class="panel" aria-labelledby="model-diff-title">
+      <h2 id="model-diff-title">模型版本差异</h2>
+      <p>选择两个已编译的模型版本，查看模型表、字段和关系的新增、删除与修改。</p>
+      <div class="controls model-diff-controls">
+        <label>变更前版本（左侧）
+          <select v-model="modelDiffLeftId" :disabled="modelVersionsLoading || !modelVersions.length">
+            <option value="">请选择版本</option>
+            <option v-for="version in modelVersions" :key="'left-' + version.id" :value="version.id">{{ versionLabel(version) }}</option>
+          </select>
+        </label>
+        <label>变更后版本（右侧）
+          <select v-model="modelDiffRightId" :disabled="modelVersionsLoading || !modelVersions.length">
+            <option value="">请选择版本</option>
+            <option v-for="version in modelVersions" :key="'right-' + version.id" :value="version.id">{{ versionLabel(version) }}</option>
+          </select>
+        </label>
+        <button type="button" :disabled="modelDiffLoading || modelVersionsLoading || !canCompareModels" @click="loadModelDiff">
+          {{ modelDiffLoading ? '正在比较…' : '比较模型版本' }}
+        </button>
+        <a v-if="modelDiffDownloadHref" :href="modelDiffDownloadHref" download>下载 JSON 差异报告 ↗</a>
+        <button type="button" class="subtle" :disabled="modelVersionsLoading" @click="loadModelVersions">刷新版本列表</button>
+      </div>
+      <p v-if="modelVersionsLoading" class="note" role="status">正在加载模型版本…</p>
+      <p v-else-if="!modelVersions.length && !modelVersionsError" class="note">暂无模型版本。编译模型后会自动记录一个版本。</p>
+      <p v-if="modelVersionsError" class="error" role="alert">{{ modelVersionsError }}</p>
+      <p v-if="modelDiffSameVersion" class="error" role="alert">左右版本必须不同。</p>
+      <p v-if="modelDiffError" class="error" role="alert">{{ modelDiffError }}</p>
+      <template v-if="modelDiffResult">
+        <div class="diff-summary" aria-label="差异摘要">
+          <div><strong>{{ modelDiffSummary.added ?? 0 }}</strong><span>新增</span></div>
+          <div><strong>{{ modelDiffSummary.removed ?? 0 }}</strong><span>删除</span></div>
+          <div><strong>{{ modelDiffSummary.modified ?? 0 }}</strong><span>修改</span></div>
+          <div><strong>{{ modelDiffSummary.total ?? 0 }}</strong><span>差异项</span></div>
+        </div>
+        <div class="diff-groups">
+          <article v-for="section in modelDiffSections" :key="section.key" class="diff-group">
+            <h3>{{ section.label }} <small>({{ section.items.length }})</small></h3>
+            <p v-if="!section.items.length" class="note">没有差异。</p>
+            <div v-for="item in section.items" :key="diffItemKey(section.key, item)" class="diff-item">
+              <div class="diff-item-heading">
+                <span class="change-badge" :class="'change-' + item.change">{{ changeLabel(item.change) }}</span>
+                <strong>{{ diffIdentity(item) }}</strong>
+              </div>
+              <p v-if="item.changed_properties?.length" class="note">变更字段：{{ item.changed_properties.join('、') }}</p>
+              <div class="diff-values">
+                <div v-if="item.change !== 'added'">
+                  <span class="diff-value-label">变更前</span>
+                  <pre>{{ formatDiffValue(item.before) }}</pre>
+                </div>
+                <div v-if="item.change !== 'removed'">
+                  <span class="diff-value-label">变更后</span>
+                  <pre>{{ formatDiffValue(item.after) }}</pre>
+                </div>
+              </div>
+            </div>
+          </article>
+        </div>
+      </template>
+    </section>
+
     <section class="panel" aria-labelledby="lineage-title">
       <h2 id="lineage-title">字段级血缘与变更影响</h2>
       <p>点击任一字段，查看所有上游来源、下游影响与计算公式。</p>
@@ -135,7 +195,7 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import StudioGraph from '../components/StudioGraph.vue'
 import StudioRows from '../components/StudioRows.vue'
@@ -162,9 +222,19 @@ const selectedField = ref('')
 const exampleLineage = ref(null)
 const lineageLoading = ref(false)
 const lineageError = ref('')
+const modelVersions = ref([])
+const modelVersionsLoading = ref(false)
+const modelVersionsError = ref('')
+const modelDiffLeftId = ref('')
+const modelDiffRightId = ref('')
+const modelDiffResult = ref(null)
+const modelDiffLoading = ref(false)
+const modelDiffError = ref('')
 let importVersion = 0
 let exampleVersion = 0
 let handoffVersion = 0
+let modelVersionsRequest = 0
+let modelDiffRequest = 0
 
 const erLayers = ['维度', '事实', '未分类']
 const erNodes = computed(() => (profile.value?.tables || []).map(table => ({
@@ -190,6 +260,124 @@ const trace = computed(() => traceField(lineageEdges.value, selectedField.value)
 const dialect = ref('sqlite')
 const compareDialect = ref('doris')
 const percent = number => Number.isFinite(number) ? (100 * number).toFixed(1) + '%' : '—'
+const modelDiffSummary = computed(() => modelDiffResult.value?.diff?.summary || {})
+const modelDiffSections = computed(() => [
+  {key: 'tables', label: '模型表差异', items: modelDiffResult.value?.diff?.tables || []},
+  {key: 'fields', label: '字段差异', items: modelDiffResult.value?.diff?.fields || []},
+  {key: 'relationships', label: '关系差异', items: modelDiffResult.value?.diff?.relationships || []},
+])
+const modelDiffSameVersion = computed(() => hasModelVersion(modelDiffLeftId.value) && hasModelVersion(modelDiffRightId.value)
+  && String(modelDiffLeftId.value) === String(modelDiffRightId.value))
+const canCompareModels = computed(() => hasModelVersion(modelDiffLeftId.value)
+  && hasModelVersion(modelDiffRightId.value) && !modelDiffSameVersion.value)
+const modelDiffDownloadHref = computed(() => modelDiffResult.value && canCompareModels.value
+  ? `/api/demo/v2/model-diff/${encodeURIComponent(modelDiffLeftId.value)}/${encodeURIComponent(modelDiffRightId.value)}.json`
+  : '')
+
+function hasModelVersion(id) {
+  return id !== '' && id !== null && id !== undefined
+}
+
+function versionLabel(version) {
+  const created = version.created_at ? String(version.created_at).replace('T', ' ').replace('Z', ' UTC') : '时间未知'
+  const tables = Number.isFinite(version.table_count) ? version.table_count : 0
+  const fields = Number.isFinite(version.field_count) ? version.field_count : 0
+  return `版本 ${version.id} · ${created} · ${tables} 表 / ${fields} 字段`
+}
+
+function changeLabel(change) {
+  return {added: '新增', removed: '删除', modified: '修改'}[change] || change || '未知'
+}
+
+function formatDiffValue(value) {
+  if (value === undefined || value === null) return '—'
+  if (typeof value === 'string') return value
+  try { return JSON.stringify(value, null, 2) } catch { return String(value) }
+}
+
+function diffIdentity(item) {
+  const identity = item?.identity
+  if (typeof identity === 'string') return identity
+  if (identity && typeof identity === 'object') {
+    if (identity.table && identity.name) return `${identity.table}.${identity.name}`
+    if (identity.name) return String(identity.name)
+    const source = identity.source || identity.source_table
+    const target = identity.target || identity.target_table
+    if (source || target) {
+      const sourceColumns = identity.source_columns || identity.columns?.source || []
+      const targetColumns = identity.target_columns || identity.columns?.target || []
+      const side = columns => Array.isArray(columns) ? `(${columns.join(', ')})` : columns ? `(${columns})` : ''
+      return `${source || '未知来源'}${side(sourceColumns)} → ${target || '未知目标'}${side(targetColumns)}`
+    }
+    return formatDiffValue(identity).replace(/\s+/g, ' ')
+  }
+  if (item?.table && item?.name) return `${item.table}.${item.name}`
+  if (item?.name) return String(item.name)
+  return '未命名项'
+}
+
+function diffItemKey(section, item) {
+  return `${section}:${item.change}:${diffIdentity(item)}`
+}
+
+function upsertModelVersion(version) {
+  if (!version || !hasModelVersion(version.id)) return
+  const existing = modelVersions.value.findIndex(item => String(item.id) === String(version.id))
+  if (existing >= 0) {
+    modelVersions.value.splice(existing, 1, {...modelVersions.value[existing], ...version})
+  } else {
+    modelVersions.value.unshift(version)
+  }
+}
+
+async function responseValue(response, fallback) {
+  const value = await response.json().catch(() => null)
+  if (!response.ok) throw new Error(value?.detail || `${fallback}（HTTP ${response.status}）`)
+  if (!value || typeof value !== 'object') throw new Error('服务器返回了无法使用的数据')
+  return value
+}
+
+async function loadModelVersions() {
+  const request = ++modelVersionsRequest
+  modelVersionsLoading.value = true
+  modelVersionsError.value = ''
+  try {
+    const value = await responseValue(await fetch('/api/demo/v2/model-versions'), '加载模型版本失败')
+    if (request !== modelVersionsRequest) return
+    const versions = Array.isArray(value.versions) ? value.versions.filter(version => hasModelVersion(version?.id)) : []
+    modelVersions.value = versions
+    if (!versions.some(version => String(version.id) === String(modelDiffLeftId.value))) modelDiffLeftId.value = ''
+    if (!versions.some(version => String(version.id) === String(modelDiffRightId.value))) modelDiffRightId.value = ''
+  } catch (exc) {
+    if (request === modelVersionsRequest) modelVersionsError.value = exc.message
+  } finally {
+    if (request === modelVersionsRequest) modelVersionsLoading.value = false
+  }
+}
+
+async function loadModelDiff() {
+  modelDiffError.value = ''
+  if (!canCompareModels.value) {
+    if (modelDiffSameVersion.value) modelDiffError.value = '请选择两个不同的模型版本。'
+    return
+  }
+  const request = ++modelDiffRequest
+  modelDiffLoading.value = true
+  try {
+    const value = await responseValue(await fetch('/api/demo/v2/model-diff', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({left_id: modelDiffLeftId.value, right_id: modelDiffRightId.value}),
+    }), '比较模型版本失败')
+    if (request === modelDiffRequest) modelDiffResult.value = value
+  } catch (exc) {
+    if (request === modelDiffRequest) {
+      modelDiffResult.value = null
+      modelDiffError.value = exc.message
+    }
+  } finally {
+    if (request === modelDiffRequest) modelDiffLoading.value = false
+  }
+}
 
 function resetImport() {
   importVersion++
@@ -284,6 +472,13 @@ watch(() => route.query.dataset_id, async datasetId => {
   }
 }, {immediate: true})
 
+watch([modelDiffLeftId, modelDiffRightId], () => {
+  modelDiffResult.value = null
+  modelDiffError.value = ''
+})
+
+onMounted(loadModelVersions)
+
 async function compileInput() {
   if (!payload.value || loading.value) return
   const version = importVersion
@@ -297,6 +492,7 @@ async function compileInput() {
     compiled.value = result
     compiledModel.value = blueprint
     compiledBlueprint.value = text
+    if (result.model_version) upsertModelVersion(result.model_version)
     showImportLineage()
   } catch (exc) {
     if (version === importVersion) compileError.value = exc.message
@@ -414,9 +610,31 @@ summary { cursor: pointer; color: var(--color-accent, #087f8c); margin-bottom: 1
 .sql-grid.split, .batch-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 pre { margin: 0; overflow: auto; max-height: 540px; padding: 14px; border: 1px solid #8596a0; border-radius: 8px; background: var(--color-bg-elevated, #f7fafb); }
 fieldset { padding: 12px; border: 1px solid #8596a0; border-radius: 8px; display: grid; gap: 10px; min-width: 0; }
+.model-diff-controls { align-items: end; }
+.model-diff-controls select { min-width: min(360px, 100%); }
+.diff-summary { display: grid; grid-template-columns: repeat(4, minmax(90px, 1fr)); gap: 10px; margin: 20px 0; }
+.diff-summary div { display: grid; gap: 3px; padding: 12px; border: 1px solid #8596a0; border-radius: 8px; background: var(--color-bg-elevated, #f7fafb); }
+.diff-summary strong { font-size: 22px; }
+.diff-summary span, .diff-value-label { font-size: 12px; color: var(--color-text-secondary, #546374); }
+.diff-groups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.diff-group { min-width: 0; }
+.diff-group h3 { margin-top: 0; }
+.diff-group h3 small { font-size: 12px; font-weight: normal; color: var(--color-text-secondary, #546374); }
+.diff-item { padding: 12px; margin: 10px 0; border: 1px solid #8596a0; border-radius: 8px; }
+.diff-item-heading { display: flex; align-items: start; gap: 8px; overflow-wrap: anywhere; }
+.change-badge { flex: none; padding: 2px 6px; border-radius: 5px; font-size: 12px; color: white; background: #546374; }
+.change-added { background: #26734d; }
+.change-removed { background: #b14236; }
+.change-modified { background: #946e1f; }
+.diff-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+.diff-values > div { min-width: 0; }
+.diff-values pre { margin-top: 4px; max-height: 180px; padding: 8px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 680px) {
   .studio { padding: 0 12px 40px; }
   .panel { padding: 14px; }
   .sql-grid.split, .batch-grid { grid-template-columns: minmax(0, 1fr); }
+  .diff-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .diff-groups { grid-template-columns: minmax(0, 1fr); }
+  .diff-values { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

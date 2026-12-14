@@ -219,6 +219,35 @@ warehouse-model-export /tmp/daily-orders-model.json --format sql --out /tmp/dail
 
 运行 `python3 scripts/smoke_model_artifact_export.py` 可用临时 SQLite 表和合成数据实际验证三种输出及建表 SQL；脚本不访问外部服务，也不改动项目数据。
 
+## 模型版本差异
+
+建模工作台（`/studio`，导航名称为“建模工作台”）在每次成功编译模型后会保存一份模型版本，并在编译结果中返回 `model_version` 元数据。导入或探查数据后编译两次不同的模型，打开“模型版本差异”面板，刷新版本列表或直接使用刚编译的版本，在“左侧版本”和“右侧版本”中选择两个版本并点击“比较模型版本”，即可查看差异摘要以及模型表差异、字段差异和关系差异。版本列表还会显示创建时间、表数量和字段数量。比较成功后点击“下载 JSON 差异报告”即可下载报告。
+
+启动本地看板后打开 <http://127.0.0.1:8000/studio>，完成至少两次编译，再选择两个版本执行比较。服务也提供以下接口，接口返回 JSON，`<id>` 是版本列表中的版本标识：
+
+- `GET /api/demo/v2/model-versions` 获取版本列表。响应的 `versions` 数组包含 `id`、`created_at`、`table_count` 和 `field_count`。
+- `GET /api/demo/v2/model-versions/<id>` 获取单个版本详情。响应包含 `version` 和完整的 `blueprint`。
+- `POST /api/demo/v2/model-diff` 比较两个版本，请求体使用 `{"left_id":"版本一","right_id":"版本二"}`。响应包含 `left`、`right` 以及按 `summary`、`tables`、`fields` 和 `relationships` 组织的 `diff`。
+- `GET /api/demo/v2/model-diff/<left_id>/<right_id>.json` 下载同一份差异报告 JSON，适合保存、审阅或接入其他校验流程。
+
+例如，可在看板运行时使用以下命令列出版本、查看详情、比较并下载报告：
+
+```bash
+BASE_URL=http://127.0.0.1:8000
+# 将下面两个示例值替换为版本列表返回的实际 ID
+LEFT_ID="left-version-id"
+RIGHT_ID="right-version-id"
+curl "$BASE_URL/api/demo/v2/model-versions"
+curl "$BASE_URL/api/demo/v2/model-versions/$LEFT_ID"
+curl -X POST "$BASE_URL/api/demo/v2/model-diff" \
+  -H 'Content-Type: application/json' \
+  -d "{\"left_id\":\"$LEFT_ID\",\"right_id\":\"$RIGHT_ID\"}"
+curl -o model-diff.json \
+  "$BASE_URL/api/demo/v2/model-diff/$LEFT_ID/$RIGHT_ID.json"
+```
+
+在仓库根目录运行 `python scripts/smoke_model_diff.py` 可验证模型版本创建、版本列表和详情、差异比较接口以及 JSON 下载结果。验证使用本地看板和临时数据，不需要外部模型服务。
+
 ## 在数据预览中查看字段画像
 
 在仓库根目录构建并启动本地看板，需要 Python 3.11+ 和 Node.js 20+：
