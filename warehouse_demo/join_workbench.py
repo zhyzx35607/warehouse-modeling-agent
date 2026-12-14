@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
@@ -12,6 +13,11 @@ from warehouse_modeling_agent.join_workbench.core import MAX_JOIN_ROWS, _read_cs
 from warehouse_demo.sources import MAX_SOURCE_BYTES
 
 _IDENTIFIER = re.compile(r"^[a-f0-9]{32}$")
+_SQLITE_WHITESPACE = (
+    "CHAR(9,10,11,12,13,28,29,30,31,32,133,160,5760,"
+    "8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,"
+    "8232,8233,8239,8287,12288)"
+)
 
 
 def _paths(data_directory: Path, identifier: str) -> tuple[Path, Path]:
@@ -262,7 +268,7 @@ def execute_join(data_directory: Path, payload: dict) -> dict:
     try:
         table_names = _populate_sqlite_sources(connection, (left, right))
         connection.execute("PRAGMA query_only = ON")
-        sql = export_sql(result)
+        sql = export_sql(result, left_table=table_names[0], right_table=table_names[1])
         cursor = connection.execute(sql)
         columns = [description[0] for description in cursor.description or ()]
         rows = []
@@ -347,15 +353,6 @@ def analyze_join_fanout(data_directory: Path, payload: dict) -> dict:
         ]
         key_aliases = [f"key_{index}" for index in range(len(key_pairs))]
         quoted_aliases = [_quote_sqlite_identifier(alias) for alias in key_aliases]
-        left_group = _fanout_group_query(
-            left_table,
-            "l",
-            key_expressions_left,
-            quoted_aliases,
-            count_alias="left_count",
-            measure=measure_column if measure_side == "left" else None,
-            measure_alias="left_measure",
-        )
         right_group = _fanout_group_query(
             right_table,
             "r",
@@ -366,40 +363,20 @@ def analyze_join_fanout(data_directory: Path, payload: dict) -> dict:
             measure_alias="right_measure",
         )
         join_conditions = " AND ".join(
-            f"lg.{alias} = rg.{alias}" for alias in quoted_aliases
+            f"{left_expression} = {right_expression}"
+            for left_expression, right_expression in zip(
+                key_expressions_left, key_expressions_right
+            )
         )
         join_keyword = "LEFT JOIN" if result["join_type"] == "left" else "INNER JOIN"
-        right_join = f"{join_keyword} right_groups AS rg ON {join_conditions}"
-
-        if measure_side == "left":
-            matched_sum = "lg.\"left_measure\" * rg.\"right_count\""
-            unmatched_sum = "lg.\"left_measure\"" if result["join_type"] == "left" else "NULL"
-        else:
-            matched_sum = "rg.\"right_measure\" * lg.\"left_count\""
-            unmatched_sum = "NULL"
-        output_multiplier = (
-            "rg.\"right_count\""
-            if result["join_type"] == "inner"
-            else "COALESCE(rg.\"right_count\", 1)"
-        )
+        measure_alias = "l" if measure_side == "left" else "r"
+        measure_expression = _sqlite_measure_expression(measure_alias, measure_column)
         verification_sql = (
-            "WITH left_groups AS (\n"
-            f"  {left_group}\n"
-            "), right_groups AS (\n"
-            f"  {right_group}\n"
-            "), joined_groups AS (\n"
-            "  SELECT lg.\"left_count\", lg.\"left_measure\", "
-            "rg.\"right_count\", rg.\"right_measure\"\n"
-            "  FROM left_groups AS lg\n"
-            f"  {right_join}\n"
-            ")\n"
-            "SELECT\n"
-            "  SUM(lg.\"left_count\" * "
-            f"{output_multiplier}) AS joined_row_count,\n"
-            "  SUM(CASE WHEN rg.\"right_count\" IS NULL THEN "
-            f"{unmatched_sum} ELSE {matched_sum} END) AS joined_sum\n"
-            "FROM left_groups AS lg\n"
-            f"{right_join};"
+            "SELECT COUNT(*) AS joined_row_count, "
+            f"SUM({measure_expression}) AS joined_sum\n"
+            f"FROM {_quote_sqlite_identifier(left_table)} AS l\n"
+            f"{join_keyword} {_quote_sqlite_identifier(right_table)} AS r\n"
+            f"  ON {join_conditions};"
         )
 
         connection.execute("PRAGMA query_only = ON")
@@ -419,7 +396,6 @@ def analyze_join_fanout(data_directory: Path, payload: dict) -> dict:
             right_group,
             key_expressions_left,
             quoted_aliases,
-            result["join_type"],
         )
         duplicate_keys = _duplicate_key_summary(
             connection,
@@ -429,7 +405,6 @@ def analyze_join_fanout(data_directory: Path, payload: dict) -> dict:
             key_expressions_left,
             key_expressions_right,
             quoted_aliases,
-            result["join_type"],
         )
         return {
             "left": {"row_count": left_row_count, "sum": left_sum},
@@ -449,3 +424,178 @@ def _sqlite_table_name(dataset_name: str) -> str:
 
 def _quote_sqlite_identifier(value: str) -> str:
     return '"' + value.replace('"', '""') + '"'
+
+
+def _populate_sqlite_sources(connection: sqlite3.Connection, sources: tuple[dict, dict]) -> tuple[str, str]:
+    table_names = []
+    for index, source in enumerate(sources, start=1):
+        dataset = source["dataset"]
+        base_name = _sqlite_table_name(dataset["name"])
+        table_name = base_name
+        while table_name in table_names:
+            table_name = f"{base_name}_{index}"
+            index += 1
+        columns = dataset["columns"]
+        quoted_table = _quote_sqlite_identifier(table_name)
+        column_definitions = ", ".join(
+            f"{_quote_sqlite_identifier(column)} TEXT" for column in columns
+        )
+        connection.execute(f"CREATE TABLE {quoted_table} ({column_definitions})")
+        _, rows = _read_csv(source["csv_text"], dataset["name"])
+        placeholders = ", ".join("?" for _ in columns)
+        column_names = ", ".join(_quote_sqlite_identifier(column) for column in columns)
+        connection.executemany(
+            f"INSERT INTO {quoted_table} ({column_names}) VALUES ({placeholders})",
+            [tuple(row[column] for column in columns) for row in rows],
+        )
+        table_names.append(table_name)
+    return tuple(table_names)
+
+
+def _sqlite_key_expression(alias: str, column: str) -> str:
+    value = f"{alias}.{_quote_sqlite_identifier(column)}"
+    trimmed = f"TRIM(CAST({value} AS TEXT), {_SQLITE_WHITESPACE})"
+    return f"NULLIF({trimmed}, '')"
+
+
+def _sqlite_measure_expression(alias: str, column: str) -> str:
+    value = f"{alias}.{_quote_sqlite_identifier(column)}"
+    nonblank = f"NULLIF(TRIM(CAST({value} AS TEXT)), '')"
+    return f"CAST({nonblank} AS NUMERIC)"
+
+
+def _is_numeric_column(column: str, rows: list[dict[str, str]]) -> bool:
+    has_value = False
+    for row in rows:
+        value = row[column].strip()
+        if not value:
+            continue
+        try:
+            Decimal(value)
+        except InvalidOperation:
+            return False
+        has_value = True
+    return has_value
+
+
+def _fanout_group_query(
+    table_name: str,
+    table_alias: str,
+    key_expressions: list[str],
+    key_aliases: list[str],
+    *,
+    count_alias: str,
+    measure: str | None,
+    measure_alias: str,
+) -> str:
+    projections = [
+        f"{expression} AS {alias}"
+        for expression, alias in zip(key_expressions, key_aliases)
+    ]
+    projections.append(f"COUNT(*) AS {_quote_sqlite_identifier(count_alias)}")
+    if measure is not None:
+        projections.append(
+            f"SUM({_sqlite_measure_expression(table_alias, measure)}) "
+            f"AS {_quote_sqlite_identifier(measure_alias)}"
+        )
+    valid_key = " AND ".join(f"{expression} IS NOT NULL" for expression in key_expressions)
+    group_by = ", ".join(key_expressions)
+    return (
+        f"SELECT {', '.join(projections)}\n"
+        f"FROM {_quote_sqlite_identifier(table_name)} AS {table_alias}\n"
+        f"WHERE {valid_key}\n"
+        f"GROUP BY {group_by}"
+    )
+
+
+def _source_measure_totals(
+    connection: sqlite3.Connection, table_name: str, measure: str | None
+) -> tuple[int, int | float | None]:
+    sum_expression = "NULL" if measure is None else f"SUM({_sqlite_measure_expression('source', measure)})"
+    row_count, total = connection.execute(
+        f"SELECT COUNT(*), {sum_expression} "
+        f"FROM {_quote_sqlite_identifier(table_name)} AS source"
+    ).fetchone()
+    return row_count, total
+
+
+def _match_count_distribution(
+    connection: sqlite3.Connection,
+    left_table: str,
+    right_group: str,
+    key_expressions_left: list[str],
+    key_aliases: list[str],
+) -> list[dict[str, int]]:
+    conditions = " AND ".join(
+        f"{left_expression} = rg.{alias}"
+        for left_expression, alias in zip(key_expressions_left, key_aliases)
+    )
+    query = (
+        "SELECT COALESCE(rg.\"right_count\", 0) AS matches, COUNT(*) AS left_rows\n"
+        f"FROM {_quote_sqlite_identifier(left_table)} AS l\n"
+        f"LEFT JOIN ({right_group}) AS rg ON {conditions}\n"
+        "GROUP BY matches ORDER BY matches"
+    )
+    return [
+        {"matches": matches, "left_rows": left_rows}
+        for matches, left_rows in connection.execute(query)
+    ]
+
+
+def _expression_column(expression: str) -> str:
+    match = re.fullmatch(r'l\."((?:[^"]|"")+)"', expression)
+    if not match:
+        raise ValueError("关联字段表达式无效")
+    return match.group(1).replace('""', '"')
+
+
+def _duplicate_key_summary(
+    connection: sqlite3.Connection,
+    left_table: str,
+    right_table: str,
+    key_pairs: list[dict[str, str]],
+    key_expressions_left: list[str],
+    key_expressions_right: list[str],
+    key_aliases: list[str],
+) -> list[dict]:
+    left_group = _fanout_group_query(
+        left_table,
+        "l",
+        key_expressions_left,
+        key_aliases,
+        count_alias="left_count",
+        measure=None,
+        measure_alias="left_measure",
+    )
+    right_group = _fanout_group_query(
+        right_table,
+        "r",
+        key_expressions_right,
+        key_aliases,
+        count_alias="right_count",
+        measure=None,
+        measure_alias="right_measure",
+    )
+    conditions = " AND ".join(
+        f"lg.{alias} = rg.{alias}" for alias in key_aliases
+    )
+    selected_keys = ", ".join(f"lg.{alias}" for alias in key_aliases)
+    grouped = connection.execute(
+        "WITH left_groups AS (" + left_group + "), right_groups AS (" + right_group + ")\n"
+        f"SELECT {selected_keys}, lg.\"left_count\", rg.\"right_count\", "
+        "lg.\"left_count\" * rg.\"right_count\" AS output_rows\n"
+        "FROM left_groups AS lg INNER JOIN right_groups AS rg ON " + conditions + "\n"
+        "WHERE lg.\"left_count\" > 1 OR rg.\"right_count\" > 1\n"
+        "ORDER BY output_rows DESC LIMIT 100"
+    )
+    summaries = []
+    for values in grouped:
+        key_values = values[:len(key_pairs)]
+        left_count, right_count, output_rows = values[len(key_pairs):]
+        summaries.append({
+            "key": {pair["left"]: value for pair, value in zip(key_pairs, key_values)},
+            "left_count": left_count,
+            "right_count": right_count,
+            "output_rows": output_rows,
+        })
+    return summaries

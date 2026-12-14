@@ -88,13 +88,20 @@ def decimal_sum(rows: list[dict], column: str) -> Decimal:
     return sum((Decimal(str(row[column])) for row in rows), Decimal(0))
 
 
-def assert_fanout_summary(result: dict, left_rows: int, right_rows: int, joined_rows: int, total: int) -> None:
+def assert_fanout_summary(
+    result: dict,
+    left_rows: int,
+    right_rows: int,
+    joined_rows: int,
+    left_total: int,
+    joined_total: int,
+) -> None:
     assert result["left"]["row_count"] == left_rows, result
-    assert Decimal(str(result["left"]["sum"])) == Decimal(total), result
+    assert Decimal(str(result["left"]["sum"])) == Decimal(left_total), result
     assert result["right"]["row_count"] == right_rows, result
     assert result["right"]["sum"] is None, result
     assert result["joined"]["row_count"] == joined_rows, result
-    assert Decimal(str(result["joined"]["sum"])) == Decimal(total), result
+    assert Decimal(str(result["joined"]["sum"])) == Decimal(joined_total), result
 
 
 def assert_distribution(result: dict, expected: dict[int, int]) -> None:
@@ -156,7 +163,14 @@ try:
         "measure_column": "金额",
     }
     multi = request_json("/api/demo/join/fanout", multi_payload)
-    assert_fanout_summary(multi, left_rows=2, right_rows=3, joined_rows=3, total=250)
+    assert_fanout_summary(
+        multi,
+        left_rows=2,
+        right_rows=3,
+        joined_rows=3,
+        left_total=150,
+        joined_total=250,
+    )
     assert_distribution(multi, {1: 1, 2: 1})
     assert len(multi["duplicate_keys"]) == 1, multi["duplicate_keys"]
     duplicate = multi["duplicate_keys"][0]
@@ -166,14 +180,11 @@ try:
         "right_count": 2,
         "output_rows": 2,
     }, duplicate
-    assert_sql_aggregate(
-        run_verification_sql(
-            multi["verification_sql"],
-            [("orders.csv", orders_csv), ("line_items.csv", multi_details_csv)],
-        ),
-        rows=3,
-        total=250,
+    multi_sql_result = run_verification_sql(
+        multi["verification_sql"],
+        [("orders.csv", orders_csv), ("line_items.csv", multi_details_csv)],
     )
+    assert_sql_aggregate(multi_sql_result, rows=3, total=250)
 
     multi_execution = request_json("/api/demo/join/execute", {
         "left_dataset_id": orders["id"],
@@ -185,23 +196,33 @@ try:
     assert len(multi_execution["rows"]) == 3 and not multi_execution["truncated"], multi_execution
     assert decimal_sum(multi_execution["rows"], "金额") == Decimal(250), multi_execution["rows"]
     assert multi_execution["sql"].lstrip().lower().startswith("select"), multi_execution["sql"]
+    assert all("订单号_left" in row for row in multi_execution["rows"]), multi_execution["rows"]
+    duplicated_order_total = decimal_sum(
+        [row for row in multi_execution["rows"] if row["订单号_left"] == "A"],
+        "金额",
+    )
+    assert duplicated_order_total == Decimal(200), multi_execution["rows"]
 
     unique_payload = {
         **multi_payload,
         "right_dataset_id": unique_details["id"],
     }
     unique = request_json("/api/demo/join/fanout", unique_payload)
-    assert_fanout_summary(unique, left_rows=2, right_rows=2, joined_rows=2, total=150)
+    assert_fanout_summary(
+        unique,
+        left_rows=2,
+        right_rows=2,
+        joined_rows=2,
+        left_total=150,
+        joined_total=150,
+    )
     assert_distribution(unique, {1: 2})
     assert unique["duplicate_keys"] == [], unique["duplicate_keys"]
-    assert_sql_aggregate(
-        run_verification_sql(
-            unique["verification_sql"],
-            [("orders.csv", orders_csv), ("unique_items.csv", unique_details_csv)],
-        ),
-        rows=2,
-        total=150,
+    unique_sql_result = run_verification_sql(
+        unique["verification_sql"],
+        [("orders.csv", orders_csv), ("unique_items.csv", unique_details_csv)],
     )
+    assert_sql_aggregate(unique_sql_result, rows=2, total=150)
 
     unique_execution = request_json("/api/demo/join/execute", {
         "left_dataset_id": orders["id"],
@@ -218,5 +239,14 @@ finally:
     httpd.server_close()
     worker.join(timeout=5)
 
-print("PASS: HTTP CSV uploads, fanout analysis, read-only verification SQL, and SQLite join totals (150→250, unique 150)")
+print("SMOKE 关联扇出诊断:")
+print("  一对多场景: 订单表 2 行/金额 150 → 关联结果 3 行/金额 250")
+print(f"  重复键定位: A (左侧 {duplicate['left_count']} 条，右侧 {duplicate['right_count']} 条，展开 {duplicate['output_rows']} 行；金额 100 → {duplicated_order_total})")
+print("  只读 SQLite 核实 SQL:")
+for line in multi["verification_sql"].strip().splitlines():
+    print(f"    {line}")
+print(f"  核实结果: joined_row_count={multi_sql_result['joined_row_count']}, joined_sum={multi_sql_result['joined_sum']}")
+print("  唯一键场景断言: 匹配倍数 {1: 2}，重复键 []，金额 150 → 150")
+print(f"  唯一键只读 SQL 结果: joined_row_count={unique_sql_result['joined_row_count']}, joined_sum={unique_sql_result['joined_sum']}")
+print("PASS: HTTP CSV uploads, fanout analysis, read-only verification SQL, and SQLite join totals")
 PY

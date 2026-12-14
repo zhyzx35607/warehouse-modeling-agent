@@ -55,6 +55,7 @@ jobs:
       - run: node --test tests/*.test.mjs
       - run: python3 ../scripts/smoke-customer-segments.py
       - run: python3 ../scripts/smoke_join_preview.py
+      - run: bash ../scripts/smoke_join_fanout.sh
       - run: python3 ../scripts/smoke-data-dictionary.py
       - run: python3 ../scripts/smoke_dbt_scaffold.py
       - run: python3 ../scripts/smoke-retention-cohorts.py
