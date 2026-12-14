@@ -52,11 +52,28 @@ ROOT = Path(__file__).resolve().parent.parent
 DBT_SCAFFOLD_MAX_REQUEST_BYTES = MAX_SOURCE_BYTES * 2 + 65536
 
 
+def _model_version_response(data_directory, version_id):
+    metadata, blueprint = studio.get_model_version(data_directory, version_id)
+    return {'version': metadata, 'blueprint': blueprint}
+
+
+def _model_diff_response(data_directory, left_id, right_id):
+    if left_id == right_id:
+        raise ValueError('Choose two different model versions')
+    left_metadata, _ = studio.get_model_version(data_directory, left_id)
+    right_metadata, _ = studio.get_model_version(data_directory, right_id)
+    return {
+        'left': left_metadata,
+        'right': right_metadata,
+        'diff': studio.compare_model_versions(data_directory, left_id, right_id),
+    }
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(ROOT/'dashboard'/'dist'), **kwargs)
 
-    def send_bytes(self, data, content_type, status=200, filename=None):
+    def send_bytes(self, data, content_type, status=200, filename=None, headers=None):
         self.send_response(status)
         self.send_header('Content-Type', content_type)
         self.send_header('Content-Length', str(len(data)))
@@ -75,11 +92,18 @@ class Handler(SimpleHTTPRequestHandler):
             else:
                 disposition = f'attachment; filename="{filename}"'
             self.send_header('Content-Disposition', disposition)
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(data)
 
-    def send_json(self, value, status=200):
-        return self.send_bytes(json.dumps(browser_safe(value), ensure_ascii=False).encode(), 'application/json; charset=utf-8', status)
+    def send_json(self, value, status=200, headers=None):
+        return self.send_bytes(
+            json.dumps(browser_safe(value), ensure_ascii=False).encode(),
+            'application/json; charset=utf-8',
+            status,
+            headers=headers,
+        )
 
     def do_GET(self):
         parsed = urlparse(self.path)
@@ -89,6 +113,41 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({'status': 'ok', 'mode': 'offline-demo', 'version': '0.2.0', 'summary': 'SQLite 本地数据实验室'})
             if path == '/api/demo/v2/lineage':
                 return self.send_json({'lineage': ecommerce_lineage()})
+            if path == '/api/demo/v2/model-diff':
+                return self.send_json(
+                    {'detail': 'Model diff requests must use POST'},
+                    405,
+                    headers={'Allow': 'POST'},
+                )
+            if path == '/api/demo/v2/model-versions':
+                return self.send_json({
+                    'versions': studio.list_model_versions(studio.data_directory(ROOT)),
+                })
+            if path.startswith('/api/demo/v2/model-versions/'):
+                version_id = unquote(path[len('/api/demo/v2/model-versions/'):])
+                if not re.fullmatch(r'[0-9a-f]{32}', version_id):
+                    return self.send_json({'detail': 'Invalid model version ID'}, 400)
+                return self.send_json(
+                    _model_version_response(studio.data_directory(ROOT), version_id)
+                )
+            if path.startswith('/api/demo/v2/model-diff/'):
+                suffix = path[len('/api/demo/v2/model-diff/'):]
+                if not suffix.endswith('.json'):
+                    return self.send_json({'detail': 'Unknown model diff route'}, 404)
+                parts = suffix[:-5].split('/')
+                if len(parts) != 2 or any(
+                    not re.fullmatch(r'[0-9a-f]{32}', unquote(part)) for part in parts
+                ):
+                    return self.send_json({'detail': 'Invalid model version ID'}, 400)
+                report = _model_diff_response(
+                    studio.data_directory(ROOT), *(unquote(part) for part in parts)
+                )
+                content = json.dumps(
+                    browser_safe(report), ensure_ascii=False, indent=2
+                ).encode('utf-8')
+                return self.send_bytes(
+                    content, 'application/json; charset=utf-8', filename='model-diff.json'
+                )
             if path.startswith('/api/demo/v2/database/'):
                 identifier = path.rsplit('/', 1)[-1]
                 if not re.fullmatch('[a-f0-9]{32}', identifier):
@@ -306,11 +365,22 @@ class Handler(SimpleHTTPRequestHandler):
             origin = self.headers.get('Origin')
             if origin and urlparse(origin).netloc != self.headers.get('Host'):
                 return self.send_json({'detail': 'Same-origin requests only'}, 403)
+            if (
+                path == '/api/demo/v2/model-versions'
+                or path.startswith('/api/demo/v2/model-versions/')
+                or path.startswith('/api/demo/v2/model-diff/')
+            ):
+                return self.send_json(
+                    {'detail': 'Model version routes must use GET'},
+                    405,
+                    headers={'Allow': 'GET'},
+                )
             size = int(self.headers.get('Content-Length', '0'))
             version_two = path in {
                 '/api/demo/v2/profile', '/api/demo/v2/compile',
                 '/api/demo/v2/scd2', '/api/demo/v2/sql-lineage',
             }
+            model_diff_request = path == '/api/demo/v2/model-diff'
             join_workbench_request = path.startswith('/api/demo/join/')
             data_dictionary_request = path.startswith('/api/demo/data-dictionary/')
             dbt_scaffold_request = path.startswith('/api/demo/dbt-scaffold/')
@@ -325,7 +395,7 @@ class Handler(SimpleHTTPRequestHandler):
             revenue_analysis = path.startswith('/api/demo/revenue-drivers/')
             maximum = (
                 studio.MAX_REQUEST
-                if version_two or inventory_analysis or customer_segments or conversion_funnels or cohort_analysis or retention_analysis or revenue_analysis
+                if version_two or model_diff_request or inventory_analysis or customer_segments or conversion_funnels or cohort_analysis or retention_analysis or revenue_analysis
                 else MAX_SOURCE_BYTES * 2 + 65536 if path == '/api/demo/join/datasets'
                 else 65536 if join_workbench_request or pivot_explorer_request or group_summary_request or data_dictionary_request
                 else DBT_SCAFFOLD_MAX_REQUEST_BYTES if dbt_scaffold_request
@@ -336,6 +406,24 @@ class Handler(SimpleHTTPRequestHandler):
             payload = json.loads(self.rfile.read(size) or '{}')
             if not isinstance(payload, dict):
                 raise ValueError('Request body must be a JSON object')
+            if model_diff_request:
+                if set(payload) == {'before', 'after'}:
+                    payload = {'left_id': payload['before'], 'right_id': payload['after']}
+                elif set(payload) != {'left_id', 'right_id'}:
+                    raise ValueError('Provide left_id and right_id model version IDs')
+                if any(
+                    not isinstance(payload[key], str)
+                    for key in ('left_id', 'right_id')
+                ):
+                    raise ValueError('Provide left_id and right_id model version IDs')
+                if not all(
+                    re.fullmatch(r'[0-9a-f]{32}', payload[key])
+                    for key in ('left_id', 'right_id')
+                ):
+                    raise ValueError('Invalid model version ID')
+                return self.send_json(_model_diff_response(
+                    studio.data_directory(ROOT), payload['left_id'], payload['right_id']
+                ))
             if dbt_scaffold_request:
                 from warehouse_modeling_agent.column_dictionary import build_dictionary
                 from warehouse_modeling_agent.dbt_scaffold import generate_dbt_scaffold
