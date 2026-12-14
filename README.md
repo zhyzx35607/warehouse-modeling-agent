@@ -69,7 +69,13 @@ python3 scripts/smoke_query_presets.py
 
 “执行 SQL 并查看结果”会从已保存的两份 CSV 在内存 SQLite 中建表，运行服务端按当前关联配置生成的 SQL，只允许查询，并显示实际行数和最多 100 行结果。下载的 SQL 可在其他 SQLite 执行环境运行：表名取上传 CSV 文件名并去掉 `.csv` 后缀，例如 `customers.csv` 对应 `"customers"`、`orders.csv` 对应 `"orders"`；需先将相同 CSV 导入这些同名表并保留原字段名。SQL 会保留连接方式、关联字段和勾选的输出列，输出别名与下载 CSV 的表头一致。运行 `python3 scripts/smoke_join_preview.py` 会经网页入口导入订单与客户示例 CSV，预览并实际执行生成的 SQL，核对执行结果与完整 CSV；同时检查导出 SQL 在只读 SQLite 数据库中的完整结果。输入文件、各场景结果 CSV、SQL 和预览 JSON 保存在 `$TMPDIR/join-preview-smoke-artifacts.*`（未设置 `TMPDIR` 时使用系统临时目录），脚本会打印实际目录。
 
-运行 `bash scripts/smoke_join_preview_recovery.sh` 可用真实 Chromium 浏览器上传客户与订单 CSV，在关联页面选择 `tenant_id` 和 `customer_id` 组成复合键，执行左连接预览及生成 SQL，并将两者与独立只读 SQLite 查询结果逐行核对。运行前须已安装看板依赖（包括 Vite 和 Playwright）并预装 Playwright Chromium；脚本不会安装依赖或浏览器。截图、查询 SQL、预览与执行结果等证据保存在 `$TMPDIR/join-preview-recovery.*`（未设置 `TMPDIR` 时使用 `/tmp`）下，脚本结束时会打印实际目录。
+运行网页端关联恢复检查前，需要 Python 3.11+、Node.js 20+/npm、已安装的看板 Vite 和 Playwright 依赖，以及预装的 Playwright Chromium。脚本会复用现有依赖和浏览器，自行构建看板并启动临时本地服务：
+
+```bash
+bash scripts/smoke_join_preview_recovery.sh
+```
+
+脚本默认从 `$HOME/.cache/ms-playwright` 复用 Chromium；若预装浏览器位于自定义位置，运行时设置 `PLAYWRIGHT_BROWSERS_PATH` 指向该目录。脚本用浏览器上传 [`examples/join-workbench/`](examples/join-workbench/) 中的客户与订单 CSV，在关联页面选择 `tenant_id` 和 `customer_id` 组成复合键，预览左连接并执行页面生成的 SQL。它会检查 7 条客户和 8 笔订单产生 11 行结果，再核对页面预览、SQL 执行结果和独立只读 SQLite 查询的行内容（不要求结果顺序一致），也不访问外部服务。截图、服务器日志、查询 SQL、预览与执行 JSON 及独立 SQLite 核对结果保存在 `$TMPDIR/join-preview-recovery.*`（未设置 `TMPDIR` 时使用 `/tmp/join-preview-recovery.*`；也可用 `JOIN_PREVIEW_RECOVERY_ARTIFACT_DIR` 指定目录）下，脚本结束时会打印实际目录，失败时也会保留诊断产物。
 
 也可通过中文命令行帮助直接关联两份 CSV。下面的示例以租户和客户编号组成复合键，生成左连接结果 CSV 与对应 SQL：
 

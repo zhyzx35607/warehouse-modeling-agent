@@ -3,7 +3,8 @@ set -Eeuo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 TMP_ROOT=${TMPDIR:-/tmp}
-ARTIFACT_DIR=$(mktemp -d "$TMP_ROOT/join-preview-recovery.XXXXXX")
+ARTIFACT_DIR=${JOIN_PREVIEW_RECOVERY_ARTIFACT_DIR:-$(mktemp -d "$TMP_ROOT/join-preview-recovery.XXXXXX")}
+mkdir -p "$ARTIFACT_DIR"
 SERVICE_DATA_DIR=$(mktemp -d "$TMP_ROOT/join-preview-service.XXXXXX")
 SERVICE_LOG="$ARTIFACT_DIR/server.log"
 SERVICE_PID=
@@ -160,6 +161,9 @@ try {
   assert.ok(previewResponse.ok(), `关联预览失败：${previewResponse.status()}`)
   const preview = await previewResponse.json()
   const previewPayload = previewResponse.request().postDataJSON()
+  await writeFile(path.join(artifactDirectory, 'preview.json'), `${JSON.stringify(preview, null, 2)}\n`)
+  await writeFile(path.join(artifactDirectory, 'join-settings.json'), `${JSON.stringify(previewPayload, null, 2)}\n`)
+  await writeFile(path.join(artifactDirectory, 'query.sql'), `${preview.sql.trim()}\n`)
   assert.deepEqual(previewPayload.key_pairs, [
     { left: 'tenant_id', right: 'tenant_id' },
     { left: 'customer_id', right: 'customer_id' },
@@ -177,8 +181,8 @@ try {
 
   const previewPanel = page.locator('.preview-panel')
   await previewPanel.waitFor()
-  assert.equal(await previewPanel.locator('tbody tr').count(), 11)
   await previewPanel.screenshot({ path: path.join(artifactDirectory, 'preview.png') })
+  assert.equal(await previewPanel.locator('tbody tr').count(), 11)
 
   const executionResponsePromise = page.waitForResponse(response =>
     response.url().includes('/api/demo/join/execute') && response.request().method() === 'POST',
@@ -187,6 +191,7 @@ try {
   const executionResponse = await executionResponsePromise
   assert.ok(executionResponse.ok(), `生成 SQL 执行失败：${executionResponse.status()}`)
   const execution = await executionResponse.json()
+  await writeFile(path.join(artifactDirectory, 'execution.json'), `${JSON.stringify(execution, null, 2)}\n`)
   assert.equal(execution.stats.output_row_count, 11)
   assert.equal(execution.rows.length, 11)
   assert.equal(execution.truncated, false)
@@ -199,10 +204,6 @@ try {
   assert.deepEqual(pageErrors, [], `页面脚本错误：${pageErrors.join('; ')}`)
   assert.deepEqual(consoleErrors, [], `浏览器控制台错误：${consoleErrors.join('; ')}`)
   assert.deepEqual(serverErrors, [], `服务端 5xx 响应：${serverErrors.join('; ')}`)
-  await writeFile(path.join(artifactDirectory, 'preview.json'), `${JSON.stringify(preview, null, 2)}\n`)
-  await writeFile(path.join(artifactDirectory, 'execution.json'), `${JSON.stringify(execution, null, 2)}\n`)
-  await writeFile(path.join(artifactDirectory, 'join-settings.json'), `${JSON.stringify(previewPayload, null, 2)}\n`)
-  await writeFile(path.join(artifactDirectory, 'query.sql'), `${preview.sql.trim()}\n`)
 } finally {
   await browser.close()
 }

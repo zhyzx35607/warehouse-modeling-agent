@@ -1538,6 +1538,7 @@ async function executeSql() {
 
 async function saveJoin() {
   if (!preview.value || !saveName.value || busy.value) return
+  const version = ++resultVersion
   busy.value = 'save'
   error.value = ''
   try {
@@ -1545,10 +1546,10 @@ async function saveJoin() {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({...requestPayload(), name: saveName.value}),
     })
-    savedDataset.value = result.dataset
+    if (version === resultVersion) savedDataset.value = result.dataset
     await loadDatasets()
   } catch (exception) {
-    error.value = exception.message
+    if (version === resultVersion) error.value = exception.message
   } finally {
     busy.value = ''
   }
