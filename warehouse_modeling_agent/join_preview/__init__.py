@@ -86,8 +86,8 @@ def export_sql(
     right_table: str | None = None,
 ) -> str:
     """生成可在仓库现有 SQLite 查询入口执行的 SQL。"""
-    left_table = _table_name(left_table or result.get("left_name"))
-    right_table = _table_name(right_table or result.get("right_name"))
+    left_table = left_table or result.get("left_table") or _table_name(result.get("left_name"))
+    right_table = right_table or result.get("right_table") or _table_name(result.get("right_name"))
     join_type = result.get("join_type")
     if join_type not in {"left", "inner"}:
         raise ValueError("关联类型必须是 left 或 inner")
@@ -97,13 +97,16 @@ def export_sql(
         raise ValueError("关联结果缺少输出字段或关联字段")
 
     projection = []
+    expressions = {}
     for item in selected:
         if not isinstance(item, Mapping) or item.get("side") not in {"left", "right"}:
             raise ValueError("关联结果中的输出字段无效")
         alias = "l" if item["side"] == "left" else "r"
         source = _quote_identifier(item.get("source_column"))
         heading = _quote_identifier(item.get("column"))
-        projection.append(f"{alias}.{source} AS {heading}")
+        expression = f"{alias}.{source}"
+        expressions[item["column"]] = expression
+        projection.append(f"{expression} AS {heading}")
 
     # 与关联核心的 str.strip() 保持相同的空白字符语义。
     whitespace = (
@@ -111,6 +114,37 @@ def export_sql(
         "8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,"
         "8232,8233,8239,8287,12288)"
     )
+    group_sql = ""
+    if "summary" in result:
+        summary = result["summary"]
+        if (not isinstance(summary, Mapping)
+                or set(summary) != {"group_column", "value_column"}):
+            raise ValueError("summary 需要包含 group_column 和 value_column")
+        group_column = summary["group_column"]
+        value_column = summary["value_column"]
+        if (not isinstance(group_column, str) or not isinstance(value_column, str)
+                or group_column not in expressions or value_column not in expressions):
+            raise ValueError("分组字段和统计字段必须是已选择的输出字段")
+        if group_column == value_column or group_column in {"金额合计", "记录数"}:
+            raise ValueError("分组字段不能与统计字段或汇总输出名称相同")
+        group_expression = expressions[group_column]
+        value_expression = expressions[value_column]
+        numeric_value = (
+            f"CAST(NULLIF(REPLACE(TRIM(CAST({value_expression} AS TEXT), "
+            f"{whitespace}), ',', ''), '') AS NUMERIC)"
+        )
+        projection = [
+            f"{group_expression} AS {_quote_identifier(group_column)}",
+            f'SUM({numeric_value}) AS "金额合计"',
+            'COUNT(*) AS "记录数"',
+        ]
+        group_sql = f"\nGROUP BY {group_expression}"
+
+    source_filters = result.get("source_filters", {})
+    if not isinstance(source_filters, Mapping) or set(source_filters) - {"left", "right"}:
+        raise ValueError("来源筛选配置无效")
+    left_source = _source_sql(left_table, "l", source_filters.get("left"))
+    right_source = _source_sql(right_table, "r", source_filters.get("right"))
     conditions = []
     for pair in key_pairs:
         if not isinstance(pair, Mapping):
@@ -125,10 +159,40 @@ def export_sql(
     condition_sql = "\n AND ".join(conditions)
     return (
         f"SELECT {', '.join(projection)}\n"
-        f"FROM {_quote_identifier(left_table)} AS l\n"
-        f"{keyword} {_quote_identifier(right_table)} AS r\n"
-        f"  ON {condition_sql};"
+        f"FROM {left_source}\n"
+        f"{keyword} {right_source}\n"
+        f"  ON {condition_sql}{group_sql};"
     )
+
+
+def _source_sql(table: str, alias: str, source_filter: Any) -> str:
+    quoted_table = _quote_identifier(table)
+    if source_filter is None:
+        return f"{quoted_table} AS {alias}"
+    if (not isinstance(source_filter, Mapping)
+            or set(source_filter) != {"columns", "tuples"}):
+        raise ValueError("来源筛选配置无效")
+    columns = source_filter["columns"]
+    matching_tuples = source_filter["tuples"]
+    if (not isinstance(columns, list) or not columns
+            or not isinstance(matching_tuples, list)):
+        raise ValueError("来源筛选字段和值无效")
+    column_sql = ", ".join(_quote_identifier(column) for column in columns)
+    values_sql = []
+    for values in matching_tuples:
+        if not isinstance(values, (list, tuple)) or len(values) != len(columns):
+            raise ValueError("来源筛选值与字段数量不一致")
+        values_sql.append("(" + ", ".join(_quote_literal(value) for value in values) + ")")
+    predicate = f"({column_sql}) IN (VALUES {', '.join(values_sql)})" if values_sql else "0"
+    return f"(SELECT * FROM {quoted_table} WHERE {predicate}) AS {alias}"
+
+
+def _quote_literal(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValueError("来源筛选值必须是文本")
+    if "\x00" in value:
+        return f"CAST(X'{value.encode('utf-8').hex()}' AS TEXT)"
+    return "'" + value.replace("'", "''") + "'"
 
 
 def _table_name(value: Any) -> str:
