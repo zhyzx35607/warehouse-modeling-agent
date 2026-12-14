@@ -36,7 +36,6 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { basename, join } from 'node:path'
-import { pathToFileURL } from 'node:url'
 
 const [baseUrl, root, artifacts] = process.argv.slice(2)
 const require = createRequire(join(root, 'dashboard/package.json'))
@@ -135,10 +134,12 @@ try {
   assert.equal(await panel.getByTestId('model-lineage-download').isEnabled(), false)
   await page.waitForLoadState('networkidle')
 
-  const { createServer } = await import(pathToFileURL(require.resolve('vite')).href)
+  const { createServer } = await import('vite')
   const harness = await createServer({
     root: join(root, 'dashboard'), logLevel: 'error',
-    server: {host: '127.0.0.1', port: 0, proxy: {'/api': baseUrl}},
+    cacheDir: join(artifacts, 'vite-cache'),
+    optimizeDeps: {noDiscovery: true, include: []},
+    server: {host: '127.0.0.1', port: 0, proxy: {'/api': {target: baseUrl, changeOrigin: false}}},
     plugins: [{
       name: 'model-lineage-empty-smoke', enforce: 'pre',
       load(id) {
@@ -159,7 +160,7 @@ try {
     const emptyResponse = emptyPage.waitForResponse(response => new URL(response.url()).pathname === fixture.export_path)
     await emptyPage.goto(`http://127.0.0.1:${harness.httpServer.address().port}`)
     const response = await emptyResponse
-    assert.equal(response.status(), 200)
+    assert.equal(response.status(), 200, await response.text())
     assert.deepEqual(await response.json(), fixture.empty_export)
     const emptyPanel = emptyPage.getByTestId('model-lineage-panel')
     await emptyPanel.getByTestId('model-lineage-empty').filter({hasText: '当前模型暂无关系'}).waitFor()
@@ -273,7 +274,7 @@ def main() -> int:
                 environment = os.environ | {"TMPDIR": temporary}
                 subprocess.run(
                     ["node", "--input-type=module", "-", base, str(ROOT), temporary],
-                    input=BROWSER_SOURCE, text=True, cwd=ROOT, env=environment, check=True, timeout=180,
+                    input=BROWSER_SOURCE, text=True, cwd=ROOT / "dashboard", env=environment, check=True, timeout=180,
                 )
             finally:
                 httpd.shutdown()
@@ -284,7 +285,7 @@ def main() -> int:
             os.environ.pop("WAREHOUSE_STUDIO_DATA", None)
         else:
             os.environ["WAREHOUSE_STUDIO_DATA"] = previous_data
-    print("PASS：模型 Mermaid 真实 HTTP 与浏览器导出，8 条读取边、1 条外键、孤表零关系及模型只读验证。")
+    print("PASS：模型 Mermaid 真实 HTTP 与浏览器导出，11 张表、8 条读取边、1 条外键、孤表零关系及模型只读验证。")
     return 0
 
 
