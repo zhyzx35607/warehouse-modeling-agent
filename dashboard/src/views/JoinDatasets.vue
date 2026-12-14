@@ -903,8 +903,9 @@ async function uploadFiles(event) {
   if (!selected.length) return
   error.value = ''
   busy.value = 'upload'
+  let latestDatasetId = ''
+  let uploadError = ''
   try {
-    let latestDatasetId = ''
     for (const file of selected) {
       if (!file.name.toLowerCase().endsWith('.csv')) throw new Error('只能导入 CSV 文件。')
       const csvText = new TextDecoder('utf-8', {fatal: true}).decode(await file.arrayBuffer())
@@ -915,11 +916,18 @@ async function uploadFiles(event) {
       })
       latestDatasetId = uploaded.dataset.id
     }
-    await loadDatasets()
-    qualityId.value = latestDatasetId
   } catch (exception) {
-    error.value = exception.message || 'CSV 文件导入失败。'
+    uploadError = exception.message || 'CSV 文件导入失败。'
   } finally {
+    let datasetsLoaded = true
+    if (latestDatasetId) {
+      datasetsLoaded = await loadDatasets()
+      if (datasetsLoaded) qualityId.value = latestDatasetId
+    }
+    if (uploadError) {
+      const refreshError = datasetsLoaded ? '' : error.value
+      error.value = refreshError ? `${uploadError} ${refreshError}` : uploadError
+    }
     busy.value = ''
     uploading.value = ''
   }

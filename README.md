@@ -67,7 +67,9 @@ python3 scripts/smoke_query_presets.py
 
 仓库提供了包含跨租户同号客户、重复关联键、空关联键、未下单客户和孤儿订单的示例：[订单与客户 CSV 说明](examples/join-workbench/README.md)。公开样例中的客户、订单、姓名、编号和金额均为虚构数据。点击“载入订单与客户示例”后，页面会自动以 `tenant_id` 和 `customer_id` 两列组成复合键。按复合键关联时，客户表左连接订单表得到 11 行，内连接得到 8 行；其中有 3 条客户记录、2 笔订单未匹配，空关联键不会互相匹配，北区重复客户键展开为 4 行。只按 `customer_id` 关联会把不同租户混在一起，左连接变为 19 行、内连接变为 16 行。
 
-“执行 SQL 并查看结果”会从已保存的两份 CSV 在内存 SQLite 中建表，运行服务端按当前关联配置生成的 SQL，只允许查询，并显示实际行数和最多 100 行结果。下载的 SQL 可在其他 SQLite 执行环境运行：表名取上传 CSV 文件名并去掉 `.csv` 后缀，例如 `customers.csv` 对应 `"customers"`、`orders.csv` 对应 `"orders"`；需先将相同 CSV 导入这些同名表并保留原字段名。SQL 会保留连接方式、关联字段和勾选的输出列，输出别名与下载 CSV 的表头一致。运行 `python3 scripts/smoke_join_preview.py` 会经网页入口导入订单与客户示例 CSV，预览并实际执行生成的 SQL，核对执行结果与完整 CSV；同时检查导出 SQL 在只读 SQLite 数据库中的完整结果。输入文件、各场景结果 CSV、SQL 和预览 JSON 保存在 `.demo-data/join-preview-smoke-artifacts/`。
+“执行 SQL 并查看结果”会从已保存的两份 CSV 在内存 SQLite 中建表，运行服务端按当前关联配置生成的 SQL，只允许查询，并显示实际行数和最多 100 行结果。下载的 SQL 可在其他 SQLite 执行环境运行：表名取上传 CSV 文件名并去掉 `.csv` 后缀，例如 `customers.csv` 对应 `"customers"`、`orders.csv` 对应 `"orders"`；需先将相同 CSV 导入这些同名表并保留原字段名。SQL 会保留连接方式、关联字段和勾选的输出列，输出别名与下载 CSV 的表头一致。运行 `python3 scripts/smoke_join_preview.py` 会经网页入口导入订单与客户示例 CSV，预览并实际执行生成的 SQL，核对执行结果与完整 CSV；同时检查导出 SQL 在只读 SQLite 数据库中的完整结果。输入文件、各场景结果 CSV、SQL 和预览 JSON 保存在 `$TMPDIR/join-preview-smoke-artifacts.*`（未设置 `TMPDIR` 时使用系统临时目录），脚本会打印实际目录。
+
+运行 `bash scripts/smoke_join_preview_recovery.sh` 可用真实 Chromium 浏览器上传客户与订单 CSV，在关联页面选择 `tenant_id` 和 `customer_id` 组成复合键，执行左连接预览及生成 SQL，并将两者与独立只读 SQLite 查询结果逐行核对。运行前须已安装看板依赖（包括 Vite 和 Playwright）并预装 Playwright Chromium；脚本不会安装依赖或浏览器。截图、查询 SQL、预览与执行结果等证据保存在 `$TMPDIR/join-preview-recovery.*`（未设置 `TMPDIR` 时使用 `/tmp`）下，脚本结束时会打印实际目录。
 
 也可通过中文命令行帮助直接关联两份 CSV。下面的示例以租户和客户编号组成复合键，生成左连接结果 CSV 与对应 SQL：
 
