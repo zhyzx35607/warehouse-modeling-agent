@@ -426,6 +426,81 @@
       </details>
 
       <button class="primary" :disabled="!!busy || !canPreview || !selectedOutputFields.length" @click="previewJoin">{{ busy === 'preview' ? '正在计算预览…' : '预览关联结果' }}</button>
+
+      <section v-if="leftDataset && rightDataset" class="fanout-panel" aria-labelledby="fanout-title">
+        <div class="section-heading">
+          <div><h3 id="fanout-title">关联扇出分析</h3><p>选择一侧的数值字段，检查关联前后的行数与数值总和、匹配倍数和重复键。</p></div>
+        </div>
+        <div class="fanout-controls">
+          <label>数值来源表
+            <select v-model="fanoutMeasureSide" :disabled="fanoutColumnsBusy || !!busy || !!fanoutBusy" @change="selectFanoutMeasureSide">
+              <option value="left">左表 · {{ leftDataset.name }}</option>
+              <option value="right">右表 · {{ rightDataset.name }}</option>
+            </select>
+          </label>
+          <label>数值字段
+            <select v-model="fanoutMeasureColumn" :disabled="fanoutColumnsBusy || !!busy || !!fanoutBusy" @change="resetFanoutResult">
+              <option value="">选择数值字段</option>
+              <option v-for="column in fanoutNumericColumns" :key="column.name" :value="column.name">{{ fieldLabel(fanoutMeasureDatasetId, column.name) }}</option>
+            </select>
+          </label>
+          <button class="primary" :disabled="!!busy || !!fanoutBusy || !canPreview || !fanoutMeasureColumn || fanoutColumnsBusy" @click="previewFanout">{{ fanoutBusy ? '正在分析…' : '分析关联扇出' }}</button>
+        </div>
+        <p v-if="fanoutColumnsBusy" class="hint" role="status">正在识别数值字段…</p>
+        <p v-else-if="fanoutColumnsError" class="error" role="alert">{{ fanoutColumnsError }}</p>
+        <p v-else-if="!fanoutNumericColumns.length" class="hint">所选来源表没有可用于求和的数值字段。</p>
+        <p v-else class="hint">将汇总 {{ fanoutMeasureSide === 'left' ? '左表' : '右表' }}字段 {{ fanoutMeasureColumn }}；关联方式和字段条件沿用上方设置。</p>
+        <p v-if="fanoutError" class="error" role="alert">{{ fanoutError }}</p>
+
+        <template v-if="fanoutResult">
+          <div class="fanout-summary" aria-label="关联前后行数与数值总和">
+            <article>
+              <span>关联前 · 左表</span>
+              <strong>{{ fanoutMetric(fanoutResult.left?.row_count) }} 行</strong>
+              <small>数值总和 {{ fanoutMetric(fanoutResult.left?.sum) }}</small>
+            </article>
+            <article>
+              <span>关联前 · 右表</span>
+              <strong>{{ fanoutMetric(fanoutResult.right?.row_count) }} 行</strong>
+              <small>数值总和 {{ fanoutMetric(fanoutResult.right?.sum) }}</small>
+            </article>
+            <article>
+              <span>关联后 · 结果</span>
+              <strong>{{ fanoutMetric(fanoutResult.joined?.row_count) }} 行</strong>
+              <small>数值总和 {{ fanoutMetric(fanoutResult.joined?.sum) }}</small>
+            </article>
+          </div>
+          <p class="hint">数值字段为 {{ fanoutMeasureSide === 'left' ? leftDataset.name : rightDataset.name }}.{{ fanoutMeasureColumn }}。</p>
+
+          <section class="fanout-results" aria-labelledby="fanout-distribution-title">
+            <h4 id="fanout-distribution-title">匹配倍数分布</h4>
+            <div v-if="fanoutResult.match_count_distribution?.length" class="table-scroll">
+              <table>
+                <thead><tr><th>每条左表记录匹配的右表行数</th><th>左表记录数</th></tr></thead>
+                <tbody><tr v-for="(item, index) in fanoutResult.match_count_distribution" :key="`${item.matches}:${index}`"><td>{{ item.matches }}</td><td>{{ item.left_rows }}</td></tr></tbody>
+              </table>
+            </div>
+            <p v-else class="hint">当前关联没有可显示的匹配倍数分布。</p>
+          </section>
+
+          <section class="fanout-results" aria-labelledby="fanout-duplicates-title">
+            <h4 id="fanout-duplicates-title">重复关联键</h4>
+            <div v-if="fanoutResult.duplicate_keys?.length" class="table-scroll">
+              <table>
+                <thead><tr><th>关联键值</th><th>左表记录数</th><th>右表记录数</th><th>展开结果行数</th></tr></thead>
+                <tbody><tr v-for="(item, index) in fanoutResult.duplicate_keys" :key="index"><td class="fanout-key">{{ keyLabel(item.key) }}</td><td>{{ item.left_count }}</td><td>{{ item.right_count }}</td><td>{{ item.output_rows }}</td></tr></tbody>
+              </table>
+            </div>
+            <p v-else class="hint">没有重复关联键。</p>
+          </section>
+
+          <section class="fanout-results verification-sql" aria-labelledby="fanout-sql-title">
+            <h4 id="fanout-sql-title">SELECT 验证 SQL</h4>
+            <pre v-if="fanoutResult.verification_sql">{{ fanoutResult.verification_sql }}</pre>
+            <p v-else class="hint">接口未返回验证 SQL。</p>
+          </section>
+        </template>
+      </section>
     </section>
 
     <p v-if="error" class="error" role="alert">{{ error }}</p>
@@ -526,6 +601,14 @@ const datasets = ref([])
 const leftId = ref('')
 const rightId = ref('')
 const joinType = ref('left')
+const fanoutMeasureSide = ref('left')
+const fanoutMeasureColumn = ref('')
+const fanoutColumnMetadata = ref([])
+const fanoutColumnsBusy = ref(false)
+const fanoutColumnsError = ref('')
+const fanoutResult = ref(null)
+const fanoutBusy = ref(false)
+const fanoutError = ref('')
 const keyPairs = ref([{left: '', right: ''}])
 const suffixes = reactive({left: '_left', right: '_right'})
 const preview = ref(null)
@@ -586,6 +669,8 @@ let resultVersion = 0
 let columnProfileVersion = 0
 let valueMappingVersion = 0
 let columnOperationVersion = 0
+let fanoutColumnsVersion = 0
+let fanoutVersion = 0
 
 const queryOperatorOptions = [
   {value: 'eq', label: '等于'},
@@ -601,6 +686,8 @@ const queryOperatorOptions = [
 
 const leftDataset = computed(() => datasets.value.find(dataset => dataset.id === leftId.value))
 const rightDataset = computed(() => datasets.value.find(dataset => dataset.id === rightId.value))
+const fanoutMeasureDatasetId = computed(() => fanoutMeasureSide.value === 'left' ? leftId.value : rightId.value)
+const fanoutNumericColumns = computed(() => fanoutColumnMetadata.value.filter(column => column.numeric))
 const previewRows = computed(() => preview.value?.preview_rows ?? preview.value?.rows ?? [])
 const queryConditionsValid = computed(() => queryConditions.value.length > 0 && queryConditions.value.every(condition => (
   condition.field && condition.operator && (['empty', 'not_empty'].includes(condition.operator) || condition.value.trim())
@@ -669,6 +756,7 @@ watch([leftId, rightId], () => {
 })
 
 watch(joinType, resetPreview)
+watch(fanoutMeasureDatasetId, loadFanoutColumns, {immediate: true})
 
 watch(qualityId, loadQuality)
 
@@ -692,6 +780,74 @@ function fieldLabel(datasetId, column) {
   const examples = (dataset?.sample_rows || []).map(row => row?.[column]).filter(value => value != null && String(value).trim() !== '')
   const sampleText = [...new Set(examples.map(value => String(value)))].slice(0, 3).join('、')
   return sampleText ? `${column}（示例：${sampleText}）` : column
+}
+
+function fanoutMetric(value) {
+  if (value == null) return '—'
+  return typeof value === 'number' ? value.toLocaleString() : String(value)
+}
+
+function resetFanoutResult() {
+  fanoutVersion++
+  fanoutResult.value = null
+  fanoutError.value = ''
+  fanoutBusy.value = false
+}
+
+function selectFanoutMeasureSide() {
+  fanoutMeasureColumn.value = ''
+  resetFanoutResult()
+}
+
+async function loadFanoutColumns(datasetId) {
+  const version = ++fanoutColumnsVersion
+  fanoutColumnMetadata.value = []
+  fanoutMeasureColumn.value = ''
+  fanoutColumnsError.value = ''
+  resetFanoutResult()
+  if (!datasetId) {
+    fanoutColumnsBusy.value = false
+    return
+  }
+
+  fanoutColumnsBusy.value = true
+  try {
+    const metadata = await requestJson(`/api/demo/pivot/datasets/${encodeURIComponent(datasetId)}/columns`)
+    if (version === fanoutColumnsVersion && datasetId === fanoutMeasureDatasetId.value) {
+      fanoutColumnMetadata.value = metadata.columns || []
+    }
+  } catch (exception) {
+    if (version === fanoutColumnsVersion && datasetId === fanoutMeasureDatasetId.value) {
+      fanoutColumnsError.value = exception.message || '无法识别数值字段。'
+    }
+  } finally {
+    if (version === fanoutColumnsVersion) fanoutColumnsBusy.value = false
+  }
+}
+
+async function previewFanout() {
+  if (!canPreview.value || !fanoutMeasureColumn.value || busy.value || fanoutBusy.value) return
+  const version = ++fanoutVersion
+  fanoutBusy.value = true
+  fanoutError.value = ''
+  fanoutResult.value = null
+  const payload = {
+    ...requestPayload(),
+    measure_side: fanoutMeasureSide.value,
+    measure_column: fanoutMeasureColumn.value,
+  }
+  try {
+    const result = await requestJson('/api/demo/join/fanout', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(payload),
+    })
+    if (version === fanoutVersion) fanoutResult.value = result
+  } catch (exception) {
+    if (version === fanoutVersion) fanoutError.value = exception.message || '关联扇出分析失败。'
+  } finally {
+    if (version === fanoutVersion) fanoutBusy.value = false
+  }
 }
 
 function selectAllFields() {
@@ -1310,6 +1466,7 @@ function resetPreview() {
   execution.value = null
   savedDataset.value = null
   error.value = ''
+  resetFanoutResult()
 }
 
 function addKeyPair() {
@@ -1440,7 +1597,18 @@ function formatRows(rows) {
 }
 
 function keyLabel(value) {
-  return typeof value === 'object' ? Object.values(value).join(' · ') : String(value)
+  if (value == null) return '—'
+  if (typeof value !== 'object') return String(value)
+  const parts = [
+    value.left != null ? `左表 ${formatKeyPart(value.left)}` : '',
+    value.right != null ? `右表 ${formatKeyPart(value.right)}` : '',
+    value.value != null ? `关联值 ${formatKeyPart(value.value)}` : '',
+  ].filter(Boolean)
+  return parts.join(' · ') || JSON.stringify(value)
+}
+
+function formatKeyPart(value) {
+  return Array.isArray(value) ? value.map(item => item ?? '空值').join(' / ') : String(value)
 }
 </script>
 
@@ -1452,6 +1620,17 @@ h2{font-size:21px;margin:0 0 12px}h3{font-size:16px;margin:10px 0}
 .intro,.hint,.section-heading p,.preview-panel p{line-height:1.65;color:var(--color-text-secondary,#546374)}
 .panel{border:1px solid #a6b4b8;border-radius:14px;padding:22px;margin:22px 0}
 .section-heading{display:flex;justify-content:space-between;align-items:center;gap:18px}.section-heading p{margin:5px 0 12px}
+.fanout-panel{margin:22px 0;padding:18px;border:1px solid #a6b4b8;border-radius:12px;background:var(--color-bg-elevated,#f7fafb)}
+.fanout-controls{display:grid;grid-template-columns:minmax(180px,1fr) minmax(220px,1.4fr) auto;gap:12px;align-items:end}
+.fanout-controls label{display:grid;gap:7px;font-size:13px;font-weight:600}
+.fanout-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:16px 0}
+.fanout-summary article{display:grid;gap:5px;min-width:0;padding:12px;border:1px solid #ccd4d6;border-radius:9px;background:var(--color-bg,#fff)}
+.fanout-summary span,.fanout-summary small{color:#65767b;font-size:12px;line-height:1.5}
+.fanout-summary strong{font-size:19px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.fanout-results{margin-top:18px}
+.fanout-results h4{margin:0;font-size:14px}
+.fanout-key{white-space:normal;overflow-wrap:anywhere}
+.verification-sql pre{max-height:360px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--color-bg,#fff);padding:12px;border:1px solid #ccd4d6;border-radius:8px;font-size:12px;line-height:1.55}
 .file-picker,.selection-grid label,.key-row label,.save-controls label{display:grid;gap:7px;font-size:13px;font-weight:600}
 .file-picker{display:inline-grid;margin-top:14px}
 .selection-grid{display:grid;grid-template-columns:repeat(3,minmax(160px,1fr));gap:14px;margin:18px 0}
@@ -1536,5 +1715,6 @@ button:disabled{opacity:.5;cursor:default}.secondary{background:transparent;bord
 .query-presets{border:1px solid #ccd4d6;border-radius:10px;padding:16px;margin:18px 0}.preset-controls{display:grid;grid-template-columns:minmax(180px,1fr) minmax(220px,2fr);gap:12px;margin:14px 0}.preset-controls label,.query-condition label{display:grid;gap:7px;font-size:13px;font-weight:600}.query-condition{display:grid;grid-template-columns:minmax(140px,1fr) minmax(140px,1fr) minmax(160px,1.5fr) auto;gap:10px;align-items:end;margin:12px 0}.query-value-placeholder{padding:10px;color:#65767b;font-size:13px}.filtered-table{max-height:460px}.filtered-table .section-heading{align-items:flex-start}.filtered-table .section-heading p{margin-bottom:0}
 @media(max-width:760px){.join-page{padding:0 15px 48px}.panel{padding:15px}.section-heading{align-items:flex-start;flex-direction:column}.selection-grid,.summary-grid,.example-columns{grid-template-columns:1fr 1fr}.key-row{grid-template-columns:1fr 1fr}.equals{display:none}}
 @media(max-width:760px){.quality-summary{grid-template-columns:1fr 1fr}.quality-details{grid-template-columns:1fr}}
+@media(max-width:760px){.fanout-controls{grid-template-columns:1fr}.fanout-controls button{justify-self:start}}
 @media(max-width:520px){.selection-grid,.summary-grid,.example-columns,.key-row,.quality-summary,.preset-controls,.query-condition,.profile-columns{grid-template-columns:1fr}.file-picker input{max-width:100%}.column-profile{padding:12px}.profile-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>
