@@ -258,38 +258,9 @@ def execute_join(data_directory: Path, payload: dict) -> dict:
 
     left = get_dataset(data_directory, payload["left_dataset_id"])
     right = get_dataset(data_directory, payload["right_dataset_id"])
-    table_names = [
-        _sqlite_table_name(left["dataset"]["name"]),
-        _sqlite_table_name(right["dataset"]["name"]),
-    ]
-    if table_names[0].casefold() == table_names[1].casefold():
-        raise ValueError("两份 CSV 的文件名去掉 .csv 后必须不同，才能执行 SQL")
-
-    sources = [left, right]
     connection = sqlite3.connect(":memory:")
     try:
-        for table_name, source in zip(table_names, sources):
-            columns, rows = _read_csv(source["csv_text"], source["dataset"]["name"])
-            folded = [column.casefold() for column in columns]
-            if len(folded) != len(set(folded)):
-                raise ValueError(
-                    f"{source['dataset']['name']} 含有大小写不同但 SQLite 视为同名的字段，无法执行 SQL"
-                )
-            quoted_table = _quote_sqlite_identifier(table_name)
-            quoted_columns = ", ".join(
-                f"{_quote_sqlite_identifier(column)} TEXT" for column in columns
-            )
-            connection.execute(f"CREATE TABLE {quoted_table} ({quoted_columns})")
-            if rows:
-                placeholders = ", ".join("?" for _ in columns)
-                insert = (
-                    f"INSERT INTO {quoted_table} VALUES ({placeholders})"
-                )
-                connection.executemany(
-                    insert,
-                    [tuple(row[column] for column in columns) for row in rows],
-                )
-
+        table_names = _populate_sqlite_sources(connection, (left, right))
         connection.execute("PRAGMA query_only = ON")
         sql = export_sql(result)
         cursor = connection.execute(sql)
@@ -312,6 +283,161 @@ def execute_join(data_directory: Path, payload: dict) -> dict:
             "stats": stats,
             "sql": sql,
             "truncated": row_count > len(rows),
+        }
+    finally:
+        connection.close()
+
+
+def analyze_join_fanout(data_directory: Path, payload: dict) -> dict:
+    """Summarize how the selected numeric measure changes through a join."""
+    allowed = {
+        "left_dataset_id", "right_dataset_id", "key_pairs", "join_type", "suffixes",
+        "output_columns", "measure_side", "measure_column", "measure",
+    }
+    if set(payload) - allowed:
+        raise ValueError("关联扇出分析请求包含不支持的字段")
+
+    if "measure" in payload:
+        if "measure_side" in payload or "measure_column" in payload:
+            raise ValueError("数值字段请使用 measure 或 measure_side 和 measure_column")
+        measure = payload["measure"]
+        if not isinstance(measure, dict) or set(measure) != {"side", "column"}:
+            raise ValueError("measure 需要包含来源表 side 和字段 column")
+        measure_side, measure_column = measure["side"], measure["column"]
+    else:
+        measure_side = payload.get("measure_side")
+        measure_column = payload.get("measure_column")
+    if measure_side not in {"left", "right"}:
+        raise ValueError("数值字段来源必须是 left 或 right")
+    if not isinstance(measure_column, str) or not measure_column:
+        raise ValueError("请选择一个数值字段")
+
+    join_payload = {
+        key: value for key, value in payload.items()
+        if key in {
+            "left_dataset_id", "right_dataset_id", "key_pairs", "join_type", "suffixes",
+            "output_columns",
+        }
+    }
+    result = _joined_result(data_directory, join_payload, include_rows=False)
+    measure_payload = {
+        **join_payload,
+        "output_columns": [{"side": measure_side, "column": measure_column}],
+    }
+    measure_result = _joined_result(data_directory, measure_payload, include_rows=False)
+    selected_measure = measure_result["selected_columns"][0]["column"]
+
+    left = get_dataset(data_directory, join_payload["left_dataset_id"])
+    right = get_dataset(data_directory, join_payload["right_dataset_id"])
+    measure_source = left if measure_side == "left" else right
+    _, measure_rows = _read_csv(measure_source["csv_text"], measure_source["dataset"]["name"])
+    if not _is_numeric_column(measure_column, measure_rows):
+        raise ValueError("所选字段必须是数值字段")
+
+    connection = sqlite3.connect(":memory:")
+    try:
+        table_names = _populate_sqlite_sources(connection, (left, right))
+        left_table, right_table = table_names
+        key_pairs = result["key_pairs"]
+        key_expressions_left = [
+            _sqlite_key_expression("l", pair["left"]) for pair in key_pairs
+        ]
+        key_expressions_right = [
+            _sqlite_key_expression("r", pair["right"]) for pair in key_pairs
+        ]
+        key_aliases = [f"key_{index}" for index in range(len(key_pairs))]
+        quoted_aliases = [_quote_sqlite_identifier(alias) for alias in key_aliases]
+        left_group = _fanout_group_query(
+            left_table,
+            "l",
+            key_expressions_left,
+            quoted_aliases,
+            count_alias="left_count",
+            measure=measure_column if measure_side == "left" else None,
+            measure_alias="left_measure",
+        )
+        right_group = _fanout_group_query(
+            right_table,
+            "r",
+            key_expressions_right,
+            quoted_aliases,
+            count_alias="right_count",
+            measure=measure_column if measure_side == "right" else None,
+            measure_alias="right_measure",
+        )
+        join_conditions = " AND ".join(
+            f"lg.{alias} = rg.{alias}" for alias in quoted_aliases
+        )
+        join_keyword = "LEFT JOIN" if result["join_type"] == "left" else "INNER JOIN"
+        right_join = f"{join_keyword} right_groups AS rg ON {join_conditions}"
+
+        if measure_side == "left":
+            matched_sum = "lg.\"left_measure\" * rg.\"right_count\""
+            unmatched_sum = "lg.\"left_measure\"" if result["join_type"] == "left" else "NULL"
+        else:
+            matched_sum = "rg.\"right_measure\" * lg.\"left_count\""
+            unmatched_sum = "NULL"
+        output_multiplier = (
+            "rg.\"right_count\""
+            if result["join_type"] == "inner"
+            else "COALESCE(rg.\"right_count\", 1)"
+        )
+        verification_sql = (
+            "WITH left_groups AS (\n"
+            f"  {left_group}\n"
+            "), right_groups AS (\n"
+            f"  {right_group}\n"
+            "), joined_groups AS (\n"
+            "  SELECT lg.\"left_count\", lg.\"left_measure\", "
+            "rg.\"right_count\", rg.\"right_measure\"\n"
+            "  FROM left_groups AS lg\n"
+            f"  {right_join}\n"
+            ")\n"
+            "SELECT\n"
+            "  SUM(lg.\"left_count\" * "
+            f"{output_multiplier}) AS joined_row_count,\n"
+            "  SUM(CASE WHEN rg.\"right_count\" IS NULL THEN "
+            f"{unmatched_sum} ELSE {matched_sum} END) AS joined_sum\n"
+            "FROM left_groups AS lg\n"
+            f"{right_join};"
+        )
+
+        connection.execute("PRAGMA query_only = ON")
+        joined_row_count, joined_sum = connection.execute(verification_sql).fetchone()
+        if joined_row_count != result["stats"]["output_row_count"]:
+            raise ValueError("扇出分析行数与关联预览不一致，请检查 SQLite SQL 兼容性")
+
+        left_row_count, left_sum = _source_measure_totals(
+            connection, left_table, measure_column if measure_side == "left" else None
+        )
+        right_row_count, right_sum = _source_measure_totals(
+            connection, right_table, measure_column if measure_side == "right" else None
+        )
+        distribution = _match_count_distribution(
+            connection,
+            left_table,
+            right_group,
+            key_expressions_left,
+            quoted_aliases,
+            result["join_type"],
+        )
+        duplicate_keys = _duplicate_key_summary(
+            connection,
+            left_table,
+            right_table,
+            key_pairs,
+            key_expressions_left,
+            key_expressions_right,
+            quoted_aliases,
+            result["join_type"],
+        )
+        return {
+            "left": {"row_count": left_row_count, "sum": left_sum},
+            "right": {"row_count": right_row_count, "sum": right_sum},
+            "joined": {"row_count": joined_row_count, "sum": joined_sum},
+            "match_count_distribution": distribution,
+            "duplicate_keys": duplicate_keys,
+            "verification_sql": verification_sql,
         }
     finally:
         connection.close()
