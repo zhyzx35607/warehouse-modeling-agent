@@ -87,12 +87,12 @@ def main() -> None:
     examples = ROOT / "examples" / "join-workbench"
     customers = (examples / "customers.csv").read_text(encoding="utf-8")
     orders = (examples / "orders.csv").read_text(encoding="utf-8")
-    artifacts = ROOT / ".demo-data" / "join-preview-smoke-artifacts"
-    artifacts.mkdir(parents=True, exist_ok=True)
+    artifacts = Path(tempfile.mkdtemp(prefix="join-preview-smoke-artifacts-"))
+    print(f"关联预览冒烟产物目录：{artifacts}")
     (artifacts / "customers.csv").write_text(customers, encoding="utf-8")
     (artifacts / "orders.csv").write_text(orders, encoding="utf-8")
 
-    with tempfile.TemporaryDirectory(prefix=".join-preview-smoke-", dir=ROOT) as workspace:
+    with tempfile.TemporaryDirectory(prefix="join-preview-smoke-") as workspace:
         os.environ["WAREHOUSE_STUDIO_DATA"] = workspace
         from warehouse_demo import history, server as module
 
@@ -250,7 +250,7 @@ def main() -> None:
             else:
                 os.environ["WAREHOUSE_STUDIO_DATA"] = previous_data_directory
 
-    print(f"PASS: HTTP 上传、复合/单键 left/inner、空值与未匹配明细、重复键 SQL/CSV 对账。产物保存在 {artifacts.relative_to(ROOT)}")
+    print(f"PASS: HTTP 上传、复合/单键 left/inner、空值与未匹配明细、重复键 SQL/CSV 对账。产物保存在 {artifacts}")
 
 
 if __name__ == "__main__":

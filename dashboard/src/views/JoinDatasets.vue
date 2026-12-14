@@ -2,7 +2,7 @@
   <main class="join-page">
     <p class="eyebrow">仓库实验室 / 数据准备</p>
     <h1>关联数据表</h1>
-    <p class="intro">导入订单表和客户表，选择一个或多个关联字段，检查匹配结果后下载完整 CSV 或可执行 SQL。</p>
+    <p class="intro">导入任意 CSV 数据表，选择两张表和一个或多个关联字段，检查匹配结果后下载完整 CSV 或可执行 SQL。</p>
 
     <section class="panel">
       <div class="section-heading">
@@ -408,7 +408,7 @@
       </div>
 
       <div v-if="leftDataset && rightDataset" class="output-fields">
-        <div class="section-heading"><div><h3>输出字段</h3><p>默认保留两侧全部字段，可取消不需要的列；同名字段会自动加上左右表后缀。</p></div><button class="text-button" @click="selectAllFields">全选</button></div>
+        <div class="section-heading"><div><h3>输出字段</h3><p>默认保留两侧全部字段，可取消不需要的列；同名字段会加上左右表后缀，可在下方自定义。</p></div><button class="text-button" @click="selectAllFields">全选</button></div>
         <div class="field-columns">
           <fieldset><legend>左表 · {{ leftDataset.name }}</legend><label v-for="column in leftDataset.columns" :key="`left:${column}`" class="field-option"><input v-model="selectedOutputFields" type="checkbox" :value="fieldId('left', column)" @change="resetPreview"><span>{{ fieldLabel(leftId, column) }}</span></label></fieldset>
           <fieldset><legend>右表 · {{ rightDataset.name }}</legend><label v-for="column in rightDataset.columns" :key="`right:${column}`" class="field-option"><input v-model="selectedOutputFields" type="checkbox" :value="fieldId('right', column)" @change="resetPreview"><span>{{ fieldLabel(rightId, column) }}</span></label></fieldset>
@@ -903,8 +903,9 @@ async function uploadFiles(event) {
   if (!selected.length) return
   error.value = ''
   busy.value = 'upload'
+  let latestDatasetId = ''
+  let uploadError = ''
   try {
-    let latestDatasetId = ''
     for (const file of selected) {
       if (!file.name.toLowerCase().endsWith('.csv')) throw new Error('只能导入 CSV 文件。')
       const csvText = new TextDecoder('utf-8', {fatal: true}).decode(await file.arrayBuffer())
@@ -915,11 +916,18 @@ async function uploadFiles(event) {
       })
       latestDatasetId = uploaded.dataset.id
     }
-    await loadDatasets()
-    qualityId.value = latestDatasetId
   } catch (exception) {
-    error.value = exception.message || 'CSV 文件导入失败。'
+    uploadError = exception.message || 'CSV 文件导入失败。'
   } finally {
+    let datasetsLoaded = true
+    if (latestDatasetId) {
+      datasetsLoaded = await loadDatasets()
+      if (datasetsLoaded) qualityId.value = latestDatasetId
+    }
+    if (uploadError) {
+      const refreshError = datasetsLoaded ? '' : error.value
+      error.value = refreshError ? `${uploadError} ${refreshError}` : uploadError
+    }
     busy.value = ''
     uploading.value = ''
   }
@@ -1530,6 +1538,7 @@ async function executeSql() {
 
 async function saveJoin() {
   if (!preview.value || !saveName.value || busy.value) return
+  const version = ++resultVersion
   busy.value = 'save'
   error.value = ''
   try {
@@ -1537,10 +1546,10 @@ async function saveJoin() {
       method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({...requestPayload(), name: saveName.value}),
     })
-    savedDataset.value = result.dataset
+    if (version === resultVersion) savedDataset.value = result.dataset
     await loadDatasets()
   } catch (exception) {
-    error.value = exception.message
+    if (version === resultVersion) error.value = exception.message
   } finally {
     busy.value = ''
   }
