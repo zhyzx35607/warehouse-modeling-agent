@@ -550,13 +550,15 @@
 
       <section class="panel export-panel">
         <h2>导出结果</h2>
-        <p>CSV 将包含全部 {{ preview.stats.output_row_count }} 行。可在这里实际执行生成的 SQL 并查看结果；也可下载 SQL 到 SQLite 使用。数据表名使用已导入 CSV 文件名（不含 .csv）。</p>
+        <p>CSV 将包含全部 {{ preview.stats.output_row_count }} 行。也可下载当前关联配置对应的标准建模输入 JSON、字段字典 Markdown 和可执行 SQLite SQL。数据表名使用已导入 CSV 文件名（不含 .csv）。</p>
         <details><summary>查看可执行 SQL</summary><pre class="executed-sql">{{ preview.sql }}</pre></details>
         <label class="export-name">输出数据表名称<input v-model.trim="saveName" maxlength="100" placeholder="orders_customers_joined"></label>
         <div class="actions">
           <button class="secondary" :disabled="!!busy" @click="downloadCsv">{{ busy === 'csv' ? '正在生成 CSV…' : '下载完整合并 CSV' }}</button>
           <button class="secondary" :disabled="!!busy" @click="executeSql">{{ busy === 'execute' ? '正在执行 SQL…' : '执行 SQL 并查看结果' }}</button>
           <button class="primary" :disabled="!!busy" @click="downloadSql">{{ busy === 'sql' ? '正在生成 SQL…' : '下载可执行 SQL' }}</button>
+          <button class="secondary" :disabled="!!busy" @click="downloadModelInput">{{ busy === 'model-json' ? '正在生成建模输入…' : '下载建模输入 JSON' }}</button>
+          <button class="secondary" :disabled="!!busy" @click="downloadFieldDictionary">{{ busy === 'dictionary' ? '正在生成字段字典…' : '下载字段字典 Markdown' }}</button>
           <button class="secondary" :disabled="!!busy || !saveName" @click="saveJoin">{{ busy === 'save' ? '正在保存…' : '保存到数据表' }}</button>
         </div>
         <p v-if="exportMessage" class="hint" role="status">{{ exportMessage }}</p>
@@ -1577,7 +1579,12 @@ async function downloadFile(path, filename, mode) {
     anchor.click()
     anchor.remove()
     URL.revokeObjectURL(url)
-    exportMessage.value = mode === 'csv' ? '合并 CSV 已开始下载。' : 'SQL 已开始下载，可复制到 SQLite 查询入口执行。'
+    exportMessage.value = {
+      csv: '合并 CSV 已开始下载。',
+      sql: 'SQL 已开始下载，可在 SQLite 中执行。',
+      'model-json': '标准建模输入 JSON 已开始下载。',
+      dictionary: '字段字典 Markdown 已开始下载。',
+    }[mode] || '导出文件已开始下载。'
   } catch (exception) {
     error.value = exception.message || '导出失败。'
   } finally {
@@ -1591,6 +1598,14 @@ function downloadCsv() {
 
 function downloadSql() {
   return downloadFile('/api/demo/join/export/sql', 'join-result.sql', 'sql')
+}
+
+function downloadModelInput() {
+  return downloadFile('/api/demo/join/export/model-input.json', 'join-model-input.json', 'model-json')
+}
+
+function downloadFieldDictionary() {
+  return downloadFile('/api/demo/join/export/dictionary.md', 'join-field-dictionary.md', 'dictionary')
 }
 
 function openModeling() {

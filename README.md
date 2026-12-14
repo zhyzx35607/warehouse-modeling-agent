@@ -42,6 +42,7 @@ python3 scripts/smoke_query_presets.py
 | 数据图表与图片下载 | 从已导入的 CSV 选择分类字段和数值字段，按分类汇总后生成柱状图或折线图，在数据页面预览并下载 PNG |
 | 字段分组汇总 | 在数据预览中选择分组字段、统计字段和数量/求和/平均值/最大值/最小值，实时查看各组记录数与统计值，支持表格、柱状图和汇总 CSV 下载 |
 | 双表关联预览与放大检查 | 从 Studio 的 CSV 导入与表预览进入，选择单字段或复合键及左连接/内连接，检查匹配与未匹配行、重复键展开结果和关联前后行数及数值总和，查看匹配倍数分布与只读核实 SQL，执行生成 SQL，并下载完整 CSV 和 SQL |
+| 模型字段字典与建表 SQL | 通过 `warehouse-model-export` 命令读取模型 JSON，生成标准化字段字典 JSON、Markdown 说明或 SQLite `CREATE TABLE` SQL |
 | 字段说明书 | 为已导入 CSV 查看字段类型、空值比例和示例值，编辑中文字段名及业务说明，并导出 CSV 或 Markdown |
 | 样例数据质量预览与清理 | 在 CSV 导入页查看空值、整行重复及可识别的格式问题，选择清理规则后预览并下载完整 CSV，原始导入表保留查看 |
 | dbt 模型草稿 | 基于已导入 CSV 选择字段、确认类型、设置模型名和主键候选，预览可编辑 SQL 与 `schema.yml`，并下载 ZIP |
@@ -101,6 +102,61 @@ python3 -m pytest tests/test_sensitive_samples.py tests/test_sensitive_api_outpu
 ```
 
 关联 SQL 针对仓库现有的只读 SQLite 查询引擎生成。它保留 Python `strip()` 对应的空白键清理、空键不互相匹配、left/inner 语义和所选输出列；将 SQL 用于其他引擎时，应先确认其 SQLite 函数和标识符引用兼容性。
+
+## 导出模型字段字典与建表 SQL
+
+`warehouse-model-export` 在本机读取模型定义 JSON，不调用模型服务或数据库；它不是 CSV 转换器。仓库根目录下可用 Python 模块直接运行，无需额外安装项目入口命令。下面先创建一个只含虚构字段的安全示例：
+
+```bash
+cat > /tmp/daily-orders-model.json <<'JSON'
+{
+  "name": "daily_orders",
+  "description": "虚构的每日订单汇总模型",
+  "fields": [
+    {
+      "name": "order_date",
+      "type": "DATE",
+      "comment": "订单日期",
+      "source_table": "orders",
+      "source_column": "created_at",
+      "nullable": false
+    },
+    {
+      "name": "order_count",
+      "type": "INTEGER",
+      "comment": "订单数",
+      "source_expr": "COUNT(*)",
+      "nullable": false
+    },
+    {
+      "name": "gross_amount",
+      "type": "DECIMAL(12, 2)",
+      "comment": "订单总额",
+      "source_expr": "SUM(amount)",
+      "nullable": false
+    }
+  ],
+  "relationships": []
+}
+JSON
+
+python3 -m warehouse_modeling_agent.model_export /tmp/daily-orders-model.json
+python3 -m warehouse_modeling_agent.model_export /tmp/daily-orders-model.json \
+  --format markdown --output /tmp/daily-orders-dictionary.md
+python3 -m warehouse_modeling_agent.model_export /tmp/daily-orders-model.json \
+  --format sql --output /tmp/daily-orders.sql
+```
+
+省略 `--format` 时输出规范化字段字典 JSON 到终端；可选格式为 `json`、`markdown` 和 `sql`。`--output`（或 `--out`）将结果写入文件；省略它时写到标准输出。输入路径可用 `-` 从标准输入读取。字段可带类型、说明、来源、是否可空和主键标记，模型也可列出带关联键的关系。Markdown 会整理字段和关系；`sql` 只生成 SQLite 兼容的 `CREATE TABLE`，包含字段类型、非空约束和主键，不生成关联查询或外键关系。
+
+若希望使用 `warehouse-model-export` 控制台命令而非 Python 模块入口，可在已准备好的 Python 环境中从仓库根目录安装项目：
+
+```bash
+python3 -m pip install -e .
+warehouse-model-export /tmp/daily-orders-model.json --format sql --out /tmp/daily-orders.sql
+```
+
+运行 `python3 scripts/smoke_model_artifact_export.py` 可用临时 SQLite 表和合成数据实际验证三种输出及建表 SQL；脚本不访问外部服务，也不改动项目数据。
 
 ## 在数据预览中查看字段画像
 
@@ -342,7 +398,17 @@ python -S scripts/run_demo.py --orders 20
 
 ## 导出模型运行结果为 Excel
 
-按“字段说明书”一节中的命令构建并启动本地看板，然后打开 `http://127.0.0.1:8000/demo`，运行离线演示或导入五份 CSV 并建模。在结果页的“导出 Excel 工作簿”区选择一个或多个源数据表及已落表模型，点击“下载所选结果”即可下载以运行编号命名的 `.xlsx` 工作簿。每个所选结果集各占一个工作表，工作表以数据表或模型名称命名；首行保留列标题，列标题的批注提供数据类型提示，后续行写入本次运行的实际查询结果。可一次导出多张表，便于在 Excel 中筛选、查看和继续分析。
+首次使用时，在仓库根目录构建并启动看板（Python 环境与依赖按“快速开始”一节准备）：
+
+```bash
+npm --prefix dashboard ci
+npm --prefix dashboard run build
+python3 -m warehouse_demo --serve
+```
+
+打开 `http://127.0.0.1:8000/demo`，可直接运行默认离线演示（120 笔订单、种子 7），也可选择“导入 CSV”并导入五表电商数据。快速验证 CSV 导入时可用 `examples/ecommerce-csv/` 中的合成样例；如使用自有数据，先准备符合五表模板的脱敏副本。离线演示及此处的 CSV 建模在本机运行，不调用模型服务。
+
+结果页的“导出 Excel 工作簿”区可选择一个或多个源数据表及已落表模型，点击“下载所选结果”即可下载以运行编号命名的 `.xlsx` 工作簿。每个所选结果集各占一个工作表，工作表以数据表或模型名称命名；首行保留列标题并附带数据类型批注，后续行包含所选表的完整运行结果（不只限于页面预览行）。可一次导出多张表，便于在 Excel 中筛选、查看和继续分析。
 
 ## 从相关 CSV 预览星型模型
 

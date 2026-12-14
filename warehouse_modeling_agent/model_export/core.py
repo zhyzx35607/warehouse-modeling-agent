@@ -14,6 +14,10 @@ from typing import Any
 _INVALID_SHEET_CHARACTERS = re.compile(r"[\\/*?:\[\]]")
 _MAX_ROWS = 1_048_576
 _MAX_COLUMNS = 16_384
+_SQL_TYPE = re.compile(
+    r"^[A-Za-z][A-Za-z0-9_]*(?:\s*\(\s*\d+(?:\s*,\s*\d+)?\s*\))?(?:\s+UNSIGNED)?$",
+    re.IGNORECASE,
+)
 
 
 def _sheet_title(name: Any, used: set[str], index: int) -> str:
@@ -158,3 +162,213 @@ def export_results_xlsx(results: Iterable[Mapping[str, Any]]) -> bytes:
     output = BytesIO()
     workbook.save(output)
     return output.getvalue()
+
+
+def _required_text(value: Any, label: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{label}必须是非空文本")
+    if any(ord(character) < 32 for character in value):
+        raise ValueError(f"{label}不能包含控制字符")
+    return value.strip()
+
+
+def _optional_text(value: Any, label: str) -> str:
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError(f"{label}必须是文本")
+    if any(ord(character) < 32 and character not in "\n\r\t" for character in value):
+        raise ValueError(f"{label}不能包含控制字符")
+    return value.strip()
+
+
+def _field_dictionary_field(field: Any, index: int) -> dict[str, Any]:
+    if not isinstance(field, Mapping):
+        raise ValueError(f"第 {index} 个字段格式无效")
+    name = _required_text(field.get("name"), f"第 {index} 个字段名")
+    data_type = field.get("type", field.get("dtype", "TEXT"))
+    data_type = _required_text(data_type, f"字段 {name} 的类型")
+    if not _SQL_TYPE.fullmatch(data_type):
+        raise ValueError(f"字段 {name} 的 SQL 类型无效")
+
+    comment = field.get("comment", field.get("description", ""))
+    primary_key = field.get("primary_key", False)
+    nullable = field.get("nullable", True)
+    if not isinstance(primary_key, bool) or not isinstance(nullable, bool):
+        raise ValueError(f"字段 {name} 的 nullable 和 primary_key 必须是布尔值")
+
+    return {
+        "name": name,
+        "type": data_type,
+        "comment": _optional_text(comment, f"字段 {name} 的说明"),
+        "source_table": _optional_text(field.get("source_table"), f"字段 {name} 的来源表"),
+        "source_column": _optional_text(field.get("source_column"), f"字段 {name} 的来源列"),
+        "source_expr": _optional_text(field.get("source_expr"), f"字段 {name} 的来源表达式"),
+        "nullable": nullable and not primary_key,
+        "primary_key": primary_key,
+    }
+
+
+def _field_dictionary_relationship(relationship: Any, index: int) -> dict[str, Any]:
+    if not isinstance(relationship, Mapping):
+        raise ValueError(f"第 {index} 个关联关系格式无效")
+    left_table = _required_text(relationship.get("left_table"), f"第 {index} 个关联的左表")
+    right_table = _required_text(relationship.get("right_table"), f"第 {index} 个关联的右表")
+    join_type = _required_text(relationship.get("join_type", "LEFT"), f"第 {index} 个关联类型")
+    join_type = re.sub(r"\s+JOIN$", "", join_type.upper())
+    if join_type not in {"LEFT", "INNER"}:
+        raise ValueError(f"第 {index} 个关联类型必须是 LEFT 或 INNER")
+
+    keys = relationship.get("keys", [])
+    if not isinstance(keys, Sequence) or isinstance(keys, (str, bytes)) or not keys:
+        raise ValueError(f"第 {index} 个关联至少需要一组关联字段")
+    normalized_keys = []
+    for key_index, key in enumerate(keys, start=1):
+        if not isinstance(key, Mapping):
+            raise ValueError(f"第 {index} 个关联的第 {key_index} 组字段映射无效")
+        normalized_keys.append({
+            "left_column": _required_text(
+                key.get("left_column"), f"第 {index} 个关联的左字段"
+            ),
+            "right_column": _required_text(
+                key.get("right_column"), f"第 {index} 个关联的右字段"
+            ),
+        })
+    return {
+        "left_table": left_table,
+        "right_table": right_table,
+        "join_type": join_type,
+        "keys": normalized_keys,
+        "note": _optional_text(relationship.get("note"), f"第 {index} 个关联说明"),
+    }
+
+
+def build_field_dictionary(model: Mapping[str, Any]) -> dict[str, Any]:
+    """Normalize a compact model object into a JSON-safe field dictionary.
+
+    The canonical input uses ``name``, ``description``, ``fields`` and
+    ``relationships``. Each field has ``name`` and optional ``type`` (or
+    ``dtype``), ``comment``, lineage, nullability, and primary-key metadata.
+    Relationship keys use ``left_table``, ``right_table``, ``join_type``,
+    ``keys`` (with ``left_column`` and ``right_column``), and optional ``note``.
+    """
+    if not isinstance(model, Mapping):
+        raise ValueError("模型必须是对象")
+    name = _required_text(model.get("name"), "模型名称")
+    description = _optional_text(model.get("description"), "模型说明")
+    fields = model.get("fields", [])
+    if not isinstance(fields, Sequence) or isinstance(fields, (str, bytes)):
+        raise ValueError("字段必须是列表")
+    normalized_fields = [
+        _field_dictionary_field(field, index)
+        for index, field in enumerate(fields, start=1)
+    ]
+    field_names = [field["name"].casefold() for field in normalized_fields]
+    if len(field_names) != len(set(field_names)):
+        raise ValueError("字段名不能重复")
+
+    relationships = model.get("relationships", [])
+    if not isinstance(relationships, Sequence) or isinstance(relationships, (str, bytes)):
+        raise ValueError("关联关系必须是列表")
+    normalized_relationships = []
+    for index, relationship in enumerate(relationships, start=1):
+        normalized_relationship = _field_dictionary_relationship(relationship, index)
+        normalized_relationships.append(normalized_relationship)
+    return {
+        "name": name,
+        "description": description,
+        "fields": normalized_fields,
+        "relationships": normalized_relationships,
+    }
+
+
+def render_dictionary_json(model: Mapping[str, Any]) -> str:
+    """Return the normalized field dictionary as readable UTF-8 JSON text."""
+    return json.dumps(build_field_dictionary(model), ensure_ascii=False, indent=2)
+
+
+def _markdown_cell(value: Any) -> str:
+    return str(value).replace("\\", "\\\\").replace("|", "\\|").replace("\r\n", "<br>").replace("\n", "<br>").replace("\r", "<br>")
+
+
+def render_dictionary_markdown(dictionary: Mapping[str, Any]) -> str:
+    """Render a canonical model or field dictionary as a Markdown reference."""
+    normalized = build_field_dictionary(dictionary)
+    lines = [f"# {_markdown_cell(normalized['name'])}"]
+    if normalized["description"]:
+        lines.extend(["", _markdown_cell(normalized["description"])])
+    lines.extend([
+        "",
+        "## 字段字典",
+        "",
+        "| 字段名 | 类型 | 说明 | 来源 |",
+        "| --- | --- | --- | --- |",
+    ])
+    if normalized["fields"]:
+        for field in normalized["fields"]:
+            source_parts = []
+            if field["source_table"]:
+                source_parts.append(field["source_table"])
+            if field["source_column"]:
+                source_parts.append(field["source_column"])
+            source = ".".join(source_parts)
+            if field["source_expr"]:
+                source = f"{source}（{field['source_expr']}）" if source else field["source_expr"]
+            lines.append(
+                "| " + " | ".join(_markdown_cell(value) for value in (
+                    field["name"], field["type"], field["comment"], source
+                )) + " |"
+            )
+    else:
+        lines.append("| （暂无字段） |  |  |  |")
+
+    lines.extend(["", "## 关联关系"])
+    relationships = normalized["relationships"]
+    if not relationships:
+        lines.extend(["", "（暂无关联关系）"])
+    for relationship in relationships:
+        conditions = " AND ".join(
+            f"{key['left_column']} = {key['right_column']}"
+            for key in relationship["keys"]
+        )
+        line = (
+            f"- {relationship['left_table']} {relationship['join_type']} JOIN "
+            f"{relationship['right_table']} ON {conditions}"
+        )
+        if relationship["note"]:
+            line += f"；{relationship['note']}"
+        lines.extend(["", _markdown_cell(line)])
+    return "\n".join(lines) + "\n"
+
+
+def _quote_sql_identifier(value: str) -> str:
+    if not value or any(ord(character) < 32 for character in value):
+        raise ValueError("SQL 表名和字段名必须是有效标识符")
+    return '"' + value.replace('"', '""') + '"'
+
+
+def render_create_table_sql(model: Mapping[str, Any]) -> str:
+    """Render executable SQLite CREATE TABLE SQL from a model or dictionary."""
+    normalized = build_field_dictionary(model)
+    if not normalized["fields"]:
+        raise ValueError("生成建表 SQL 至少需要一个字段")
+
+    definitions = []
+    primary_keys = []
+    for field in normalized["fields"]:
+        column = _quote_sql_identifier(field["name"])
+        data_type = field["type"]
+        definition = f"  {column} {data_type}"
+        if not field["nullable"]:
+            definition += " NOT NULL"
+        definitions.append(definition)
+        if field["primary_key"]:
+            primary_keys.append(column)
+    if primary_keys:
+        definitions.append(f"  PRIMARY KEY ({', '.join(primary_keys)})")
+
+    return (
+        f"CREATE TABLE IF NOT EXISTS {_quote_sql_identifier(normalized['name'])} (\n"
+        + ",\n".join(definitions)
+        + "\n);"
+    )
