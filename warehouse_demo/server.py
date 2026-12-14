@@ -379,6 +379,7 @@ class Handler(SimpleHTTPRequestHandler):
             version_two = path in {
                 '/api/demo/v2/profile', '/api/demo/v2/compile',
                 '/api/demo/v2/scd2', '/api/demo/v2/sql-lineage',
+                '/api/demo/v2/model-lineage-export',
             }
             model_diff_request = path == '/api/demo/v2/model-diff'
             join_workbench_request = path.startswith('/api/demo/join/')

@@ -248,6 +248,27 @@ curl -o model-diff.json \
 
 在仓库根目录运行 `python scripts/smoke_model_diff.py` 可验证模型版本创建、版本列表和详情、差异比较接口以及 JSON 下载结果。验证使用本地看板和临时数据，不需要外部模型服务。
 
+## 导出模型血缘
+
+1. 按快速开始的步骤构建看板，从仓库根目录运行 `python3 -m warehouse_demo --serve`，然后[打开建模工作台](http://127.0.0.1:8000/studio)。
+2. 选择 `examples/retail/` 中的 `customers.csv`、`products.csv` 和 `sales.csv`，点击“探查源数据”，再点击“编译并执行 SQLite”。“模型血缘导出”面板会自动预览本次编译的表级血缘。零售示例包含 11 个节点和 8 条来源依赖。
+3. 展开“查看 Mermaid 源码”核对图的定义，点击“复制 Mermaid”复制源码，或点击“下载 .mmd”保存 `model-lineage.mmd`。在支持 Mermaid 的 Markdown 文档中，可将完整源码放入标记为 `mermaid` 的代码块来渲染。
+
+实线从 `tables[].source` 指定的来源表指向下游模型表。虚线从 `relationships` 中的引用表指向被引用表，并标注两端关联字段。例如，可在“编辑蓝图 JSON”中将以下对象加入顶层 `relationships` 数组，再点击“编译并执行 SQLite”，在图中查看 `dwd_sales` 到 `dim_products` 的商品关联。
+
+```json
+{
+  "source_table": "dwd_sales",
+  "source_columns": ["product_id"],
+  "target_table": "dim_products",
+  "target_columns": ["product_id"]
+}
+```
+
+当两类关系都为空时，面板会提示补充表来源或关联后重新编译。也可通过 `POST /api/demo/v2/model-lineage-export` 导出，将蓝图对象放入 JSON 请求体的 `blueprint` 字段。响应包括 `mermaid` 源码、`table_count`、`relationship_count` 和 `relationships`。
+
+构建看板后，从仓库根目录运行 `python scripts/smoke_model_lineage_export.py`。脚本复用本机已安装的 Playwright Chromium。若浏览器安装在自定义目录，运行时将 `PLAYWRIGHT_BROWSERS_PATH` 指向该目录。脚本使用临时数据启动本地看板，通过 HTTP 和浏览器验证 CSV 导入、编译、图形预览、复制和 `.mmd` 下载。
+
 ## 在数据预览中查看字段画像
 
 在仓库根目录构建并启动本地看板，需要 Python 3.11+ 和 Node.js 20+：

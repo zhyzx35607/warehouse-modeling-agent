@@ -236,6 +236,12 @@ def blueprint_lineage(blueprint):
 
 
 def operate(action, payload, output):
+    if action == 'model-lineage-export':
+        if set(payload) != {'blueprint'}:
+            raise ValueError('请提供待导出的模型 blueprint')
+        from warehouse_modeling_agent.model_lineage import export_mermaid
+
+        return export_mermaid(payload['blueprint'])
     if action == 'scd2':
         if set(payload) != {'key', 'batches', 'as_of'} or not isinstance(payload['key'], str):
             raise ValueError('Provide a key, batches and as_of')

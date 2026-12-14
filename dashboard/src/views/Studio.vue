@@ -72,6 +72,8 @@
       </section>
     </template>
 
+    <ModelLineagePanel :blueprint="compiledModel" />
+
     <section v-if="compiled" class="panel" aria-labelledby="dialect-title">
       <h2 id="dialect-title">3. SQL 方言对比</h2>
       <div class="controls">
@@ -199,6 +201,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import StudioGraph from '../components/StudioGraph.vue'
 import StudioRows from '../components/StudioRows.vue'
+import ModelLineagePanel from '../components/ModelLineagePanel.vue'
 import { DIALECTS, LAYERS, MAX_UPLOAD_BYTES, importPayload, parseBlueprint, traceField, studioRequest, makeLineageNodes } from '../utils/studio.js'
 
 const mode = ref('csv')
