@@ -373,7 +373,16 @@ python3 -m warehouse_demo --serve
 
 ## 编辑模型时预览 SQL 结果
 
-在看板的“关联预览”（`/join-datasets`）导入 CSV 后，打开“dbt 模型草稿”（`/dbt-scaffold`），选择数据表并生成草稿。编辑“SQL 模型”中的查询后，点击“运行 SQL 预览”即可在当前工作区样例数据上运行 SQL；结果区展示返回列、推断列类型和最多 100 行结果。修改 SQL 后可重新运行，确认字段名、筛选条件和关联结果符合预期，再按原有流程下载包含 SQL 模型与 `schema.yml` 的 ZIP。结果区也可下载本次预览数据，便于在其他工具中检查。运行 `python3 scripts/smoke_sql_preview.py` 可通过应用 HTTP 入口验证数据导入、模型预览、重跑和 ZIP 下载。
+在看板的“关联预览”（`/join-datasets`）导入 [`examples/join-workbench/orders.csv`](examples/join-workbench/orders.csv) 后，打开“dbt 模型草稿”（`/dbt-scaffold`），选择 `orders` 数据表并生成草稿。编辑“SQL 模型”中的查询后，点击“运行 SQL 预览”即可在当前工作区样例数据上运行 SQL；结果区展示返回列、推断列类型和最多 100 行结果。例如，可将 SQL 改为以下查询，查看已付款订单：
+
+```sql
+select order_id, tenant_id, amount_cents
+from {{ source('imported_data', 'orders') }}
+where status = 'paid'
+order by order_id
+```
+
+修改 SQL 后可重新运行，确认字段名和筛选结果符合预期。点击“下载结果 CSV”会下载同一条 SQL 查询的结果，包含相同列和最多 100 行；结果超过 100 行时，下载也只包含预览展示的前 100 行。SQL 中使用 `ORDER BY` 可让这批行的顺序明确。该 CSV 是查询结果，不是原始导入文件。模型草稿仍可按原流程下载包含 SQL 模型与 `schema.yml` 的 ZIP。运行 `python3 scripts/smoke_sql_preview.py` 可通过应用 HTTP 入口验证数据导入、模型预览、重跑和 ZIP 下载；运行 `python scripts/smoke_preview_csv_export.py` 会检查结果 CSV 与预览行列一致，并验证 100 行上限。
 
 ## 收入变化拆解
 
@@ -555,6 +564,7 @@ python -S scripts/verify_demo.py
 python -S scripts/verify_lab.py
 python -S -m warehouse_demo.evaluate
 python -m pytest tests -q
+python scripts/smoke_preview_csv_export.py
 cd dashboard
 npm ci --ignore-scripts
 npm run build

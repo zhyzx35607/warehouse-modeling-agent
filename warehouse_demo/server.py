@@ -1,8 +1,9 @@
 """Local warehouse lab: CSV import, immutable runs, previews, diagnostics and exports."""
 from __future__ import annotations
+import csv
 from datetime import datetime
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-from io import BytesIO
+from io import BytesIO, StringIO
 import json
 import re
 import sqlite3
@@ -340,12 +341,15 @@ class Handler(SimpleHTTPRequestHandler):
                 from warehouse_modeling_agent.dbt_scaffold import generate_dbt_scaffold
 
                 parts = path[len('/api/demo/dbt-scaffold/'):].split('/')
-                if len(parts) not in {1, 2} or (len(parts) == 2 and parts[1] not in {'download', 'preview'}):
+                if len(parts) not in {1, 2} or (
+                    len(parts) == 2
+                    and parts[1] not in {'download', 'preview', 'preview.csv'}
+                ):
                     return self.send_json({'detail': 'Unknown dbt scaffold route'}, 404)
                 dataset_id = parts[0]
                 if not re.fullmatch(r'[a-f0-9]{32}', dataset_id):
                     raise ValueError('数据表编号无效')
-                if len(parts) == 2 and parts[1] == 'preview':
+                if len(parts) == 2 and parts[1] in {'preview', 'preview.csv'}:
                     if set(payload) - {'sql', 'limit'} or 'sql' not in payload:
                         raise ValueError('SQL 预览仅接受 SQL 和行数上限')
                     sql = payload['sql']
@@ -357,9 +361,20 @@ class Handler(SimpleHTTPRequestHandler):
                     from warehouse_modeling_agent.sql_preview import preview_sql
 
                     source = join_workbench.get_dataset(studio.data_directory(ROOT), dataset_id)
-                    return self.send_json(preview_sql(
+                    result = preview_sql(
                         sql, {source['dataset']['name']: source['csv_text']}, limit=limit
-                    ))
+                    )
+                    if parts[1] == 'preview':
+                        return self.send_json(result)
+                    output = StringIO(newline='')
+                    writer = csv.writer(output)
+                    writer.writerow([column['name'] for column in result['columns']])
+                    writer.writerows(result['rows'])
+                    return self.send_bytes(
+                        output.getvalue().encode('utf-8-sig'),
+                        'text/csv; charset=utf-8',
+                        filename='sql-preview.csv',
+                    )
                 if set(payload) - {'model_name', 'fields', 'primary_keys', 'sql', 'schema_yml'}:
                     raise ValueError('仅支持模型名称、字段、主键候选和生成文件内容')
                 if not {'model_name', 'fields', 'primary_keys'} <= set(payload):

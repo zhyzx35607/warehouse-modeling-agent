@@ -72,7 +72,7 @@
         <p class="hint">在当前导入数据上试运行 SQL，最多显示前 100 行。</p>
         <div>
           <button class="primary" :disabled="previewing || generating || downloading || !generated.sql.trim()" @click="runPreview">{{ previewing ? '正在运行…' : previewResult ? '重新运行预览' : '运行 SQL 预览' }}</button>
-          <button v-if="previewResult" :disabled="previewing" @click="downloadPreview">下载结果 CSV</button>
+          <button v-if="previewResult" :disabled="previewing || previewExporting" @click="downloadPreview">{{ previewExporting ? '正在准备 CSV…' : '下载结果 CSV' }}</button>
         </div>
       </div>
       <p v-if="previewError" class="error" role="alert">{{ previewError }}</p>
@@ -115,6 +115,7 @@ const downloading = ref(false)
 const downloaded = ref(false)
 const error = ref('')
 const previewing = ref(false)
+const previewExporting = ref(false)
 const previewError = ref('')
 const previewResult = ref(null)
 const dataTypes = [
@@ -309,26 +310,36 @@ async function runPreview() {
   }
 }
 
-function downloadPreview() {
-  if (!previewResult.value) return
-  const { columns, rows } = previewResult.value
-  const csvCell = value => `"${String(value ?? '').replaceAll('"', '""')}"`
-  const lines = [
-    columns.map(column => csvCell(column.name)).join(','),
-    ...rows.map(row => columns.map((column, columnIndex) => {
-      const value = Array.isArray(row) ? row[columnIndex] : row?.[column.name]
-      return csvCell(typeof value === 'object' && value !== null ? JSON.stringify(value) : value)
-    }).join(',')),
-  ]
-  const blob = new Blob(['\uFEFF', lines.join('\r\n')], { type: 'text/csv;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const anchor = document.createElement('a')
-  anchor.href = url
-  anchor.download = `${safeFilename.value}-preview.csv`
-  document.body.append(anchor)
-  anchor.click()
-  anchor.remove()
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+async function downloadPreview() {
+  if (!previewResult.value || !generated.value?.sql.trim() || !datasetId.value || previewExporting.value) return
+  const requestedDatasetId = datasetId.value
+  const sql = generated.value.sql
+  const filename = safeFilename.value + '-preview.csv'
+  previewExporting.value = true
+  previewError.value = ''
+  try {
+    const response = await fetch('/api/demo/dbt-scaffold/' + encodeURIComponent(requestedDatasetId) + '/preview.csv', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sql }),
+    })
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}))
+      throw new Error(body.detail || '下载结果 CSV 失败。')
+    }
+    const url = URL.createObjectURL(await response.blob())
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = filename
+    document.body.append(anchor)
+    anchor.click()
+    anchor.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  } catch (exception) {
+    previewError.value = exception.message || '下载结果 CSV 失败。'
+  } finally {
+    previewExporting.value = false
+  }
 }
 </script>
 
