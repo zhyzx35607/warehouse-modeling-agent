@@ -1,0 +1,296 @@
+{
+  "tables": [
+    {
+      "name": "ods_customers",
+      "layer": "ODS",
+      "source": "customers",
+      "columns": [
+        {
+          "name": "customer_id",
+          "type": "text",
+          "max_length": 3
+        },
+        {
+          "name": "customer_name",
+          "type": "text",
+          "max_length": 10
+        },
+        {
+          "name": "region",
+          "type": "text",
+          "max_length": 7
+        }
+      ],
+      "primary_key": [
+        "customer_id"
+      ],
+      "group_by": [],
+      "comment": "ODS 层：customers"
+    },
+    {
+      "name": "dim_customers",
+      "layer": "DIM",
+      "source": "ods_customers",
+      "columns": [
+        {
+          "name": "customer_id",
+          "type": "text",
+          "max_length": 3
+        },
+        {
+          "name": "customer_name",
+          "type": "text",
+          "max_length": 10
+        },
+        {
+          "name": "region",
+          "type": "text",
+          "max_length": 7
+        }
+      ],
+      "primary_key": [
+        "customer_id"
+      ],
+      "group_by": [],
+      "comment": "DIM 层：customers"
+    },
+    {
+      "name": "ods_products",
+      "layer": "ODS",
+      "source": "products",
+      "columns": [
+        {
+          "name": "product_id",
+          "type": "text",
+          "max_length": 3
+        },
+        {
+          "name": "product_name",
+          "type": "text",
+          "max_length": 16
+        },
+        {
+          "name": "category",
+          "type": "text",
+          "max_length": 11
+        }
+      ],
+      "primary_key": [
+        "product_id"
+      ],
+      "group_by": [],
+      "comment": "ODS 层：products"
+    },
+    {
+      "name": "dim_products",
+      "layer": "DIM",
+      "source": "ods_products",
+      "columns": [
+        {
+          "name": "product_id",
+          "type": "text",
+          "max_length": 3
+        },
+        {
+          "name": "product_name",
+          "type": "text",
+          "max_length": 16
+        },
+        {
+          "name": "category",
+          "type": "text",
+          "max_length": 11
+        }
+      ],
+      "primary_key": [
+        "product_id"
+      ],
+      "group_by": [],
+      "comment": "DIM 层：products"
+    },
+    {
+      "name": "ods_sales",
+      "layer": "ODS",
+      "source": "sales",
+      "columns": [
+        {
+          "name": "sale_id",
+          "type": "text",
+          "max_length": 4
+        },
+        {
+          "name": "sold_at",
+          "type": "date"
+        },
+        {
+          "name": "product_id",
+          "type": "enum",
+          "max_length": 3
+        },
+        {
+          "name": "customer_id",
+          "type": "enum",
+          "max_length": 3
+        },
+        {
+          "name": "quantity",
+          "type": "integer"
+        },
+        {
+          "name": "unit_price",
+          "type": "decimal",
+          "precision": 5,
+          "scale": 2
+        },
+        {
+          "name": "sales_amount",
+          "type": "decimal",
+          "precision": 5,
+          "scale": 2
+        }
+      ],
+      "primary_key": [
+        "sale_id"
+      ],
+      "group_by": [],
+      "comment": "ODS 层：sales"
+    },
+    {
+      "name": "dwd_sales",
+      "layer": "DWD",
+      "source": "ods_sales",
+      "columns": [
+        {
+          "name": "sale_id",
+          "type": "text",
+          "max_length": 4
+        },
+        {
+          "name": "sold_at",
+          "type": "date"
+        },
+        {
+          "name": "product_id",
+          "type": "enum",
+          "max_length": 3
+        },
+        {
+          "name": "customer_id",
+          "type": "enum",
+          "max_length": 3
+        },
+        {
+          "name": "quantity",
+          "type": "integer"
+        },
+        {
+          "name": "unit_price",
+          "type": "decimal",
+          "precision": 5,
+          "scale": 2
+        },
+        {
+          "name": "sales_amount",
+          "type": "decimal",
+          "precision": 5,
+          "scale": 2
+        }
+      ],
+      "primary_key": [
+        "sale_id"
+      ],
+      "group_by": [],
+      "comment": "DWD 层：sales"
+    },
+    {
+      "name": "dws_sales",
+      "layer": "DWS",
+      "source": "dwd_sales",
+      "columns": [
+        {
+          "name": "sold_at",
+          "type": "date",
+          "expression": "identity"
+        },
+        {
+          "name": "sum_quantity",
+          "type": "integer",
+          "source_column": "quantity",
+          "expression": "sum"
+        },
+        {
+          "name": "sum_unit_price",
+          "type": "decimal",
+          "precision": 5,
+          "scale": 2,
+          "source_column": "unit_price",
+          "expression": "sum"
+        },
+        {
+          "name": "sum_sales_amount",
+          "type": "decimal",
+          "precision": 5,
+          "scale": 2,
+          "source_column": "sales_amount",
+          "expression": "sum"
+        },
+        {
+          "name": "row_count",
+          "type": "integer",
+          "expression": "count"
+        }
+      ],
+      "primary_key": [],
+      "group_by": [
+        "sold_at"
+      ],
+      "comment": "DWS 层：sales"
+    },
+    {
+      "name": "ads_sales",
+      "layer": "ADS",
+      "source": "dws_sales",
+      "columns": [
+        {
+          "name": "sold_at",
+          "type": "date"
+        },
+        {
+          "name": "sum_quantity",
+          "type": "integer"
+        },
+        {
+          "name": "sum_unit_price",
+          "type": "decimal",
+          "precision": 5,
+          "scale": 2
+        },
+        {
+          "name": "sum_sales_amount",
+          "type": "decimal",
+          "precision": 5,
+          "scale": 2
+        },
+        {
+          "name": "row_count",
+          "type": "integer"
+        }
+      ],
+      "primary_key": [],
+      "group_by": [],
+      "comment": "ADS 层：sales"
+    }
+  ],
+  "relationships": [
+    {
+      "source_table": "dwd_sales",
+      "source_columns": [
+        "product_id"
+      ],
+      "target_table": "dim_products",
+      "target_columns": [
+        "product_id"
+      ]
+    }
+  ]
+}

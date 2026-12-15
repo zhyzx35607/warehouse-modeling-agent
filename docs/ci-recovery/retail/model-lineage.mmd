@@ -1,0 +1,21 @@
+flowchart LR
+  n0["ads_sales<br/>row_count<br/>sold_at<br/>sum_quantity<br/>sum_sales_amount<br/>sum_unit_price"]
+  n1["dim_customers<br/>customer_id<br/>customer_name<br/>region"]
+  n2["dim_products<br/>category<br/>product_id<br/>product_name"]
+  n3["dwd_sales<br/>customer_id<br/>product_id<br/>quantity<br/>sale_id<br/>sales_amount<br/>sold_at<br/>unit_price"]
+  n4["dws_sales<br/>row_count<br/>sold_at<br/>sum_quantity<br/>sum_sales_amount<br/>sum_unit_price"]
+  n5["ods_customers<br/>customer_id<br/>customer_name<br/>region"]
+  n6["ods_products<br/>category<br/>product_id<br/>product_name"]
+  n7["ods_sales<br/>customer_id<br/>product_id<br/>quantity<br/>sale_id<br/>sales_amount<br/>sold_at<br/>unit_price"]
+  n8[("customers")]
+  n9[("products")]
+  n10[("sales")]
+  n3 -.->|"关联 product_id → product_id"| n2
+  n3 --> n4
+  n4 --> n0
+  n5 --> n1
+  n6 --> n2
+  n7 --> n3
+  n8 --> n5
+  n9 --> n6
+  n10 --> n7
