@@ -108,6 +108,10 @@ try {
   for (const name of fixture.table_names) assert.ok(svgText.includes(name), `图中缺少表 ${name}`)
   for (const name of fixture.column_names) assert.ok(svgText.includes(name), `图中缺少字段 ${name}`)
   assert.equal(await svg.locator('.flowchart-link').count(), fixture.retail_export.relationship_count)
+  const renderedRelationshipLabels = (await svg.locator('.edgeLabel').allTextContents())
+    .map(label => label.replace(/\s+/g, ' ').trim().replace(/\s*→\s*/g, ' → '))
+    .filter(Boolean)
+  assert.deepEqual(renderedRelationshipLabels, ['关联 product_id → product_id'])
   const source = panel.getByTestId('model-lineage-source')
   assert.equal(await source.textContent(), fixture.retail_export.mermaid)
   assert.equal(await editor.inputValue(), originalText)
@@ -136,11 +140,10 @@ try {
   await page.waitForLoadState('networkidle')
 
   console.log('真实工作台通过：CSV 上传、编译、SVG、复制和下载；继续验证孤表。')
-  const { build, preview } = await import('vite')
+  const { createServer } = await import('vite')
   const harnessConfig = {
     root: join(root, 'dashboard'), logLevel: 'error',
     cacheDir: join(artifacts, 'vite-cache'),
-    build: {outDir: join(artifacts, 'harness-dist'), minify: false, reportCompressedSize: false},
     plugins: [{
       name: 'model-lineage-empty-smoke', enforce: 'pre',
       load(id) {
@@ -153,15 +156,13 @@ try {
       },
     }],
   }
-  console.log('孤表验证：开始构建真实组件。')
-  await build(harnessConfig)
-  console.log('孤表验证：组件构建完成。')
-  const harness = await preview({
+  const harness = await createServer({
     ...harnessConfig,
-    preview: {host: '127.0.0.1', port: 0, proxy: {'/api': {target: baseUrl, changeOrigin: false}}},
+    server: {host: '127.0.0.1', port: 0, proxy: {'/api': {target: baseUrl, changeOrigin: false}}},
   })
-  console.log('孤表验证：预览服务器已启动。')
   try {
+    await harness.listen()
+    console.log('孤表验证：真实组件开发服务器已启动。')
     const emptyPage = await context.newPage()
     emptyPage.on('pageerror', error => pageErrors.push(error.message))
     emptyPage.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()) })
@@ -180,7 +181,11 @@ try {
     await emptySvg.waitFor({state: 'visible'})
     console.log('孤表验证：SVG 已绘制。')
     assert.ok((await emptySvg.boundingBox()).height > 0)
-    assert.ok((await emptySvg.textContent()).includes('isolated_sales'))
+    const emptySvgText = await emptySvg.textContent()
+    assert.ok(emptySvgText.includes('isolated_sales'))
+    for (const column of fixture.empty_column_names) {
+      assert.ok(emptySvgText.includes(column), `孤表图中缺少字段 ${column}`)
+    }
     assert.equal(await emptySvg.locator('.node').count(), 1)
     assert.equal(await emptySvg.locator('.flowchart-link').count(), 0)
     assert.equal(await emptyPanel.getByTestId('model-lineage-source').textContent(), fixture.empty_export.mermaid)
@@ -199,9 +204,7 @@ try {
     await emptyPage.close()
     console.log('孤表验证：复制和下载通过。')
   } finally {
-    console.log('孤表验证：正在关闭预览服务器。')
     await harness.close()
-    console.log('孤表验证：预览服务器已关闭。')
   }
   assert.deepEqual(pageErrors, [], `pageerror ${JSON.stringify(pageErrors)}`)
   assert.deepEqual(consoleErrors, [], `console.error ${JSON.stringify(consoleErrors)}`)
@@ -290,10 +293,13 @@ def main() -> int:
                 exported = post(EXPORT_PATH, {"blueprint": blueprint})
                 assert_retail_export(exported, blueprint)
                 assert post(EXPORT_PATH, {"blueprint": blueprint}) == exported
-                empty = {"tables": [{"name": "isolated_sales", "layer": "ADS", "columns": []}], "relationships": []}
+                empty = {"tables": [{
+                    "name": "isolated_sales", "layer": "ADS",
+                    "columns": [{"name": "quantity"}, {"name": "product_id"}],
+                }], "relationships": []}
                 empty_export = post(EXPORT_PATH, {"blueprint": empty})
                 assert empty_export == {
-                    "mermaid": 'flowchart LR\n  n0["isolated_sales"]\n',
+                    "mermaid": 'flowchart LR\n  n0["isolated_sales<br/>product_id<br/>quantity"]\n',
                     "table_count": 1, "relationship_count": 0, "relationships": [],
                 }, empty_export
                 assert json.dumps(blueprint, ensure_ascii=False, sort_keys=True) == original
@@ -307,6 +313,7 @@ def main() -> int:
                     "empty_blueprint": empty, "empty_export": empty_export,
                     "table_names": sorted({name for pair in SOURCE_EDGES for name in pair}),
                     "column_names": sorted({column["name"] for table in blueprint["tables"] for column in table["columns"]}),
+                    "empty_column_names": sorted(column["name"] for column in empty["tables"][0]["columns"]),
                 }
                 (artifacts / "fixture.json").write_text(json.dumps(fixture, ensure_ascii=False), encoding="utf-8")
                 environment = os.environ | {"TMPDIR": temporary}

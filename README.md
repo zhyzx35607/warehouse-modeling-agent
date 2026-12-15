@@ -8,19 +8,22 @@
 
 ## 快速开始
 
-本地数据实验室无需外部数据库或模型服务即可运行。以下步骤会启动看板，并用两份临时 CSV 完成关联结果汇总。冷机器请准备 Python 3.12、Node.js 22 和 npm，与 CI 使用的版本一致；项目的 Python 最低要求仍为 3.11。以下为 Linux/macOS 的 Bash 命令，请先取得仓库并进入仓库根目录。安装依赖需要网络，本地运行不需要配置 `.env`。
+本地数据实验室使用本机 SQLite 和默认配置。以下步骤会启动看板，并用两份临时 CSV 完成关联结果汇总。全新环境请先安装 Python 3.12（含 `venv`）、Node.js 22 和 npm，与 CI 使用的版本一致。项目支持 Python 3.11 及以上。请在可联网的 Linux 或 macOS 上进入仓库根目录，在 Bash 中执行以下命令。
 
 ### 安装并启动
 
 ```bash
 export TMPDIR="${TMPDIR:-/tmp}"
+mkdir -p "$TMPDIR"
 export UV_CACHE_DIR="$TMPDIR/warehouse-uv-cache"
 export PIP_CACHE_DIR="$TMPDIR/warehouse-pip-cache"
 export npm_config_cache="$TMPDIR/warehouse-npm-cache"
+python3.12 --version
+node --version
+npm --version
 python3.12 -m venv "$TMPDIR/warehouse-venv"
 . "$TMPDIR/warehouse-venv/bin/activate"
-python -m pip install -e vendor/cli-anything-dolphinscheduler
-python -m pip install -e '.[live,dev]'
+python -m pip install -e '.[dev]'
 npm --prefix dashboard ci --ignore-scripts --include=optional
 NODE_OPTIONS=--max-old-space-size=2048 npm --prefix dashboard run build
 
@@ -39,12 +42,17 @@ cat > "$TMPDIR/warehouse-metric-samples/customers.csv" <<'CSV'
 CSV
 ```
 
-虚拟环境与 pip/npm/uv 安装缓存均放在 `TMPDIR`，不写入仓库；本组命令使用 pip，`UV_CACHE_DIR` 供使用 uv 安装时复用。调度器包不在公共包索引上，因此完整开发依赖必须先安装仓库自带的 `vendor/cli-anything-dolphinscheduler`，再安装 `.[live,dev]`。只使用本地看板时，也可将这两条 pip 命令替换为 `python -m pip install -e '.[dev]'`。
-
-安装和构建完成后，在当前终端启动看板：
+虚拟环境和 pip、npm 缓存位于 `TMPDIR`。使用 uv 安装时会沿用 `UV_CACHE_DIR`。本地看板及模型关系导出的定向验证使用 `.[dev]`，与 CI 的看板任务一致。运行 Live 工作流或完整 Python 测试套件时，在已激活的虚拟环境中按 CI 的顺序安装仓库自带的调度器包和 `.[live,dev]`。
 
 ```bash
-python3 -m warehouse_demo --serve
+python -m pip install -e vendor/cli-anything-dolphinscheduler
+python -m pip install -e '.[live,dev]'
+```
+
+安装和构建完成后，在当前终端启动看板。
+
+```bash
+python -m warehouse_demo --serve
 ```
 
 服务默认监听 `127.0.0.1:8000`；完成下面步骤前，请保持该终端运行。重新打开终端时，需要激活同一虚拟环境；若自定义了 `TMPDIR`，也要使用相同目录。
@@ -257,14 +265,14 @@ curl -o model-diff.json \
 
 ## 导出模型血缘
 
-关系图来自**审核后的模型蓝图**，不是任意 SQL 的自动血缘分析。模型表节点逐行显示表名与蓝图已声明的字段名；仅由来源引用引入、没有字段声明的源表节点仍显示表名。实线表示 `tables[].source` 到下游模型的读取依赖；虚线表示 `relationships` 中引用表到被引用表的关联键，可包含复合键。导出接口只读取蓝图，不会修改模型或执行 SQL。
+关系图根据**审核后的模型蓝图**生成。模型表节点逐行显示表名与蓝图已声明的字段名，源表引用节点显示表名。实线表示 `tables[].source` 到下游模型的读取依赖。虚线表示 `relationships` 中引用表到被引用表的关联键，可包含复合键。导出接口以只读方式生成关系图。
 
-Mermaid 导出仅通过本节的看板/API 提供；`warehouse-model-export` 命令只导出字段字典 JSON、Markdown 或 SQLite 建表 SQL，**不提供 Mermaid 格式**。Live 设计页面的 SQL 字段来源追溯是另一项功能，不应与本节的蓝图表级关系图混淆。
+通过以下看板或 API 步骤导出 Mermaid。字段字典 JSON、Markdown 和 SQLite 建表 SQL 由 `warehouse-model-export` 导出。Live 设计页面的“查看字段来源”展示 SQL 输出字段的来源。
 
 ### 从页面导出
 
 1. 打开 `http://127.0.0.1:8000/studio`，选择 `examples/retail/` 下的 `customers.csv`、`products.csv`、`sales.csv`，点击“探查源数据”。
-2. 展开“编辑蓝图 JSON”，审核模型表、字段及来源。若要展示商品关联，将下面的对象加入顶层 `relationships` 数组；这是显式审核的关系，不是导出时猜测的外键。
+2. 展开“编辑蓝图 JSON”，审核模型表、字段及来源。将下面的对象加入顶层 `relationships` 数组，以声明销售与商品的关联键。
 
    ```json
    {
@@ -276,11 +284,11 @@ Mermaid 导出仅通过本节的看板/API 提供；`warehouse-model-export` 命
    ```
 
 3. 点击“编译并执行 SQLite”。“模型血缘导出”面板预览本次已编译蓝图的关系。
-4. 点击“复制 Mermaid”或“下载 .mmd”。下载文件名为 `model-lineage.mmd`，保存位置由浏览器的下载设置决定；也可展开“查看 Mermaid 源码”手动保存。
+4. 点击“复制 Mermaid”或“下载 .mmd”。下载文件名为 `model-lineage.mmd`，保存位置由浏览器的下载设置决定。展开“查看 Mermaid 源码”也可手动保存。
 
 ### 用 API 保存到明确路径
 
-保持服务运行，在另一终端进入仓库根目录，执行以下命令。它读取仓库中的真实 CSV，依次调用探查、编译和导出接口，而不是构造演示图。`WAREHOUSE_BASE_URL` 可覆盖默认服务地址。
+保持服务运行，在另一终端进入仓库根目录并执行以下命令。命令用实际 CSV 探查并编译模型，再导出该蓝图。服务使用其他端口时，在此终端设置 `WAREHOUSE_BASE_URL`。
 
 ```bash
 python3.12 - <<'PY'
@@ -330,70 +338,85 @@ PY
 
 输出为仓库根目录下的 `artifacts/model-lineage.mmd`、`artifacts/model-blueprint.json` 和实际编译的 `artifacts/warehouse.sqlite`；同名文件会被覆盖。可将 `.mmd` 的内容放入支持 Mermaid 的 Markdown 代码块中渲染。
 
-此示例按现有模型规则预期得到 11 个表节点（含 3 个源表）、8 条读取依赖和 1 条显式加入的关联键关系。接口响应中的 `relationship_count` 统计两类边之和；`relationships` 列出这些边。`POST /api/demo/v2/model-lineage-export` 的请求体必须只有 `blueprint` 字段，不能混入 `tables`。
+此示例生成 11 个表节点（含 3 个源表）、8 条读取依赖和 1 条显式关联键关系。响应中的 `relationships` 列出这些边，`relationship_count` 为 `9`。`POST /api/demo/v2/model-lineage-export` 接收形如 `{"blueprint": ...}` 的请求体。
 
 ### 没有关系时
 
-`relationships: []` **不等于空图**：只要模型表仍声明了 `source`，读取依赖就会生成边。只有两类边都不存在时，响应的 `relationship_count` 才为 `0`。
+`relationships: []` 时，声明了 `source` 的模型表仍会生成读取依赖边。两类边均缺省时，`relationship_count` 为 `0`，已声明的表节点及字段仍可预览、复制和下载。
 
-例如，向导出接口提交以下请求（用于演示导出空态，不是可编译模型）：
+保持本地服务运行，用 `curl` 向导出接口提交一个只声明表和字段的蓝图。
 
-```json
-{"blueprint":{"tables":[{"name":"isolated_sales","layer":"ADS","columns":[]}],"relationships":[]}}
+```bash
+base_url="${WAREHOUSE_BASE_URL:-http://127.0.0.1:8000}"
+curl --fail --silent --show-error \
+  -H 'Content-Type: application/json' \
+  --data-binary @- "${base_url%/}/api/demo/v2/model-lineage-export" <<'JSON'
+{"blueprint":{"tables":[{"name":"isolated_sales","layer":"ADS","columns":[{"name":"product_id"},{"name":"quantity"}]}],"relationships":[]}}
+JSON
 ```
 
-API 仍保留已声明的表节点：
+响应包含一张表、两个字段和零条边。
 
 ```json
 {
-  "mermaid": "flowchart LR\n  n0[\"isolated_sales\"]\n",
+  "mermaid": "flowchart LR\n  n0[\"isolated_sales<br/>product_id<br/>quantity\"]\n",
   "table_count": 1,
   "relationship_count": 0,
   "relationships": []
 }
 ```
 
-导出接口及独立挂载的真实 `ModelLineagePanel` 组件仍会渲染这些表节点，允许复制和下载 Mermaid，并提示“当前模型暂无关系，仍可查看、复制或下载孤立模型表。请在蓝图中补充表来源或 relationships 关系后重新编译。”这里的孤表 JSON 只是导出接口/组件的兼容示例，不是 Studio 正常“编译并执行 SQLite”流程可成功提交的蓝图；正常 Studio 编译仍需满足模型编译器的字段和来源约束。如需关系线，在可编译蓝图中补充表来源或 `relationships` 后重新编译；不必为了导出孤立表节点添加虚构关系。
+以上蓝图用于验证导出接口和独立挂载的“模型血缘导出”面板，面板会提示“当前模型暂无关系”，并提供复制和下载。Studio 中先按页面步骤编译满足字段和来源约束的蓝图，再导出关系图。首次编译完成后，面板的导出按钮才可用。
 
 ### 失败恢复
 
 | 现象 | 恢复方式 |
 |---|---|
 | 页面返回 503，提示构建看板 | 缺少 `dashboard/dist/index.html`。重新执行安装步骤中的 npm 安装和构建命令，再刷新页面。 |
-| npm 缺少平台相关的可选依赖 | 使用 `npm --prefix dashboard ci --ignore-scripts --include=optional` 重新安装，保留锁文件，再构建；不要靠删锁文件切换依赖版本。 |
+| npm 缺少平台相关的可选依赖 | 使用 `npm --prefix dashboard ci --ignore-scripts --include=optional` 按锁文件重新安装，再构建。 |
 | 端口占用或 API 连不上 | 使用 `python -m warehouse_demo --serve --port 8001`，浏览器改用 `http://127.0.0.1:8001`，API 命令前设置 `export WAREHOUSE_BASE_URL=http://127.0.0.1:8001`。 |
-| 导出接口返回 HTTP 400 | 检查蓝图表名不重复、关系两端均为已声明模型表、关联字段存在，且两侧字段列表长度一致；审核后重新编译。 |
-| 请求失败或图形预览失败 | 请求失败可点“重新生成血缘”；Mermaid 渲染失败仍可复制或下载源码。剪贴板失败时，展开“查看 Mermaid 源码”手动复制。 |
+| 编译报错或提示“下面显示上次编译的结果” | 修正蓝图 JSON 或点击“恢复推断蓝图”，再点击“编译并执行 SQLite”。 |
+| 导出接口返回 HTTP 400 | 检查各模型表名是否唯一、关系两端的表和字段是否已声明、两侧字段列表是否等长。修正蓝图后重新编译。 |
+| 请求失败或图形预览失败 | 请求失败可点“重新生成血缘”。Mermaid 渲染失败时可复制或下载源码。剪贴板失败时，展开“查看 Mermaid 源码”手动复制。 |
 
-需要隔离数据排查时，停止服务后用新目录启动，不必删除原有 `.demo-data/`：
+需要隔离数据排查时，停止服务后用新目录启动。
 
 ```bash
-WAREHOUSE_STUDIO_DATA="${TMPDIR:-/tmp}/warehouse-recovery-data" python -m warehouse_demo --serve
+export TMPDIR="${TMPDIR:-/tmp}"
+mkdir -p "$TMPDIR"
+recovery_data="$(mktemp -d "$TMPDIR/warehouse-recovery-data.XXXXXX")" &&
+WAREHOUSE_STUDIO_DATA="$recovery_data" python -m warehouse_demo --serve
 ```
 
 ### 定向验证与浏览器冒烟
 
-在本地开发依赖环境中运行模型关系的定向测试：
+在仓库根目录用[快速开始](#快速开始)准备的虚拟环境运行模型关系的定向测试。
 
 ```bash
+export TMPDIR="${TMPDIR:-/tmp}"
+mkdir -p "$TMPDIR"
+. "$TMPDIR/warehouse-venv/bin/activate"
 python -m pytest tests/test_model_lineage_export.py -q
 ```
 
-完整浏览器冒烟需要先构建看板。如果当前环境已有可用的 Playwright Chromium，保留现有 `PLAYWRIGHT_BROWSERS_PATH` 配置，直接运行，不必重新安装浏览器：
+浏览器冒烟使用快速开始构建的看板。已有与锁文件配套的 Playwright Chromium 时，沿用当前浏览器缓存位置和 `PLAYWRIGHT_BROWSERS_PATH` 设置，直接运行以下命令。
 
 ```bash
 python scripts/smoke_model_lineage_export.py
 ```
 
-仅冷机器尚未安装浏览器时，才执行以下步骤；Linux 的浏览器系统依赖安装可能需要管理员权限，后续终端须继续使用相同的 `PLAYWRIGHT_BROWSERS_PATH`：
+全新环境缺少 Playwright Chromium 时，可按 CI 的命令首次安装。Linux 安装系统依赖可能需要管理员权限。后续运行沿用同一 `PLAYWRIGHT_BROWSERS_PATH`。
 
 ```bash
-export PLAYWRIGHT_BROWSERS_PATH="${TMPDIR:-/tmp}/warehouse-playwright"
+export TMPDIR="${TMPDIR:-/tmp}"
+mkdir -p "$TMPDIR"
+. "$TMPDIR/warehouse-venv/bin/activate"
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$TMPDIR/warehouse-playwright}"
 (cd dashboard && npx playwright install --with-deps chromium)
 python scripts/smoke_model_lineage_export.py
 ```
 
-冒烟脚本启动临时 HTTP 服务，用真实 CSV 验证编译、SVG 预览、复制、下载、模型不变与无关系状态；临时目录位于 `TMPDIR` 并在结束时清理，**不能替代上面的持久化导出命令**。这些是可执行的验证入口，不是本次文档更新的执行结果。
+Linux 上若浏览器已缓存但启动时缺少系统库，可执行 `(cd dashboard && npx playwright install-deps chromium)` 后重试。冒烟脚本启动临时 HTTP 服务，用实际 CSV 验证编译、SVG 预览、复制、下载和无关系状态，并核对导出前后的模型版本与 SQLite 校验值。脚本结束时清理 `TMPDIR` 下为本次验证创建的临时目录。
 
 ## 在数据预览中查看字段画像
 
@@ -439,22 +462,7 @@ python3 -m warehouse_demo --serve
 
 ## 从数据表生成图表并下载 PNG
 
-首次运行时，在仓库根目录安装 Python 依赖并构建看板；需要 Python 3.11+ 和 Node.js 20+。虚拟环境和 Playwright 浏览器均放在临时目录中：
-
-```bash
-export TMPDIR="${TMPDIR:-/tmp}"
-export PLAYWRIGHT_BROWSERS_PATH="$TMPDIR/playwright"
-python3 -m venv "$TMPDIR/venv"
-. "$TMPDIR/venv/bin/activate"
-python -m pip install -e '.[dev]'
-npm --prefix dashboard ci --ignore-scripts --include=optional
-(
-  cd dashboard
-  npx playwright install chromium
-)
-NODE_OPTIONS=--max-old-space-size=2048 npm --prefix dashboard run build
-python3 -m warehouse_demo --serve
-```
+按[快速开始](#快速开始)安装依赖并启动看板。
 
 打开 `http://127.0.0.1:8000/join-datasets`，在“业务数据表”中上传 UTF-8 CSV。在同一页的“数据质量与清理”中选择已导入的数据表，即可使用“数据表图表”面板；也可以从导航进入“数据透视与图表”（`/pivot-explorer`）并选择该表。选择分类字段、数值字段和柱状图或折线图，点击“生成图表”即可预览，再点击“下载 PNG”保存图片。图表使用整张导入表，按分类汇总数值字段并保持类别在原表中的首次出现顺序。图表下方还会显示汇总数据预览表，逐行列出分类及其数值合计，方便核对绘图结果。字段值变化后重新生成即可更新图表、汇总表和下载内容。
 
@@ -466,7 +474,7 @@ python3 -m warehouse_demo --serve
 
 运行透视后，可在结果区查看本次查询 SQL，并复制或下载 SQL 文件。SQL 会按当前行字段、可选列字段、数值字段、汇总方式和筛选条件生成；更改透视配置后重新运行，SQL 与结果同步更新。计数按记录统计，不要求选择数值字段。若没有记录符合筛选条件，结果区会说明没有符合条件的数据；仍可查看、复制或下载对应 SQL，核对当前透视配置与筛选条件。
 
-端到端冒烟会通过本地看板上传这份真实 CSV，在页面中生成上述柱状图和折线图、下载 PNG，并检查图片可打开且包含图表内容。需安装项目开发依赖、看板依赖及 Playwright Chromium，然后在仓库根目录运行：
+端到端冒烟会通过本地看板上传这份真实 CSV，在页面中生成上述柱状图和折线图、下载 PNG，并检查图片可打开且包含图表内容。按[定向验证与浏览器冒烟](#定向验证与浏览器冒烟)准备 Playwright Chromium，然后在仓库根目录运行以下命令。
 
 ```bash
 python3 scripts/smoke_data_chart_export.py
