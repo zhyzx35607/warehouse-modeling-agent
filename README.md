@@ -1,10 +1,18 @@
 # 数仓建模 Agent
 
-从源数据探查、分层建模到质量诊断的个人数仓 Agent 工作台。Live 路径保留 LangGraph、结构化 SQL 编译器、人工确认和数据库/调度适配器，并可从模型 SQL 查看输出字段的上游来源；**本地数据实验室可直接导入 CSV，实际落表、对账、比较运行并导出产物，无需模型或外部数据库。**
+从源数据探查、分层建模到质量诊断的个人数仓 Agent 工作台。Live 路径保留 LangGraph、结构化 SQL 编译器、人工确认和数据库/调度适配器，并可从模型 SQL 查看输出字段的上游来源；**本地数据实验室可直接导入 CSV，实际落表、对账、比较运行并导出产物，无需模型或外部数据库。**每次成功编译还会保存模型版本快照，可比较表、字段和关系的结构变化，并下载 JSON 差异报告。
 
 [![Verify](https://github.com/zhyzx35607/warehouse-modeling-agent/actions/workflows/verify.yml/badge.svg)](https://github.com/zhyzx35607/warehouse-modeling-agent/actions/workflows/verify.yml)
 
 ![v0.2 实际 CSV 导入、历史运行与六阶段执行轨迹](docs/screenshots/v02-lab.jpg)
+
+## 功能亮点
+
+- **本地 CSV 实验室**：导入自己的 UTF-8 CSV，在 SQLite 中完成探查、预览、质量检查、关联、指标汇总和结果下载。
+- **受约束的分层建模**：从 ODS、DIM、DWD、DWS 到 ADS 生成可审阅的模型蓝图、SQL 和字段来源，保留人工确认入口。
+- **模型版本比较**：每次编译保存版本 ID、创建时间、表数和字段数，可比较表、字段、关系的新增、删除和修改。
+- **可复核的接口产物**：通过版本列表、版本详情和差异接口查看同一份快照，直接下载 JSON 报告供审阅或后续校验。
+- **离线可重复验证**：示例 CSV、临时 SQLite 数据目录和 HTTP 冒烟脚本均在本机运行，不要求模型服务或外部数据库。
 
 ## 快速开始
 
@@ -236,7 +244,37 @@ warehouse-model-export /tmp/daily-orders-model.json --format sql --out /tmp/dail
 
 ## 模型版本差异
 
-建模工作台（`/studio`，导航名称为“建模工作台”）在每次成功编译模型后会保存一份模型版本，并在编译结果中返回 `model_version` 元数据。导入或探查数据后编译两次不同的模型，打开“模型版本差异”面板，刷新版本列表或直接使用刚编译的版本，在“左侧版本”和“右侧版本”中选择两个版本并点击“比较模型版本”，即可查看差异摘要以及模型表差异、字段差异和关系差异。版本列表还会显示创建时间、表数量和字段数量。比较成功后点击“下载 JSON 差异报告”即可下载报告。
+建模工作台（`/studio`，导航名称为“建模工作台”）在每次成功编译模型后会保存一份模型版本，并在编译结果中返回 `model_version` 元数据。导入或探查数据后编译两次不同的模型，打开“模型版本差异”面板，刷新版本列表或直接使用刚编译的版本，在“变更前版本（左侧）”和“变更后版本（右侧）”中选择两个版本并点击“比较模型版本”，即可查看差异摘要以及模型表差异、字段差异和关系差异。版本列表还会显示创建时间、表数量和字段数量。比较成功后点击“下载 JSON 差异报告”即可下载报告。
+
+摘要下的“差异项定位”索引按表、字段、关系分组；点击链接或用键盘 Enter 可滚动至对应卡片并聚焦高亮。字段使用 `表名.字段名`，无名关系使用完整关联端点区分。删除项展示完整的“旧版定义”（包括已删除表的字段），新增项只展示变更后定义，修改项并排展示前后值。定义区可滚动查看完整 JSON。切换版本会清空旧结果，同版本不可比较，排序零差异时不显示定位索引。
+
+### 本次比较使用的示例模型
+
+浏览器冒烟脚本内置两行合成 `records` CSV（`id,amount,category`）。第一版编译 `ods_records`、`dim_records`，并声明一条无名 `id` 关联；第二版删除 `dim_records`、`ods_records.category` 及关联，把 `ods_records.amount` 从 `integer` 改为 `text`，新增含两个字段的 `dim_records_audit`；第三版只调整第二版的表和字段排序。
+
+正向比较应为新增 3、删除 6、修改 1，共 10 项；反向为新增 6、删除 3、修改 1；第二版与第三版应为零差异。统计包含新增/删除表内的字段。前置零售示例与 Mermaid 导出验收、WorkBuddy 实机回放的独立状态见 [验收记录](docs/model-version-compare-acceptance.md)。
+
+### 复制即跑
+
+先在可用的 Python 虚拟环境中安装项目开发依赖，构建看板并安装 Chromium，再从仓库根目录运行本任务入口。脚本会创建临时数据目录和真实本地 HTTP 服务，经 profile 和三次 compile 后，用真实 Chromium 操作比较面板、定位差异、下载 JSON，并保留四张截图，最后清理临时服务。
+
+```bash
+python -m pip install -e '.[dev]'
+cd dashboard
+npm ci --ignore-scripts --include=optional
+npx playwright install --with-deps chromium
+npm run build
+cd ..
+python scripts/smoke_model_version_compare.py --screenshots-dir docs/screenshots/model-version-compare
+```
+
+预期末尾输出如下：
+
+```text
+浏览器实跑通过：差异项定位、删除项完整旧版定义、JSON 下载、正反向比较和仅调整排序的零差异比较均符合预期。
+```
+
+验证逐项对照真实 API 响应中的完整前后定义，覆盖表/独立删除字段/无名关系的鼠标及键盘定位、移动视口、反向值、切换版本清理、同版本保护和真实 JSON 下载；页面错误、`console.error` 及 HTTP 5xx 必须均为零。截图包括正向、删除关系定位、反向及排序零差异。不传 `--screenshots-dir` 时使用临时截图目录，并在输出中打印路径。不改动仓库中的示例 CSV。
 
 启动本地看板后打开 <http://127.0.0.1:8000/studio>，完成至少两次编译，再选择两个版本执行比较。服务也提供以下接口，接口返回 JSON，`<id>` 是版本列表中的版本标识：
 
@@ -261,7 +299,7 @@ curl -o model-diff.json \
   "$BASE_URL/api/demo/v2/model-diff/$LEFT_ID/$RIGHT_ID.json"
 ```
 
-在仓库根目录运行 `python scripts/smoke_model_diff.py` 可验证模型版本创建、版本列表和详情、差异比较接口以及 JSON 下载结果。验证使用本地看板和临时数据，不需要外部模型服务。
+在仓库根目录运行 `python scripts/smoke_model_version_compare.py --screenshots-dir docs/screenshots/model-version-compare` 可重放本任务浏览器验收并保留截图。验证使用本地看板和临时合成数据，不需要外部模型服务。
 
 ## 导出模型血缘
 
