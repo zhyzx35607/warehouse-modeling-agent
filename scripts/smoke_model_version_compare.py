@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Exercise model-version comparison through the real Studio browser UI."""
+from __future__ import annotations
+
+from copy import deepcopy
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def request_json(url: str, payload: dict | None = None) -> dict:
+    body = None
+    headers = {}
+    if payload is not None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    request = Request(
+        url,
+        data=body,
+        headers=headers,
+        method="POST" if payload is not None else "GET",
+    )
+    try:
+        response = urlopen(request, timeout=60)
+    except HTTPError as error:
+        response = error
+    with response:
+        response_body = response.read()
+        assert response.status == 200, (
+            url,
+            response.status,
+            response_body[:1000],
+        )
+    result = json.loads(response_body.decode("utf-8"))
+    assert isinstance(result, dict), (url, result)
+    return result
+
+
+def main() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+
+    screenshots = Path(tempfile.mkdtemp(prefix="model-version-compare-browser-"))
+    with tempfile.TemporaryDirectory(prefix="model-version-compare-smoke-") as data_directory:
+        environment = os.environ.copy()
+        environment["WAREHOUSE_STUDIO_DATA"] = str(Path(data_directory) / "studio-data")
+        server = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "warehouse_demo",
+                "--serve",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(port),
+            ],
+            cwd=ROOT,
+            env=environment,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        base_url = f"http://127.0.0.1:{port}"
+        try:
+            for _ in range(50):
+                if server.poll() is not None:
+                    raise RuntimeError("看板服务意外退出")
+                try:
+                    request_json(f"{base_url}/health")
+                    break
+                except (URLError, TimeoutError, json.JSONDecodeError):
+                    time.sleep(0.1)
+            else:
+                raise RuntimeError("看板服务未能启动")
+
+            tables = {"records": "id,amount,category\n1,10,alpha\n2,20,beta\n"}
+            profiled = request_json(f"{base_url}/api/demo/v2/profile", {"tables": tables})
+            original_blueprint = profiled["blueprint"]
+            assert [table["name"] for table in original_blueprint["tables"]] == [
+                "ods_records",
+                "dim_records",
+            ]
+
+            first = request_json(
+                f"{base_url}/api/demo/v2/compile",
+                {"tables": tables, "blueprint": original_blueprint},
+            )["model_version"]
+
+            changed_blueprint = deepcopy(original_blueprint)
+            changed_blueprint["tables"] = [
+                table for table in changed_blueprint["tables"]
+                if table["name"] != "dim_records"
+            ]
+            ods_table = next(
+                table for table in changed_blueprint["tables"]
+                if table["name"] == "ods_records"
+            )
+            amount_column = next(
+                column for column in ods_table["columns"]
+                if column["name"] == "amount"
+            )
+            amount_column["type"] = "text"
+            audit_table = deepcopy(ods_table)
+            audit_table["name"] = "dim_records_audit"
+            audit_table["layer"] = "DIM"
+            audit_table["source"] = "ods_records"
+            audit_table["comment"] = "DIM 层：records 审计"
+            changed_blueprint["tables"].append(audit_table)
+            second = request_json(
+                f"{base_url}/api/demo/v2/compile",
+                {"tables": tables, "blueprint": changed_blueprint},
+            )["model_version"]
+
+            sorted_blueprint = deepcopy(changed_blueprint)
+            sorted_blueprint["tables"].sort(key=lambda table: table["name"])
+            for table in sorted_blueprint["tables"]:
+                table["columns"].sort(key=lambda column: column["name"])
+            sorted_blueprint["relationships"].sort(
+                key=lambda relationship: json.dumps(
+                    relationship,
+                    ensure_ascii=False,
+                    sort_keys=True,
+                )
+            )
+            third = request_json(
+                f"{base_url}/api/demo/v2/compile",
+                {"tables": tables, "blueprint": sorted_blueprint},
+            )["model_version"]
+
+            version_ids = [first["id"], second["id"], third["id"]]
+            assert len(set(version_ids)) == 3, version_ids
+            assert first["table_count"] == 2 and second["table_count"] == 2
+            assert second["field_count"] == 6 and third["field_count"] == 6
+
+            browser = subprocess.run(
+                [
+                    "node",
+                    str(ROOT / "scripts" / "smoke_model_version_compare_browser.mjs"),
+                    base_url,
+                    str(screenshots),
+                    *version_ids,
+                ],
+                cwd=ROOT,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            if browser.stdout:
+                print(browser.stdout, end="")
+            if browser.stderr:
+                print(browser.stderr, end="", file=sys.stderr)
+            if browser.returncode:
+                raise RuntimeError(
+                    f"模型版本比较浏览器实跑失败，退出码 {browser.returncode}"
+                )
+
+            for screenshot_name in (
+                "forward",
+                "reverse",
+                "sorted-only",
+            ):
+                screenshot = screenshots / f"model-version-compare-{screenshot_name}.png"
+                assert screenshot.is_file() and screenshot.stat().st_size > 0, screenshot
+
+            screenshot_paths = re.findall(
+                r"^MODEL_VERSION_COMPARE_SCREENSHOT_[A-Z_]+=(.+)$",
+                browser.stdout,
+                re.MULTILINE,
+            )
+            assert len(screenshot_paths) == 3, browser.stdout
+            print(f"MODEL_VERSION_COMPARE_VERSIONS={','.join(version_ids)}")
+            print(f"MODEL_VERSION_COMPARE_SCREENSHOT_DIR={screenshots}")
+            print(
+                "浏览器实跑通过：正向、反向模型版本比较和仅调整排序的零差异比较均符合预期。"
+            )
+            return 0
+        finally:
+            server.terminate()
+            try:
+                server.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait(timeout=5)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

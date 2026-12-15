@@ -1,10 +1,18 @@
 # 数仓建模 Agent
 
-从源数据探查、分层建模到质量诊断的个人数仓 Agent 工作台。Live 路径保留 LangGraph、结构化 SQL 编译器、人工确认和数据库/调度适配器，并可从模型 SQL 查看输出字段的上游来源；**本地数据实验室可直接导入 CSV，实际落表、对账、比较运行并导出产物，无需模型或外部数据库。**
+从源数据探查、分层建模到质量诊断的个人数仓 Agent 工作台。Live 路径保留 LangGraph、结构化 SQL 编译器、人工确认和数据库/调度适配器，并可从模型 SQL 查看输出字段的上游来源；**本地数据实验室可直接导入 CSV，实际落表、对账、比较运行并导出产物，无需模型或外部数据库。**每次成功编译还会保存模型版本快照，可比较表、字段和关系的结构变化，并下载 JSON 差异报告。
 
 [![Verify](https://github.com/zhyzx35607/warehouse-modeling-agent/actions/workflows/verify.yml/badge.svg)](https://github.com/zhyzx35607/warehouse-modeling-agent/actions/workflows/verify.yml)
 
 ![v0.2 实际 CSV 导入、历史运行与六阶段执行轨迹](docs/screenshots/v02-lab.jpg)
+
+## 功能亮点
+
+- **本地 CSV 实验室**：导入自己的 UTF-8 CSV，在 SQLite 中完成探查、预览、质量检查、关联、指标汇总和结果下载。
+- **受约束的分层建模**：从 ODS、DIM、DWD、DWS 到 ADS 生成可审阅的模型蓝图、SQL 和字段来源，保留人工确认入口。
+- **模型版本比较**：每次编译保存版本 ID、创建时间、表数和字段数，可比较表、字段、关系的新增、删除和修改。
+- **可复核的接口产物**：通过版本列表、版本详情和差异接口查看同一份快照，直接下载 JSON 报告供审阅或后续校验。
+- **离线可重复验证**：示例 CSV、临时 SQLite 数据目录和 HTTP 冒烟脚本均在本机运行，不要求模型服务或外部数据库。
 
 ## 快速开始
 
@@ -237,6 +245,26 @@ warehouse-model-export /tmp/daily-orders-model.json --format sql --out /tmp/dail
 ## 模型版本差异
 
 建模工作台（`/studio`，导航名称为“建模工作台”）在每次成功编译模型后会保存一份模型版本，并在编译结果中返回 `model_version` 元数据。导入或探查数据后编译两次不同的模型，打开“模型版本差异”面板，刷新版本列表或直接使用刚编译的版本，在“左侧版本”和“右侧版本”中选择两个版本并点击“比较模型版本”，即可查看差异摘要以及模型表差异、字段差异和关系差异。版本列表还会显示创建时间、表数量和字段数量。比较成功后点击“下载 JSON 差异报告”即可下载报告。
+
+### 本次比较使用的示例模型
+
+仓库自带的 `examples/retail/` 是一组合成零售 CSV，包含 `customers.csv`、`products.csv` 和 `sales.csv`。首次 profile 会生成 ODS、DIM、DWD、DWS、ADS 分层的零售模型，示例中重点查看 `dwd_sales` 和 `dim_products`。两次编译使用相同的三份 CSV：第一版保留 profile 生成的蓝图；第二版在蓝图中将 `dwd_sales` 的表说明追加“（版本差异冒烟验证）”，把 `quantity` 字段说明改为“售出数量”，再加入 `sales_product` 关系，关联 `dwd_sales.product_id` 与 `dim_products.product_id`。因此差异摘要应显示 1 个修改表、1 个修改字段和 1 个新增关系。
+
+### 复制即跑
+
+在仓库根目录执行以下命令。脚本会自动创建临时数据目录和本地 HTTP 服务，读取上述三份示例 CSV，完成一次 profile 和两次 compile，检查版本列表、版本详情、差异接口和 JSON 下载，然后清理临时服务。
+
+```bash
+python3 scripts/smoke_model_diff.py
+```
+
+预期末尾输出如下：
+
+```text
+PASS：零售示例 CSV 经真实 HTTP profile 和两次 compile；版本列表、详情、表/字段/关系差异和 JSON 下载均符合预期。
+```
+
+验证覆盖四类结果：版本列表包含两次编译生成的 ID，版本详情返回第二版完整蓝图，差异响应分别报告表、字段和关系变化，下载接口返回与比较接口一致的 JSON。脚本使用临时目录保存运行数据，结束后自动清理，不改动仓库中的示例 CSV。
 
 启动本地看板后打开 <http://127.0.0.1:8000/studio>，完成至少两次编译，再选择两个版本执行比较。服务也提供以下接口，接口返回 JSON，`<id>` 是版本列表中的版本标识：
 
