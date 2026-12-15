@@ -706,6 +706,22 @@ python -S scripts/run_demo.py --orders 20
 
 演示包含客户、商品、订单、订单明细和支付五张源表；订单含取消场景，成功订单使用拆分支付。实现先聚合明细和支付再关联，避免多对多连接造成金额翻倍。主键粒度、空值、外键、订单数和源目标金额都从数据库实际计算。校验失败返回非零退出码，已有数据库不会被覆盖。
 
+## 字段变更影响查询
+
+字段影响查询 CLI 根据输入的字段血缘图，列出字段变更会影响到的下游模型和报表。仓库根目录已有可运行的示例：
+
+```bash
+python -m src.lineage_impact.cli examples/lineage-impact/schema-change.json
+```
+
+看板中也可在 `http://127.0.0.1:8000/studio` 的“字段级血缘与变更影响”面板操作。先编译模型以保存版本，再选择模型版本、模型表、字段和变更类型；选择重命名或修改字段类型时，还需填写新字段名或新字段类型，最后点击“查询变更影响”。结果按受影响模型分组，展示字段位置、计算公式和依赖路径。此查询仅读取所选版本并在内存中分析字段血缘，不执行 SQL，也不修改模型或数据。
+
+输入 JSON 包含 `nodes`、`edges` 和 `changes` 数组，可选 `max_depth`（默认 `64`，不能为负数）。`nodes` 中每个节点包含唯一的 `id`、`kind` 和 `name`；`kind` 可取 `source_field`、`transformation`、`output` 或 `report`。源字段还需提供 `data_type`，输出和报表节点需提供 `asset`，其 `name` 为资产名称，可用 `kind` 指定资产类型。`edges` 是 `[上游节点 id, 下游节点 id]` 二元数组。
+
+每项变更使用 `field_id` 指向源字段，`kind` 可取 `removed`、`renamed` 或 `type_incompatible`。重命名变更需提供 `new_name`，不兼容类型变更需提供 `new_type`；`old_name` 和 `old_type` 可选。可参考[完整 JSON 示例](examples/lineage-impact/schema-change.json)，也可通过标准输入传入 JSON，将命令的文件参数省略。
+
+结果的 `impacted_assets` 数组逐项列出受影响资产，包括名称和类型、变更类型、严重级别、节点 ID 组成的依赖路径及解释。字段删除的严重级别为 `critical`，重命名和不兼容类型变更为 `high`。示例中的 `amount` 从 `decimal` 改为 `string`，会影响 `daily_revenue` 模型和 `finance_report` 报表。
+
 ## 导出模型运行结果为 Excel
 
 首次使用时，在仓库根目录构建并启动看板（Python 环境与依赖按“快速开始”一节准备）：
