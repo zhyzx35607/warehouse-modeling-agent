@@ -1,6 +1,6 @@
 # 数仓建模 Agent
 
-从源数据探查、分层建模到质量诊断的个人数仓 Agent 工作台。Live 路径保留 LangGraph、结构化 SQL 编译器、人工确认和数据库/调度适配器，并可从模型 SQL 查看输出字段的上游来源；**本地数据实验室可直接导入 CSV，实际落表、对账、比较运行并导出产物，无需模型或外部数据库。**每次成功编译还会保存模型版本快照，可比较表、字段和关系的结构变化，并下载 JSON 差异报告。
+从源数据探查、分层建模到质量诊断的个人数仓 Agent 工作台。Live 路径保留 LangGraph、结构化 SQL 编译器、人工确认和数据库/调度适配器，并可从模型 SQL 查看输出字段的上游来源；**本地数据实验室可直接导入 CSV，实际落表、对账、比较运行并导出产物，无需模型或外部数据库。**每次成功编译还会保存模型版本快照，可比较表、字段和关系的结构变化，查询字段变更影响，并下载 JSON 差异报告。
 
 [![Verify](https://github.com/zhyzx35607/warehouse-modeling-agent/actions/workflows/verify.yml/badge.svg)](https://github.com/zhyzx35607/warehouse-modeling-agent/actions/workflows/verify.yml)
 
@@ -12,6 +12,7 @@
 - **Studio 模型 SQL 预览**：按审核后的模型蓝图生成目标 SQL 方言脚本，不执行 SQL，也不写入 SQLite。
 - **受约束的分层建模**：从 ODS、DIM、DWD、DWS 到 ADS 生成可审阅的模型蓝图、SQL 和字段来源，保留人工确认入口。
 - **模型版本比较**：每次编译保存版本 ID、创建时间、表数和字段数，可比较表、字段、关系的新增、删除和修改。
+- **字段变更影响分析**：基于已保存模型版本的字段级血缘，查询删除、重命名和不兼容类型变更会影响的下游模型字段、公式和依赖路径，并识别循环依赖。
 - **可复核的接口产物**：通过版本列表、版本详情和差异接口查看同一份快照，直接下载 JSON 报告供审阅或后续校验。
 - **离线可重复验证**：示例 CSV、临时 SQLite 数据目录和 HTTP 冒烟脚本均在本机运行，不要求模型服务或外部数据库。
 
@@ -92,7 +93,7 @@ WAREHOUSE_STUDIO_DATA="$TMPDIR/warehouse-metric-data" python3 -m warehouse_demo 
 
 ### 本地入口怎么选
 
-- `/studio`（<http://127.0.0.1:8000/studio>）：导入并探查 CSV、审核蓝图、编译执行 SQLite、比较模型版本与导出模型关系，操作见[导出模型血缘](#导出模型血缘)。
+- `/studio`（<http://127.0.0.1:8000/studio>）：导入并探查 CSV、审核蓝图、编译执行 SQLite、比较模型版本、查询字段变更影响与导出模型关系，操作见[导出模型血缘](#导出模型血缘)。
 - `/join-datasets`（<http://127.0.0.1:8000/join-datasets>）：上传自己的 CSV，进行数据预览、字段画像、双表关联、关联结果维度汇总和分析；首次汇总按上面的步骤操作。
 - `/demo`（<http://127.0.0.1:8000/demo>）：查看离线演示数据、建模与质量诊断等工作流，不是上传 CSV 的入口。若只想在终端运行一次离线演示，可执行 `python3 -m warehouse_demo`，此命令不会启动网页服务。
 
@@ -716,11 +717,42 @@ python -m src.lineage_impact.cli examples/lineage-impact/schema-change.json
 
 看板中也可在 `http://127.0.0.1:8000/studio` 的“字段级血缘与变更影响”面板操作。先编译模型以保存版本，再选择模型版本、模型表、字段和变更类型；选择重命名或修改字段类型时，还需填写新字段名或新字段类型，最后点击“查询变更影响”。结果按受影响模型分组，展示字段位置、计算公式和依赖路径。此查询仅读取所选版本并在内存中分析字段血缘，不执行 SQL，也不修改模型或数据。
 
+也可以直接调用真实 HTTP API 查询已保存的模型版本：
+
+```bash
+BASE_URL=http://127.0.0.1:8000
+VERSION_ID="替换为版本列表返回的 32 位小写十六进制 ID"
+curl -X POST "$BASE_URL/api/demo/v2/column-impact" \
+  -H 'Content-Type: application/json' \
+  -d "{\"version_id\":\"$VERSION_ID\",\"table\":\"ods_orders\",\"field\":\"amount\",\"change\":\"removed\"}"
+```
+
+请求体的基础字段为 `version_id`、`table`、`field` 和 `change`；`version_id` 必须是 32 位小写十六进制版本 ID。`change` 支持 `removed`、`renamed` 和 `type_incompatible`：重命名必须额外提供 `new_name`，不兼容类型变更必须额外提供 `new_type`。例如，删除 `ods_orders.amount` 的请求可以写成：
+
+```json
+{
+  "version_id": "<32 位小写十六进制版本 ID>",
+  "table": "ods_orders",
+  "field": "amount",
+  "change": "removed"
+}
+```
+
+响应的 `status` 可能为 `impacts`、`no_impact`、`missing_field` 或 `cycle`。`impacted_assets` 逐项包含 `model`、`field`、`location`、`formula` 和 `path`：其中 `location` 是模型字段位置，`formula` 是该字段的计算公式，`path` 是从源字段到受影响字段的依赖路径。出现循环依赖时，`status` 为 `cycle`，循环边列在 `cycle_edges` 中；没有下游引用时返回 `no_impact`，版本中不存在所选字段时返回 `missing_field`。
+
 输入 JSON 包含 `nodes`、`edges` 和 `changes` 数组，可选 `max_depth`（默认 `64`，不能为负数）。`nodes` 中每个节点包含唯一的 `id`、`kind` 和 `name`；`kind` 可取 `source_field`、`transformation`、`output` 或 `report`。源字段还需提供 `data_type`，输出和报表节点需提供 `asset`，其 `name` 为资产名称，可用 `kind` 指定资产类型。`edges` 是 `[上游节点 id, 下游节点 id]` 二元数组。
 
 每项变更使用 `field_id` 指向源字段，`kind` 可取 `removed`、`renamed` 或 `type_incompatible`。重命名变更需提供 `new_name`，不兼容类型变更需提供 `new_type`；`old_name` 和 `old_type` 可选。可参考[完整 JSON 示例](examples/lineage-impact/schema-change.json)，也可通过标准输入传入 JSON，将命令的文件参数省略。
 
 结果的 `impacted_assets` 数组逐项列出受影响资产，包括名称和类型、变更类型、严重级别、节点 ID 组成的依赖路径及解释。字段删除的严重级别为 `critical`，重命名和不兼容类型变更为 `high`。示例中的 `amount` 从 `decimal` 改为 `string`，会影响 `daily_revenue` 模型和 `finance_report` 报表。
+
+要验证保存版本、跨层影响链和上述 HTTP 响应，可在仓库根目录运行真实本地服务冒烟：
+
+```bash
+python scripts/smoke_column_impact.py
+```
+
+脚本会启动临时本地看板，编译并读取一个模型版本，验证 `ods_orders.amount` 删除会影响 `dwd_orders.amount`、`dws_orders.sum_amount` 和 `ads_orders.sum_amount`，同时检查聚合公式、无影响字段的 `no_impact` 结果和缺失字段的 `missing_field` 结果；结束时会清理临时服务和数据目录。
 
 ## 导出模型运行结果为 Excel
 

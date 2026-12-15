@@ -60,13 +60,22 @@ def _version_timestamp(path):
     ).replace('+00:00', 'Z')
 
 
+def _table_columns(table):
+    if not isinstance(table, dict):
+        return []
+    columns = table.get('columns')
+    if isinstance(columns, list):
+        return columns
+    fields = table.get('fields')
+    return fields if isinstance(fields, list) else []
+
+
 def _blueprint_counts(blueprint):
     tables = blueprint.get('tables', []) if isinstance(blueprint, dict) else []
     table_count = len(tables) if isinstance(tables, list) else 0
     field_count = sum(
-        len(table.get('columns', []))
+        len(_table_columns(table))
         for table in tables
-        if isinstance(table, dict) and isinstance(table.get('columns', []), list)
     )
     return table_count, field_count
 
@@ -222,7 +231,7 @@ def blueprint_lineage(blueprint):
     for table in blueprint['tables']:
         source = table['source']
         groups = table.get('group_by', [])
-        for column in table['columns']:
+        for column in _table_columns(table):
             name = column['name']
             origin = column.get('source_column', name)
             expression = column.get('expression')

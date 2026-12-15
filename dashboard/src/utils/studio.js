@@ -2,6 +2,11 @@ export const DIALECTS = Object.freeze({sqlite: 'SQLite', postgresql: 'PostgreSQL
 export const LAYERS = ['SOURCE', 'ODS', 'DIM', 'DWD', 'DWS', 'ADS']
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
+export function tableColumns(table) {
+  if (Array.isArray(table?.columns)) return table.columns
+  return Array.isArray(table?.fields) ? table.fields : []
+}
+
 export function csvFiles(files) {
   const entries = [...files]
   if (!entries.length) throw new Error('请选择至少一份 CSV')
@@ -121,7 +126,7 @@ export async function studioRequest(action, payload, fetcher = fetch) {
 export function makeLineageNodes(edges, tables = []) {
   const known = new Map(tables.map(table => [table.name, table.layer]))
   const fields = new Set(edges.flatMap(edge => [edge.source, edge.target]))
-  for (const table of tables) for (const column of table.columns) fields.add(table.name + '.' + column.name)
+  for (const table of tables) for (const column of tableColumns(table)) fields.add(table.name + '.' + column.name)
   return [...fields].map(id => {
     const table = id.slice(0, id.lastIndexOf('.'))
     const prefix = table.split('_', 1)[0].toUpperCase()

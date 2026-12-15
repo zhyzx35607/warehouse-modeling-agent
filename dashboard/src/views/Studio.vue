@@ -41,7 +41,7 @@
           <p>主键候选：{{ activeTable.primary_key_columns?.join('、') || activeTable.primary_key || '未发现' }}</p>
           <div class="table-wrap"><table>
             <thead><tr><th>字段</th><th>推断类型</th><th>基数</th><th>空值率</th><th>空值</th><th>唯一度</th><th>时间粒度</th><th>值域 / 分布</th></tr></thead>
-            <tbody><tr v-for="col in activeTable.columns" :key="col.name"><td>{{ col.name }}</td><td>{{ col.type ?? col.inferred_type ?? '—' }}</td><td>{{ col.cardinality ?? col.distinct_count ?? '—' }}</td><td>{{ percent(col.null_rate) }}</td><td>{{ col.null_count ?? 0 }}</td><td>{{ percent(col.uniqueness) }}</td><td>{{ col.time_grain ?? col.temporal_grain ?? (col.min && col.max ? col.min + ' – ' + col.max : '—') }}</td><td>{{ (col.distribution || []).map(item => item.value + ' × ' + item.count).join('，') || '—' }}</td></tr></tbody>
+            <tbody><tr v-for="col in tableColumns(activeTable)" :key="col.name"><td>{{ col.name }}</td><td>{{ col.type ?? col.inferred_type ?? '—' }}</td><td>{{ col.cardinality ?? col.distinct_count ?? '—' }}</td><td>{{ percent(col.null_rate) }}</td><td>{{ col.null_count ?? 0 }}</td><td>{{ percent(col.uniqueness) }}</td><td>{{ col.time_grain ?? col.temporal_grain ?? (col.min && col.max ? col.min + ' – ' + col.max : '—') }}</td><td>{{ (col.distribution || []).map(item => item.value + ' × ' + item.count).join('，') || '—' }}</td></tr></tbody>
           </table></div>
         </div>
         <ul v-if="shownRelationships.length" class="relationships">
@@ -54,7 +54,7 @@
         <p v-else class="note">没有发现{{ selectedTable ? '与此表相关的' : '' }}关系。</p>
         <div class="table-wrap"><table>
           <thead><tr><th>层</th><th>模型</th><th>读取来源</th><th>字段数</th><th v-if="compiled">SQLite 行数</th></tr></thead>
-          <tbody><tr v-for="table in modelTables" :key="table.name"><td>{{ table.layer }}</td><td>{{ table.name }}</td><td>{{ table.source }}</td><td>{{ table.columns.length }}</td><td v-if="compiled">{{ compiled.materialized[table.name] ?? '—' }}</td></tr></tbody>
+          <tbody><tr v-for="table in modelTables" :key="table.name"><td>{{ table.layer }}</td><td>{{ table.name }}</td><td>{{ table.source }}</td><td>{{ tableColumns(table).length }}</td><td v-if="compiled">{{ compiled.materialized[table.name] ?? '—' }}</td></tr></tbody>
         </table></div>
         <details class="blueprint">
           <summary>编辑蓝图 JSON</summary>
@@ -307,7 +307,7 @@ import { useRoute, useRouter } from 'vue-router'
 import StudioGraph from '../components/StudioGraph.vue'
 import StudioRows from '../components/StudioRows.vue'
 import ModelLineagePanel from '../components/ModelLineagePanel.vue'
-import { DIALECTS, LAYERS, MAX_UPLOAD_BYTES, importPayload, parseBlueprint, traceField, studioRequest, makeLineageNodes } from '../utils/studio.js'
+import { DIALECTS, LAYERS, MAX_UPLOAD_BYTES, importPayload, parseBlueprint, traceField, studioRequest, makeLineageNodes, tableColumns } from '../utils/studio.js'
 
 const mode = ref('csv')
 const route = useRoute()
@@ -400,8 +400,7 @@ const columnImpactTables = computed(() => Array.isArray(columnImpactBlueprint.va
   ? columnImpactBlueprint.value.tables.filter(table => table && typeof table.name === 'string') : [])
 const columnImpactFields = computed(() => {
   const table = columnImpactTables.value.find(item => item.name === columnImpactTable.value)
-  if (!Array.isArray(table?.columns)) return []
-  return table.columns.map(column => typeof column === 'string' ? column : column?.name)
+  return tableColumns(table).map(column => typeof column === 'string' ? column : column?.name)
     .filter(field => typeof field === 'string' && field)
 })
 const columnImpactCanRun = computed(() => hasModelVersion(columnImpactVersionId.value)
@@ -577,7 +576,7 @@ watch(columnImpactVersionId, async versionId => {
     columnImpactBlueprint.value = blueprint
     columnImpactTable.value = blueprint.tables.find(table => typeof table?.name === 'string')?.name || ''
     const firstTable = blueprint.tables.find(table => table?.name === columnImpactTable.value)
-    const firstColumn = Array.isArray(firstTable?.columns) ? firstTable.columns[0] : null
+    const firstColumn = tableColumns(firstTable)[0]
     columnImpactField.value = typeof firstColumn === 'string' ? firstColumn : firstColumn?.name || ''
   } catch (exception) {
     if (request === columnImpactBlueprintRequest) columnImpactBlueprintError.value = exception.message || '读取模型版本失败。'
@@ -588,8 +587,7 @@ watch(columnImpactVersionId, async versionId => {
 
 watch(columnImpactTable, tableName => {
   const table = columnImpactTables.value.find(item => item.name === tableName)
-  const columns = Array.isArray(table?.columns) ? table.columns : []
-  const fields = columns.map(column => typeof column === 'string' ? column : column?.name)
+  const fields = tableColumns(table).map(column => typeof column === 'string' ? column : column?.name)
     .filter(field => typeof field === 'string' && field)
   if (!fields.includes(columnImpactField.value)) columnImpactField.value = fields[0] || ''
 })
