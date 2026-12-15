@@ -378,6 +378,7 @@ class Handler(SimpleHTTPRequestHandler):
             size = int(self.headers.get('Content-Length', '0'))
             version_two = path in {
                 '/api/demo/v2/profile', '/api/demo/v2/compile',
+                '/api/demo/v2/preview',
                 '/api/demo/v2/scd2', '/api/demo/v2/sql-lineage',
                 '/api/demo/v2/model-lineage-export',
             }

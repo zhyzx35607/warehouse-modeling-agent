@@ -148,6 +148,27 @@ def compile_blueprint_parts(blueprint, dialect):
     return [(table, ddl, load) for table, ddl, _, load in render_blueprint(blueprint, dialect)]
 
 
+def compile_model(blueprint, dialect, model_name):
+    """Compile one named model to DDL and its optional load statement."""
+    if not isinstance(model_name, str) or not model_name:
+        raise ValueError("Model name must be nonempty text")
+    models = [
+        model for model in render_blueprint(blueprint, dialect)
+        if model[0]["name"] == model_name
+    ]
+    if not models:
+        raise ValueError(f"Unknown model: {model_name}")
+    table, ddl, extras, load = models[0]
+    prefix = (
+        "-- Load the source data into this ODS table before running the INSERT statements.\n"
+        if table["layer"] == "ODS" else ""
+    )
+    statements = [prefix + ddl, *extras]
+    if load:
+        statements.append(load)
+    return "\n\n".join(statement + ";" for statement in statements) + "\n"
+
+
 def compile_blueprint(blueprint, dialect):
     """Compile a blueprint to DDL and explicit-column DML. ODS rows are loaded separately."""
     statements = []
