@@ -9,6 +9,7 @@
 ## 功能亮点
 
 - **本地 CSV 实验室**：导入自己的 UTF-8 CSV，在 SQLite 中完成探查、预览、质量检查、关联、指标汇总和结果下载。
+- **Studio 模型 SQL 预览**：按审核后的模型蓝图生成目标 SQL 方言脚本，不执行 SQL，也不写入 SQLite。
 - **受约束的分层建模**：从 ODS、DIM、DWD、DWS 到 ADS 生成可审阅的模型蓝图、SQL 和字段来源，保留人工确认入口。
 - **模型版本比较**：每次编译保存版本 ID、创建时间、表数和字段数，可比较表、字段、关系的新增、删除和修改。
 - **可复核的接口产物**：通过版本列表、版本详情和差异接口查看同一份快照，直接下载 JSON 报告供审阅或后续校验。
@@ -300,6 +301,21 @@ curl -o model-diff.json \
 ```
 
 在仓库根目录运行 `python scripts/smoke_model_version_compare.py --screenshots-dir docs/screenshots/model-version-compare` 可重放本任务浏览器验收并保留截图。验证使用本地看板和临时合成数据，不需要外部模型服务。
+
+## 预览 Studio 模型 SQL
+
+Studio 可针对审核后的模型蓝图预览单一 SQL 方言的编译结果，无需上传源数据。该操作只校验并生成 SQL，不会执行脚本、在 SQLite 落表或保存模型版本；需要实际编译并落表时，仍使用原有的“编译并执行 SQLite”流程。此功能生成的是数仓模型 DDL/DML，不是[dbt 模型查询结果预览](#编辑模型时预览-sql-结果)：后者会在当前工作区导入的 CSV 上执行只读查询。
+
+保持本地看板运行，向 `POST /api/demo/v2/preview` 提交 `blueprint` 和 `dialect`。支持 `sqlite`、`postgresql`、`doris` 和 `duckdb`；响应中的 `sql` 是对应方言的脚本。
+
+```bash
+curl --fail --silent --show-error \
+  -H 'Content-Type: application/json' \
+  -d '{"blueprint":{"tables":[{"name":"ods_orders","layer":"ODS","source":"orders","columns":[{"name":"order_id","type":"integer","source_column":"order_id"}]}],"relationships":[]},"dialect":"postgresql"}' \
+  http://127.0.0.1:8000/api/demo/v2/preview
+```
+
+需要探查数据、编译所有方言并在 SQLite 落表时，继续使用 `POST /api/demo/v2/compile` 或 Studio 的“编译并执行 SQLite”操作。
 
 ## 导出模型血缘
 

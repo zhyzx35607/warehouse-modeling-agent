@@ -61,6 +61,31 @@
           <label>模型定义<textarea v-model="blueprintText" spellcheck="false" rows="14" aria-describedby="blueprint-help"></textarea></label>
           <p id="blueprint-help" class="note">可审核和调整表、主键、列映射及聚合分组。重命名时请同步修改引用。</p>
         </details>
+        <section class="model-preview" aria-labelledby="model-preview-title">
+          <h3 id="model-preview-title">单模型 SQL 预览</h3>
+          <p class="note">只编译所选模型的 SQL，不读取源数据、不执行 SQL、不落表，也不会保存模型版本。</p>
+          <div class="controls">
+            <label>模型<select v-model="previewModel" :disabled="!previewModels.length">
+              <option v-for="name in previewModels" :key="name" :value="name">{{ name }}</option>
+            </select></label>
+            <label>SQL 方言<select v-model="previewDialect">
+              <option v-for="(label, key) in DIALECTS" :key="key" :value="key">{{ label }}</option>
+            </select></label>
+            <button type="button" :disabled="previewLoading || !previewModels.includes(previewModel)" @click="previewInput">
+              {{ previewLoading ? '正在生成预览…' : '预览 SQL（不执行）' }}
+            </button>
+            <button type="button" class="subtle" :disabled="!previewSql" @click="copyPreviewSql">复制 SQL</button>
+            <button type="button" class="subtle" :disabled="!previewSql" @click="downloadPreviewSql">下载 SQL</button>
+          </div>
+          <p v-if="previewError" role="alert" class="error">{{ previewError }}</p>
+          <p v-if="previewMessage" role="status" class="note">{{ previewMessage }}</p>
+          <div v-if="previewSql" class="sql-grid">
+            <article>
+              <h3>{{ previewModel }} · {{ DIALECTS[previewDialect] }}</h3>
+              <pre tabindex="0"><code>{{ previewSql }}</code></pre>
+            </article>
+          </div>
+        </section>
         <div class="controls">
           <a v-if="compiled?.download" :href="compiled.download">下载已落表 SQLite 数据库 ↗</a>
           <button type="button" :disabled="!!loading" @click="compileInput">{{ loading === 'compile' ? '正在编译…' : '编译并执行 SQLite' }}</button>
@@ -232,6 +257,12 @@ const joinBusy = ref(false)
 const joinError = ref('')
 const error = ref('')
 const compileError = ref('')
+const previewModel = ref('')
+const previewDialect = ref('sqlite')
+const previewSql = ref('')
+const previewLoading = ref(false)
+const previewError = ref('')
+const previewMessage = ref('')
 const selectedTable = ref('')
 const selectedField = ref('')
 const exampleLineage = ref(null)
@@ -250,6 +281,7 @@ let exampleVersion = 0
 let handoffVersion = 0
 let modelVersionsRequest = 0
 let modelDiffRequest = 0
+let previewRequest = 0
 
 const erLayers = ['维度', '事实', '未分类']
 const erNodes = computed(() => (profile.value?.tables || []).map(table => ({
@@ -268,6 +300,16 @@ const shownRelationships = computed(() => selectedTable.value
 const modelTables = computed(() => {
   if (compiledModel.value) return compiledModel.value.tables
   try { return JSON.parse(originalBlueprint.value).tables || [] } catch { return [] }
+})
+const previewModels = computed(() => {
+  try {
+    const blueprint = JSON.parse(blueprintText.value)
+    return Array.isArray(blueprint?.tables)
+      ? blueprint.tables.map(table => table?.name).filter(name => typeof name === 'string' && name)
+      : []
+  } catch {
+    return []
+  }
 })
 const lineageEdges = computed(() => exampleLineage.value || compiled.value?.lineage || [])
 const lineageNodes = computed(() => makeLineageNodes(lineageEdges.value, exampleLineage.value ? [] : compiledModel.value?.tables))
@@ -288,6 +330,18 @@ const canCompareModels = computed(() => hasModelVersion(modelDiffLeftId.value)
 const modelDiffDownloadHref = computed(() => modelDiffResult.value && canCompareModels.value
   ? `/api/demo/v2/model-diff/${encodeURIComponent(modelDiffLeftId.value)}/${encodeURIComponent(modelDiffRightId.value)}.json`
   : '')
+
+watch(previewModels, models => {
+  if (!models.includes(previewModel.value)) previewModel.value = models[0] || ''
+}, {flush: 'sync'})
+
+watch([blueprintText, previewModel, previewDialect], () => {
+  previewRequest++
+  previewSql.value = ''
+  previewLoading.value = false
+  previewError.value = ''
+  previewMessage.value = ''
+}, {flush: 'sync'})
 
 function hasModelVersion(id) {
   return id !== '' && id !== null && id !== undefined
@@ -527,6 +581,51 @@ async function compileInput() {
   }
 }
 
+async function previewInput() {
+  if (!previewModels.value.includes(previewModel.value) || previewLoading.value) return
+  const request = ++previewRequest
+  previewLoading.value = true
+  previewError.value = ''
+  previewMessage.value = ''
+  try {
+    const blueprint = parseBlueprint(blueprintText.value)
+    const result = await studioRequest('preview', {
+      blueprint,
+      model_name: previewModel.value,
+      dialect: previewDialect.value,
+    })
+    if (request !== previewRequest) return
+    const sql = typeof result.sql === 'string' ? result.sql : result.sql?.[previewModel.value]
+    if (typeof sql !== 'string' || !sql.trim()) throw new Error('服务器没有返回所选模型的 SQL。')
+    previewSql.value = sql
+  } catch (exception) {
+    if (request === previewRequest) previewError.value = exception.message || '生成 SQL 预览失败。'
+  } finally {
+    if (request === previewRequest) previewLoading.value = false
+  }
+}
+
+async function copyPreviewSql() {
+  if (!previewSql.value) return
+  try {
+    await navigator.clipboard.writeText(previewSql.value)
+    previewMessage.value = 'SQL 已复制。'
+  } catch {
+    previewError.value = '复制失败，请手动选择并复制 SQL。'
+  }
+}
+
+function downloadPreviewSql() {
+  if (!previewSql.value) return
+  const safeModelName = previewModel.value.replace(/[^A-Za-z0-9_-]/g, '_') || 'model'
+  const url = URL.createObjectURL(new Blob([previewSql.value], {type: 'text/sql;charset=utf-8'}))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `${safeModelName}-${previewDialect.value}.sql`
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
 function showImportLineage() {
   exampleVersion++
   exampleLineage.value = null
@@ -629,6 +728,8 @@ button.subtle { border-color: #8596a0; background: transparent; color: var(--col
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid #8596a0; white-space: nowrap; }
 .relationships, .impact ul { padding-left: 22px; }
+.model-preview { padding: 16px; margin: 18px 0; border: 1px solid #8596a0; border-radius: 10px; }
+.model-preview h3 { margin-top: 0; }
 li { padding: 4px 0; overflow-wrap: anywhere; }
 details { margin: 16px 0 0; }
 summary { cursor: pointer; color: var(--color-accent, #087f8c); margin-bottom: 10px; }

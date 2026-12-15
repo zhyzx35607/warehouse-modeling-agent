@@ -236,6 +236,19 @@ def blueprint_lineage(blueprint):
 
 
 def operate(action, payload, output):
+    if action == 'preview':
+        if set(payload) != {'blueprint', 'dialect', 'model_name'}:
+            raise ValueError('请提供 blueprint、目标 SQL 方言和模型名称')
+        blueprint, dialect, model_name = payload['blueprint'], payload['dialect'], payload['model_name']
+        if not isinstance(blueprint, dict) or not isinstance(dialect, str) or not isinstance(model_name, str):
+            raise ValueError('blueprint 必须是对象，目标 SQL 方言和模型名称必须是文本')
+        from .dialects import compile_model
+
+        return {
+            'dialect': dialect,
+            'model_name': model_name,
+            'sql': compile_model(blueprint, dialect, model_name),
+        }
     if action == 'model-lineage-export':
         if set(payload) != {'blueprint'}:
             raise ValueError('请提供待导出的模型 blueprint')
