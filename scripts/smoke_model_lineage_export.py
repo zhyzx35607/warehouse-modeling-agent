@@ -106,6 +106,7 @@ try {
   assert.ok((await svg.boundingBox()).height > 0)
   const svgText = await svg.textContent()
   for (const name of fixture.table_names) assert.ok(svgText.includes(name), `图中缺少表 ${name}`)
+  for (const name of fixture.column_names) assert.ok(svgText.includes(name), `图中缺少字段 ${name}`)
   assert.equal(await svg.locator('.flowchart-link').count(), fixture.retail_export.relationship_count)
   const source = panel.getByTestId('model-lineage-source')
   assert.equal(await source.textContent(), fixture.retail_export.mermaid)
@@ -134,12 +135,12 @@ try {
   assert.equal(await panel.getByTestId('model-lineage-download').isEnabled(), false)
   await page.waitForLoadState('networkidle')
 
-  const { createServer } = await import('vite')
-  const harness = await createServer({
+  console.log('真实工作台通过：CSV 上传、编译、SVG、复制和下载；继续验证孤表。')
+  const { build, preview } = await import('vite')
+  const harnessConfig = {
     root: join(root, 'dashboard'), logLevel: 'error',
     cacheDir: join(artifacts, 'vite-cache'),
-    optimizeDeps: {noDiscovery: true, include: []},
-    server: {host: '127.0.0.1', port: 0, proxy: {'/api': {target: baseUrl, changeOrigin: false}}},
+    build: {outDir: join(artifacts, 'harness-dist'), minify: false, reportCompressedSize: false},
     plugins: [{
       name: 'model-lineage-empty-smoke', enforce: 'pre',
       load(id) {
@@ -151,30 +152,61 @@ try {
           })}).mount('#app')`
       },
     }],
+  }
+  console.log('孤表验证：开始构建真实组件。')
+  await build(harnessConfig)
+  console.log('孤表验证：组件构建完成。')
+  const harness = await preview({
+    ...harnessConfig,
+    preview: {host: '127.0.0.1', port: 0, proxy: {'/api': {target: baseUrl, changeOrigin: false}}},
   })
+  console.log('孤表验证：预览服务器已启动。')
   try {
-    await harness.listen()
     const emptyPage = await context.newPage()
     emptyPage.on('pageerror', error => pageErrors.push(error.message))
     emptyPage.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()) })
+    emptyPage.on('response', response => {
+      if (response.status() >= 500) serverErrors.push(`${response.status()} ${response.url()}`)
+    })
     const emptyResponse = emptyPage.waitForResponse(response => new URL(response.url()).pathname === fixture.export_path)
     await emptyPage.goto(`http://127.0.0.1:${harness.httpServer.address().port}`)
     const response = await emptyResponse
+    console.log('孤表验证：收到导出响应。')
     assert.equal(response.status(), 200, await response.text())
     assert.deepEqual(await response.json(), fixture.empty_export)
     const emptyPanel = emptyPage.getByTestId('model-lineage-panel')
     await emptyPanel.getByTestId('model-lineage-empty').filter({hasText: '当前模型暂无关系'}).waitFor()
-    assert.equal(await emptyPanel.locator('svg').count(), 0)
-    assert.equal(await emptyPanel.getByTestId('model-lineage-copy').isEnabled(), false)
-    assert.equal(await emptyPanel.getByTestId('model-lineage-download').isEnabled(), false)
+    const emptySvg = emptyPanel.getByTestId('model-lineage-preview').locator('svg')
+    await emptySvg.waitFor({state: 'visible'})
+    console.log('孤表验证：SVG 已绘制。')
+    assert.ok((await emptySvg.boundingBox()).height > 0)
+    assert.ok((await emptySvg.textContent()).includes('isolated_sales'))
+    assert.equal(await emptySvg.locator('.node').count(), 1)
+    assert.equal(await emptySvg.locator('.flowchart-link').count(), 0)
+    assert.equal(await emptyPanel.getByTestId('model-lineage-source').textContent(), fixture.empty_export.mermaid)
+    assert.equal(await emptyPanel.getByTestId('model-lineage-copy').isEnabled(), true)
+    assert.equal(await emptyPanel.getByTestId('model-lineage-download').isEnabled(), true)
+    await emptyPanel.getByTestId('model-lineage-copy').click()
+    await emptyPanel.getByTestId('model-lineage-status').filter({hasText: 'Mermaid 源码已复制。'}).waitFor()
+    assert.equal(await emptyPage.evaluate(() => navigator.clipboard.readText()), fixture.empty_export.mermaid)
+    const emptyDownloadPromise = emptyPage.waitForEvent('download')
+    await emptyPanel.getByTestId('model-lineage-download').click()
+    const emptyDownload = await emptyDownloadPromise
+    assert.match(emptyDownload.suggestedFilename(), /\.mmd$/)
+    const emptyDownloadedPath = join(artifacts, `isolated-${basename(emptyDownload.suggestedFilename())}`)
+    await emptyDownload.saveAs(emptyDownloadedPath)
+    assert.equal(await readFile(emptyDownloadedPath, 'utf8'), fixture.empty_export.mermaid)
     await emptyPage.close()
+    console.log('孤表验证：复制和下载通过。')
   } finally {
+    console.log('孤表验证：正在关闭预览服务器。')
     await harness.close()
+    console.log('孤表验证：预览服务器已关闭。')
   }
   assert.deepEqual(pageErrors, [], `pageerror ${JSON.stringify(pageErrors)}`)
   assert.deepEqual(consoleErrors, [], `console.error ${JSON.stringify(consoleErrors)}`)
   assert.deepEqual(serverErrors, [], `HTTP 5xx ${JSON.stringify(serverErrors)}`)
-  console.log('浏览器通过：真实 CSV 上传、探查和编译，SVG、剪贴板、.mmd、模型一致性、首次/重置空态及孤表组件空态。')
+  console.log('浏览器通过：真实 CSV 上传、探查和编译，表与字段 SVG、剪贴板、.mmd、模型一致性、首次/重置空态及孤表零关系导出。')
 } finally {
   await browser.close()
 }
@@ -184,9 +216,14 @@ try {
 def assert_retail_export(result: dict, blueprint: dict) -> None:
     text = result["mermaid"]
     assert text.startswith("flowchart LR\n"), text
-    models = dict(re.findall(r'^  (n\d+)\["([^"]*)"\]$', text, re.MULTILINE))
+    model_labels = dict(re.findall(r'^  (n\d+)\["([^"]*)"\]$', text, re.MULTILINE))
+    models = {node_id: label.split("<br/>")[0] for node_id, label in model_labels.items()}
     sources = dict(re.findall(r'^  (n\d+)\[\("([^"]*)"\)\]$', text, re.MULTILINE))
     assert set(models.values()) == {table["name"] for table in blueprint["tables"]}, models
+    assert set(model_labels.values()) == {
+        "<br/>".join([table["name"], *sorted(column["name"] for column in table["columns"])])
+        for table in blueprint["tables"]
+    }, model_labels
     assert set(sources.values()) == {"customers", "products", "sales"}, sources
     nodes = models | sources
     assert result["table_count"] == len(nodes) == 11
@@ -210,7 +247,7 @@ def assert_retail_export(result: dict, blueprint: dict) -> None:
 
 def main() -> int:
     if not (ROOT / "dashboard/dist/index.html").is_file():
-        raise RuntimeError("请先在 dashboard 中执行 npm ci && npm run build，并安装 Playwright Chromium")
+        raise RuntimeError("缺少看板构建文件，请先执行 cd dashboard && npm ci --ignore-scripts --include=optional && npm run build，再回到仓库根目录重试。")
     previous_data = os.environ.get("WAREHOUSE_STUDIO_DATA")
     try:
         with tempfile.TemporaryDirectory(prefix="model-lineage-export-smoke-", dir=os.environ.get("TMPDIR")) as temporary:
@@ -269,6 +306,7 @@ def main() -> int:
                     "export_path": EXPORT_PATH, "retail_export": exported,
                     "empty_blueprint": empty, "empty_export": empty_export,
                     "table_names": sorted({name for pair in SOURCE_EDGES for name in pair}),
+                    "column_names": sorted({column["name"] for table in blueprint["tables"] for column in table["columns"]}),
                 }
                 (artifacts / "fixture.json").write_text(json.dumps(fixture, ensure_ascii=False), encoding="utf-8")
                 environment = os.environ | {"TMPDIR": temporary}

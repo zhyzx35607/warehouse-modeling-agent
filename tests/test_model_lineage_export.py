@@ -52,9 +52,21 @@ def test_retail_blueprint_exports_source_reads_and_reviewed_relationships():
     assert mermaid.startswith("flowchart LR\n")
     assert mermaid.count(" --> ") == 8
     assert mermaid.count(' -.->|"关联 product_id → product_id"| ') == 1
+    for table in blueprint["tables"]:
+        label = "<br/>".join([
+            table["name"], *sorted(column["name"] for column in table["columns"]),
+        ])
+        assert f'["{label}"]' in mermaid
+    for source in ("customers", "products", "sales"):
+        assert f'[("{source}")]' in mermaid
 
 
-@pytest.mark.parametrize("tables", [[], [{"name": "isolated_sales", "columns": []}]])
+@pytest.mark.parametrize("tables", [
+    [],
+    [{"name": "isolated_sales", "columns": []}],
+    [{"name": "isolated_sales"}],
+    [{"name": "isolated_sales", "columns": [{"name": "quantity"}, {"name": "product_id"}]}],
+])
 def test_blueprint_without_relationships_keeps_all_declared_tables(tables):
     result = export_mermaid({"tables": tables, "relationships": []})
 
@@ -64,14 +76,23 @@ def test_blueprint_without_relationships_keeps_all_declared_tables(tables):
     assert result["mermaid"].splitlines()[0] == "flowchart LR"
     assert len(result["mermaid"].splitlines()) == 1 + len(tables)
     for table in tables:
-        assert f'"{table["name"]}"' in result["mermaid"]
+        label = "<br/>".join([
+            table["name"], *sorted(column["name"] for column in table.get("columns", [])),
+        ])
+        assert f'["{label}"]' in result["mermaid"]
 
 
 def test_order_and_duplicate_relationships_preserve_composite_key_pairs():
     tables = [
-        {"name": "sales", "layer": "ODS", "source": "sales"},
-        {"name": "dwd_sales", "source": "sales"},
-        {"name": "dim_products"},
+        {"name": "sales", "layer": "ODS", "source": "sales", "columns": [
+            {"name": "store_id"}, {"name": "product_id"}, {"name": "quantity"},
+        ]},
+        {"name": "dwd_sales", "source": "sales", "columns": [
+            {"name": "store_id"}, {"name": "product_id"}, {"name": "quantity"},
+        ]},
+        {"name": "dim_products", "columns": [
+            {"name": "branch_id"}, {"name": "id"}, {"name": "product_name"},
+        ]},
     ]
     relationship = {
         "source_table": "dwd_sales",
@@ -88,7 +109,11 @@ def test_order_and_duplicate_relationships_preserve_composite_key_pairs():
     result = export_mermaid({"tables": tables, "relationships": [relationship]})
 
     assert result == export_mermaid({
-        "tables": list(reversed(tables)), "relationships": [reordered, relationship],
+        "tables": [
+            {**table, "columns": list(reversed(table["columns"]))}
+            for table in reversed(tables)
+        ],
+        "relationships": [reordered, relationship],
     })
     assert result["table_count"] == 4
     assert result["relationship_count"] == 3
@@ -101,6 +126,8 @@ def test_order_and_duplicate_relationships_preserve_composite_key_pairs():
         edge for edge in result["relationships"] if edge["target_table"] == "dwd_sales"
     ]
     assert raw_read["source_id"] != raw_read["target_id"] == modeled_read["source_id"]
+    assert f'{raw_read["source_id"]}[("sales")]' in result["mermaid"]
+    assert f'{raw_read["target_id"]}["sales<br/>product_id<br/>quantity<br/>store_id"]' in result["mermaid"]
 
 
 @pytest.mark.parametrize(("source_columns", "target_columns", "detail"), [
@@ -129,9 +156,12 @@ def test_export_rejects_invalid_relationship_columns(source_columns, target_colu
 def test_mermaid_escapes_delimiters_in_table_and_column_labels():
     table_name = '销售["A"]| #34; & <B>\n年度'
     column_name = '金额 "Q1"|'
+    note_column_name = '备注<br/>#34; & [值] {x} \\ ` %;\n\r\t'
     result = export_mermaid({
         "tables": [
-            {"name": table_name, "columns": [{"name": column_name}]},
+            {"name": table_name, "columns": [
+                {"name": column_name}, {"name": note_column_name},
+            ]},
             {"name": "产品", "columns": [{"name": "编号"}]},
         ],
         "relationships": [{
@@ -144,7 +174,12 @@ def test_mermaid_escapes_delimiters_in_table_and_column_labels():
 
     mermaid = result["mermaid"]
     assert len(mermaid.splitlines()) == 4
-    assert '"销售#91;#34;A#34;#93;#124; #35;34#59; #38; #60;B#62;#10;年度"' in mermaid
+    assert (
+        '["销售#91;#34;A#34;#93;#124; #35;34#59; #38; #60;B#62;#10;年度'
+        '<br/>备注#60;br/#62;#35;34#59; #38; #91;值#93; #123;x#125; #92; #96; #37;#59;#10;#13;#9;'
+        '<br/>金额 #34;Q1#34;#124;"]'
+    ) in mermaid
+    assert '["产品<br/>编号"]' in mermaid
     assert '|"关联 金额 #34;Q1#34;#124; → 编号"|' in mermaid
     edge, = result["relationships"]
     assert edge["source_table"] == table_name

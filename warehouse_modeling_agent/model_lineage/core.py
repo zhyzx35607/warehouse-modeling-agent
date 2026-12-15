@@ -90,6 +90,8 @@ def export_mermaid(blueprint):
     lines = ["flowchart LR"]
     for (kind, name), node_id in node_ids.items():
         label = _label(name)
+        if kind == "model" and columns[name]:
+            label += "".join(f"<br/>{_label(column)}" for column in sorted(columns[name]))
         shape = f'[("{label}")]' if kind == "source" else f'["{label}"]'
         lines.append(f"  {node_id}{shape}")
     result_relationships = []

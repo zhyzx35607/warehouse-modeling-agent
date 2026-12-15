@@ -1,7 +1,7 @@
 <template>
   <section class="panel model-lineage-panel" :aria-labelledby="`${diagramId}-title`" data-testid="model-lineage-panel">
     <h2 :id="`${diagramId}-title`">模型血缘导出</h2>
-    <p>预览已编译模型的表级血缘。实线表示读取来源，虚线表示关联键。</p>
+    <p>预览已编译模型的表级血缘与声明字段。实线表示读取来源，虚线表示关联键。</p>
     <div class="controls">
       <button type="button" data-testid="model-lineage-copy" :disabled="!canExport || copying" @click="copySource">
         {{ copying ? '正在复制…' : '复制 Mermaid' }}
@@ -14,10 +14,11 @@
       <p class="error" role="alert">{{ requestError }}</p>
       <button type="button" class="subtle" @click="loadExport(blueprint)">重新生成血缘</button>
     </template>
-    <p v-else-if="result && !hasRelationships" class="note" data-testid="model-lineage-empty">当前模型暂无关系，无法生成血缘图。请在蓝图中补充表来源或 relationships 关系后重新编译。</p>
+    <p v-else-if="result && !hasTables" class="note" data-testid="model-lineage-empty">当前模型没有可导出的模型表，请在蓝图中补充模型表后重新编译。</p>
+    <p v-else-if="result && !hasRelationships" class="note" data-testid="model-lineage-empty">当前模型暂无关系，仍可查看、复制或下载孤立模型表。请在蓝图中补充表来源或 relationships 关系后重新编译。</p>
     <template v-if="canExport">
       <p v-if="renderError" class="error" role="alert">{{ renderError }}</p>
-      <div v-if="svg" class="lineage-preview" role="img" aria-label="已编译模型的表级血缘图" data-testid="model-lineage-preview" v-html="svg"></div>
+      <div v-if="svg" class="lineage-preview" role="img" aria-label="已编译模型的表级血缘与声明字段图" data-testid="model-lineage-preview" v-html="svg"></div>
       <details>
         <summary>查看 Mermaid 源码</summary>
         <pre tabindex="0" data-testid="model-lineage-source"><code>{{ result.mermaid }}</code></pre>
@@ -43,8 +44,9 @@ const actionMessage = ref('')
 const actionFailed = ref(false)
 let requestVersion = 0
 
+const hasTables = computed(() => result.value?.table_count > 0)
 const hasRelationships = computed(() => result.value?.relationship_count > 0)
-const canExport = computed(() => !requestLoading.value && hasRelationships.value && !!result.value?.mermaid)
+const canExport = computed(() => !requestLoading.value && hasTables.value && !!result.value?.mermaid)
 const statusText = computed(() => {
   if (requestLoading.value) return '正在生成模型血缘…'
   if (copying.value) return '正在复制 Mermaid…'
@@ -77,12 +79,14 @@ async function loadExport(blueprint) {
     }
     result.value = value
   } catch (exception) {
-    if (version === requestVersion) requestError.value = exception.message || '生成模型血缘失败。'
+    if (version === requestVersion) {
+      requestError.value = `生成模型血缘失败：${exception.message || '服务器暂时不可用。'} 请点击“重新生成血缘”重试。`
+    }
   } finally {
     if (version === requestVersion) requestLoading.value = false
   }
 
-  if (version !== requestVersion || !hasRelationships.value) return
+  if (version !== requestVersion || !hasTables.value) return
   rendering.value = true
   try {
     const {default: mermaid} = await import('mermaid')
