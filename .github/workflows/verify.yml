@@ -88,6 +88,16 @@ jobs:
         working-directory: .
         env:
           TMPDIR: ${{ runner.temp }}
+      - run: python scripts/smoke_model_version_compare.py --screenshots-dir "${TMPDIR}/model-version-compare-screenshots"
+        working-directory: .
+        env:
+          TMPDIR: ${{ runner.temp }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: model-version-compare-screenshots
+          path: ${{ runner.temp }}/model-version-compare-screenshots/
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: always()
         with:

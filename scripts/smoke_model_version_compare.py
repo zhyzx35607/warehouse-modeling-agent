@@ -2,6 +2,7 @@
 """Exercise model-version comparison through the real Studio browser UI."""
 from __future__ import annotations
 
+import argparse
 from copy import deepcopy
 import json
 import os
@@ -48,11 +49,19 @@ def request_json(url: str, payload: dict | None = None) -> dict:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--screenshots-dir", type=Path, help="保留浏览器验收截图的目录")
+    arguments = parser.parse_args()
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
 
-    screenshots = Path(tempfile.mkdtemp(prefix="model-version-compare-browser-"))
+    screenshots = (
+        arguments.screenshots_dir.resolve()
+        if arguments.screenshots_dir else
+        Path(tempfile.mkdtemp(prefix="model-version-compare-browser-"))
+    )
+    screenshots.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="model-version-compare-smoke-") as data_directory:
         environment = os.environ.copy()
         environment["WAREHOUSE_STUDIO_DATA"] = str(Path(data_directory) / "studio-data")
@@ -92,6 +101,12 @@ def main() -> int:
                 "ods_records",
                 "dim_records",
             ]
+            original_blueprint["relationships"] = [{
+                "source_table": "ods_records",
+                "source_columns": ["id"],
+                "target_table": "dim_records",
+                "target_columns": ["id"],
+            }]
 
             first = request_json(
                 f"{base_url}/api/demo/v2/compile",
@@ -103,6 +118,7 @@ def main() -> int:
                 table for table in changed_blueprint["tables"]
                 if table["name"] != "dim_records"
             ]
+            changed_blueprint["relationships"] = []
             ods_table = next(
                 table for table in changed_blueprint["tables"]
                 if table["name"] == "ods_records"
@@ -112,6 +128,10 @@ def main() -> int:
                 if column["name"] == "amount"
             )
             amount_column["type"] = "text"
+            ods_table["columns"] = [
+                column for column in ods_table["columns"]
+                if column["name"] != "category"
+            ]
             audit_table = deepcopy(ods_table)
             audit_table["name"] = "dim_records_audit"
             audit_table["layer"] = "DIM"
@@ -142,7 +162,8 @@ def main() -> int:
             version_ids = [first["id"], second["id"], third["id"]]
             assert len(set(version_ids)) == 3, version_ids
             assert first["table_count"] == 2 and second["table_count"] == 2
-            assert second["field_count"] == 6 and third["field_count"] == 6
+            assert first["field_count"] == 6
+            assert second["field_count"] == 4 and third["field_count"] == 4
 
             browser = subprocess.run(
                 [
@@ -168,6 +189,7 @@ def main() -> int:
 
             for screenshot_name in (
                 "forward",
+                "located-removed-relationship",
                 "reverse",
                 "sorted-only",
             ):
@@ -179,11 +201,12 @@ def main() -> int:
                 browser.stdout,
                 re.MULTILINE,
             )
-            assert len(screenshot_paths) == 3, browser.stdout
+            assert len(screenshot_paths) == 4, browser.stdout
             print(f"MODEL_VERSION_COMPARE_VERSIONS={','.join(version_ids)}")
             print(f"MODEL_VERSION_COMPARE_SCREENSHOT_DIR={screenshots}")
             print(
-                "浏览器实跑通过：正向、反向模型版本比较和仅调整排序的零差异比较均符合预期。"
+                "浏览器实跑通过：差异项定位、删除项完整旧版定义、JSON 下载、"
+                "正反向比较和仅调整排序的零差异比较均符合预期。"
             )
             return 0
         finally:

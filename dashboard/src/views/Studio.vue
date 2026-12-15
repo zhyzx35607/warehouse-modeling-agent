@@ -121,11 +121,23 @@
           <div><strong>{{ modelDiffSummary.modified ?? 0 }}</strong><span>修改</span></div>
           <div><strong>{{ modelDiffSummary.total ?? 0 }}</strong><span>差异项</span></div>
         </div>
+        <nav v-if="modelDiffSummary.total" class="diff-index" aria-label="差异项定位">
+          <template v-for="section in modelDiffSections" :key="section.key">
+            <div v-if="section.items.length">
+              <h3>{{ section.label }}</h3>
+              <ul>
+                <li v-for="(item, index) in section.items" :key="diffItemKey(section.key, item)">
+                  <a :href="'#' + diffItemId(section.key, index)" @click.prevent="locateDiffItem(section.key, index)">{{ changeLabel(item.change) }} · {{ diffIdentity(item) }}</a>
+                </li>
+              </ul>
+            </div>
+          </template>
+        </nav>
         <div class="diff-groups">
           <article v-for="section in modelDiffSections" :key="section.key" class="diff-group">
             <h3>{{ section.label }} <small>({{ section.items.length }})</small></h3>
             <p v-if="!section.items.length" class="note">没有差异。</p>
-            <div v-for="item in section.items" :key="diffItemKey(section.key, item)" class="diff-item">
+            <div v-for="(item, index) in section.items" :id="diffItemId(section.key, index)" :key="diffItemKey(section.key, item)" class="diff-item" tabindex="-1" role="group" :aria-label="changeLabel(item.change) + ' · ' + diffIdentity(item)">
               <div class="diff-item-heading">
                 <span class="change-badge" :class="'change-' + item.change">{{ changeLabel(item.change) }}</span>
                 <strong>{{ diffIdentity(item) }}</strong>
@@ -133,7 +145,7 @@
               <p v-if="item.changed_properties?.length" class="note">变更字段：{{ item.changed_properties.join('、') }}</p>
               <div class="diff-values">
                 <div v-if="item.change !== 'added'">
-                  <span class="diff-value-label">变更前</span>
+                  <span class="diff-value-label">{{ item.change === 'removed' ? '旧版定义' : '变更前' }}</span>
                   <pre>{{ formatDiffValue(item.before) }}</pre>
                 </div>
                 <div v-if="item.change !== 'removed'">
@@ -299,7 +311,7 @@ function formatDiffValue(value) {
 }
 
 function diffIdentity(item) {
-  const identity = item?.identity
+  const identity = item?.identity ?? item
   if (typeof identity === 'string') return identity
   if (identity && typeof identity === 'object') {
     if (identity.table && identity.name) return `${identity.table}.${identity.name}`
@@ -321,6 +333,17 @@ function diffIdentity(item) {
 
 function diffItemKey(section, item) {
   return `${section}:${item.change}:${diffIdentity(item)}`
+}
+
+function diffItemId(section, index) {
+  return `model-diff-${section}-${index}`
+}
+
+function locateDiffItem(section, index) {
+  const target = document.getElementById(diffItemId(section, index))
+  if (!target) return
+  target.focus({preventScroll: true})
+  target.scrollIntoView({block: 'center'})
 }
 
 function upsertModelVersion(version) {
@@ -623,7 +646,12 @@ fieldset { padding: 12px; border: 1px solid #8596a0; border-radius: 8px; display
 .diff-group { min-width: 0; }
 .diff-group h3 { margin-top: 0; }
 .diff-group h3 small { font-size: 12px; font-weight: normal; color: var(--color-text-secondary, #546374); }
+.diff-index { padding: 12px; margin: 16px 0; border: 1px solid #8596a0; border-radius: 8px; }
+.diff-index h3 { margin: 8px 0; font-size: 14px; }
+.diff-index ul { display: flex; flex-wrap: wrap; gap: 8px 20px; padding-left: 20px; }
+.diff-index a { overflow-wrap: anywhere; }
 .diff-item { padding: 12px; margin: 10px 0; border: 1px solid #8596a0; border-radius: 8px; }
+.diff-item:focus { outline: 3px solid var(--color-accent, #136f63); outline-offset: 3px; }
 .diff-item-heading { display: flex; align-items: start; gap: 8px; overflow-wrap: anywhere; }
 .change-badge { flex: none; padding: 2px 6px; border-radius: 5px; font-size: 12px; color: white; background: #546374; }
 .change-added { background: #26734d; }
@@ -631,6 +659,7 @@ fieldset { padding: 12px; border: 1px solid #8596a0; border-radius: 8px; display
 .change-modified { background: #946e1f; }
 .diff-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
 .diff-values > div { min-width: 0; }
+.diff-values > div:only-child { grid-column: 1 / -1; }
 .diff-values pre { margin-top: 4px; max-height: 180px; padding: 8px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 680px) {
   .studio { padding: 0 12px 40px; }
