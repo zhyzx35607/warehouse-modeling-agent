@@ -24,6 +24,73 @@ def impact(graph, field, direction='downstream'):
     return result
 
 
+def trace_impact(graph, field):
+    """Return reachable output-field references, shortest paths and cycle edges.
+
+    The graph uses edge dictionaries with ``source``, ``target`` and optional
+    ``formula`` values, as produced by :func:`edges` and ``blueprint_lineage``.
+    References are deduplicated by target field. Sorted adjacency and
+    breadth-first traversal make their shortest paths deterministic.
+    """
+    adjacency = defaultdict(list)
+    for edge in graph:
+        adjacency[edge['source']].append(edge)
+    for outgoing in adjacency.values():
+        outgoing.sort(key=lambda edge: (edge['target'], edge.get('formula') or ''))
+
+    paths = {field: (field,)}
+    formulas = {}
+    queue = deque([field])
+    while queue:
+        source = queue.popleft()
+        for edge in adjacency[source]:
+            target = edge['target']
+            if target in paths:
+                continue
+            paths[target] = paths[source] + (target,)
+            formulas[target] = edge.get('formula')
+            queue.append(target)
+
+    cycle_edges = set()
+    state = {field: 1}
+    stack = [(field, 0)]
+    while stack:
+        source, edge_index = stack[-1]
+        outgoing = adjacency[source]
+        if edge_index == len(outgoing):
+            state[source] = 2
+            stack.pop()
+            continue
+        stack[-1] = (source, edge_index + 1)
+        target = outgoing[edge_index]['target']
+        if state.get(target) == 1:
+            cycle_edges.add((source, target))
+        elif state.get(target, 0) == 0:
+            state[target] = 1
+            stack.append((target, 0))
+
+    references = []
+    for location in sorted(paths):
+        if location == field:
+            continue
+        model, separator, name = location.rpartition('.')
+        references.append({
+            'model': model if separator else '',
+            'field': name if separator else location,
+            'location': location,
+            'formula': formulas.get(location),
+            'path': list(paths[location]),
+        })
+    return {
+        'references': references,
+        'cycle': bool(cycle_edges),
+        'cycle_edges': [
+            {'source': source, 'target': target}
+            for source, target in sorted(cycle_edges)
+        ],
+    }
+
+
 def ecommerce_lineage():
     from .sources import COLUMNS
 

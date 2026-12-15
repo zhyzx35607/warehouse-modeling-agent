@@ -202,6 +202,74 @@
         <p>下游 {{ trace.downstream.length }} 个字段：{{ trace.downstream.join('、') || '无' }}</p>
         <ul><li v-for="(edge, i) in trace.edges" :key="i"><code>{{ edge.source }}</code> → <code>{{ edge.target }}</code><template v-if="edge.formula"> · <code>{{ edge.formula }}</code></template></li></ul>
       </div>
+      <form class="column-impact-query" @submit.prevent="loadColumnImpact">
+        <h3>查询已保存版本的字段变更影响</h3>
+        <div class="controls">
+          <label>模型版本
+            <select v-model="columnImpactVersionId" :disabled="modelVersionsLoading || !modelVersions.length || columnImpactLoading">
+              <option value="">请选择版本</option>
+              <option v-for="version in modelVersions" :key="'impact-' + version.id" :value="version.id">{{ versionLabel(version) }}</option>
+            </select>
+          </label>
+          <label>模型表
+            <select v-model="columnImpactTable" :disabled="columnImpactBlueprintLoading || !columnImpactTables.length || columnImpactLoading">
+              <option value="">请选择模型表</option>
+              <option v-for="table in columnImpactTables" :key="table.name" :value="table.name">{{ table.name }}</option>
+            </select>
+          </label>
+          <label>字段
+            <select v-model="columnImpactField" :disabled="columnImpactBlueprintLoading || !columnImpactFields.length || columnImpactLoading">
+              <option value="">请选择字段</option>
+              <option v-for="field in columnImpactFields" :key="field" :value="field">{{ field }}</option>
+            </select>
+          </label>
+          <label>变更类型
+            <select v-model="columnImpactChange" :disabled="columnImpactLoading">
+              <option value="removed">删除字段</option>
+              <option value="renamed">重命名字段</option>
+              <option value="type_incompatible">修改字段类型</option>
+            </select>
+          </label>
+          <label v-if="columnImpactChange === 'renamed'">新字段名
+            <input v-model.trim="columnImpactNewName" required :disabled="columnImpactLoading" autocomplete="off">
+          </label>
+          <label v-if="columnImpactChange === 'type_incompatible'">新字段类型
+            <input v-model.trim="columnImpactNewType" required :disabled="columnImpactLoading" placeholder="例如 VARCHAR" autocomplete="off">
+          </label>
+          <button type="submit" :disabled="columnImpactLoading || columnImpactBlueprintLoading || !columnImpactCanRun">
+            {{ columnImpactLoading ? '正在分析…' : '查询变更影响' }}
+          </button>
+        </div>
+        <p v-if="columnImpactBlueprintLoading" class="note" role="status">正在读取所选版本的模型字段…</p>
+        <p v-if="columnImpactBlueprintError" class="error" role="alert">{{ columnImpactBlueprintError }}</p>
+        <p v-if="columnImpactError" class="error" role="alert">{{ columnImpactError }}</p>
+      </form>
+      <div v-if="columnImpactResult" class="impact column-impact-result" aria-live="polite">
+        <h3>{{ columnImpactStatusLabel(columnImpactResult.status) }}</h3>
+        <p v-if="columnImpactSourceLabel">变更字段：<code>{{ columnImpactSourceLabel }}</code></p>
+        <p v-if="columnImpactResult.change">变更类型：{{ columnImpactChangeLabel(columnImpactResult.change) }}</p>
+        <template v-if="columnImpactGroups.length">
+          <p>涉及 {{ columnImpactGroups.length }} 个模型、{{ columnImpactResult.impacted_assets?.length || 0 }} 条字段引用：</p>
+          <section v-for="group in columnImpactGroups" :key="group.model" class="impact-model-group">
+            <h4>{{ group.model }} <small>（{{ group.items.length }}）</small></h4>
+            <ul>
+              <li v-for="(item, index) in group.items" :key="`${item.field || item.location || 'field'}-${index}`">
+                <strong>{{ item.field || item.location || '未知字段' }}</strong>
+                <span v-if="item.location && item.location !== item.field"> · 位置 <code>{{ item.location }}</code></span>
+                <span v-if="item.formula"> · 公式 <code>{{ item.formula }}</code></span>
+                <span v-if="item.path?.length"> · 路径 <code>{{ item.path.join(' → ') }}</code></span>
+              </li>
+            </ul>
+          </section>
+        </template>
+        <p v-else-if="columnImpactResult.status === 'no_impact'">没有找到引用此字段的下游模型字段。</p>
+        <p v-else-if="columnImpactResult.status === 'missing_field'">所选版本中找不到该字段，请重新选择模型表和字段。</p>
+        <p v-else-if="columnImpactResult.status === 'cycle'">分析发现循环依赖；遍历已跳过重复字段以避免重复结果。</p>
+        <div v-if="columnImpactCycleEdges.length" class="impact-cycle">
+          <h4>循环依赖边</h4>
+          <ul><li v-for="(edge, index) in columnImpactCycleEdges" :key="index"><code>{{ edge.source || edge[0] }}</code> → <code>{{ edge.target || edge[1] }}</code><template v-if="edge.formula"> · <code>{{ edge.formula }}</code></template></li></ul>
+        </div>
+      </div>
     </section>
 
     <section class="panel" aria-labelledby="scd-title">
@@ -271,6 +339,18 @@ const lineageError = ref('')
 const modelVersions = ref([])
 const modelVersionsLoading = ref(false)
 const modelVersionsError = ref('')
+const columnImpactVersionId = ref('')
+const columnImpactBlueprint = ref(null)
+const columnImpactBlueprintLoading = ref(false)
+const columnImpactBlueprintError = ref('')
+const columnImpactTable = ref('')
+const columnImpactField = ref('')
+const columnImpactChange = ref('removed')
+const columnImpactNewName = ref('')
+const columnImpactNewType = ref('')
+const columnImpactLoading = ref(false)
+const columnImpactError = ref('')
+const columnImpactResult = ref(null)
 const modelDiffLeftId = ref('')
 const modelDiffRightId = ref('')
 const modelDiffResult = ref(null)
@@ -281,6 +361,8 @@ let exampleVersion = 0
 let handoffVersion = 0
 let modelVersionsRequest = 0
 let modelDiffRequest = 0
+let columnImpactBlueprintRequest = 0
+let columnImpactRequest = 0
 let previewRequest = 0
 
 const erLayers = ['维度', '事实', '未分类']
@@ -314,6 +396,39 @@ const previewModels = computed(() => {
 const lineageEdges = computed(() => exampleLineage.value || compiled.value?.lineage || [])
 const lineageNodes = computed(() => makeLineageNodes(lineageEdges.value, exampleLineage.value ? [] : compiledModel.value?.tables))
 const trace = computed(() => traceField(lineageEdges.value, selectedField.value))
+const columnImpactTables = computed(() => Array.isArray(columnImpactBlueprint.value?.tables)
+  ? columnImpactBlueprint.value.tables.filter(table => table && typeof table.name === 'string') : [])
+const columnImpactFields = computed(() => {
+  const table = columnImpactTables.value.find(item => item.name === columnImpactTable.value)
+  if (!Array.isArray(table?.columns)) return []
+  return table.columns.map(column => typeof column === 'string' ? column : column?.name)
+    .filter(field => typeof field === 'string' && field)
+})
+const columnImpactCanRun = computed(() => hasModelVersion(columnImpactVersionId.value)
+  && !!columnImpactTable.value && !!columnImpactField.value
+  && (columnImpactChange.value !== 'renamed' || !!columnImpactNewName.value)
+  && (columnImpactChange.value !== 'type_incompatible' || !!columnImpactNewType.value))
+const columnImpactSourceLabel = computed(() => {
+  const source = columnImpactResult.value?.source_field
+  if (typeof source === 'string') return source
+  if (!source || typeof source !== 'object') return ''
+  return source.id || [source.table, source.field].filter(Boolean).join('.')
+})
+const columnImpactGroups = computed(() => {
+  const grouped = new Map()
+  const assets = Array.isArray(columnImpactResult.value?.impacted_assets) ? columnImpactResult.value.impacted_assets : []
+  for (const asset of assets) {
+    if (!asset || typeof asset !== 'object') continue
+    const location = typeof asset.location === 'string' ? asset.location : ''
+    const fallbackModel = location.includes('.') ? location.slice(0, location.lastIndexOf('.')) : ''
+    const model = asset.model || fallbackModel || '其他模型'
+    if (!grouped.has(model)) grouped.set(model, [])
+    grouped.get(model).push(asset)
+  }
+  return [...grouped].sort(([left], [right]) => left.localeCompare(right)).map(([model, items]) => ({model, items}))
+})
+const columnImpactCycleEdges = computed(() => Array.isArray(columnImpactResult.value?.cycle_edges)
+  ? columnImpactResult.value.cycle_edges : [])
 const dialect = ref('sqlite')
 const compareDialect = ref('doris')
 const percent = number => Number.isFinite(number) ? (100 * number).toFixed(1) + '%' : '—'
@@ -432,6 +547,91 @@ async function loadModelVersions() {
     if (request === modelVersionsRequest) modelVersionsError.value = exc.message
   } finally {
     if (request === modelVersionsRequest) modelVersionsLoading.value = false
+  }
+}
+
+function clearColumnImpactResult() {
+  columnImpactRequest++
+  columnImpactResult.value = null
+  columnImpactError.value = ''
+  columnImpactLoading.value = false
+}
+
+watch(columnImpactVersionId, async versionId => {
+  const request = ++columnImpactBlueprintRequest
+  clearColumnImpactResult()
+  columnImpactBlueprint.value = null
+  columnImpactTable.value = ''
+  columnImpactField.value = ''
+  columnImpactBlueprintError.value = ''
+  if (!hasModelVersion(versionId)) {
+    columnImpactBlueprintLoading.value = false
+    return
+  }
+  columnImpactBlueprintLoading.value = true
+  try {
+    const detail = await responseValue(await fetch(`/api/demo/v2/model-versions/${encodeURIComponent(versionId)}`), '读取模型版本失败')
+    if (request !== columnImpactBlueprintRequest) return
+    const blueprint = detail.blueprint || detail.version?.blueprint
+    if (!blueprint || !Array.isArray(blueprint.tables)) throw new Error('模型版本没有可用的字段蓝图。')
+    columnImpactBlueprint.value = blueprint
+    columnImpactTable.value = blueprint.tables.find(table => typeof table?.name === 'string')?.name || ''
+    const firstTable = blueprint.tables.find(table => table?.name === columnImpactTable.value)
+    const firstColumn = Array.isArray(firstTable?.columns) ? firstTable.columns[0] : null
+    columnImpactField.value = typeof firstColumn === 'string' ? firstColumn : firstColumn?.name || ''
+  } catch (exception) {
+    if (request === columnImpactBlueprintRequest) columnImpactBlueprintError.value = exception.message || '读取模型版本失败。'
+  } finally {
+    if (request === columnImpactBlueprintRequest) columnImpactBlueprintLoading.value = false
+  }
+}, {flush: 'sync'})
+
+watch(columnImpactTable, tableName => {
+  const table = columnImpactTables.value.find(item => item.name === tableName)
+  const columns = Array.isArray(table?.columns) ? table.columns : []
+  const fields = columns.map(column => typeof column === 'string' ? column : column?.name)
+    .filter(field => typeof field === 'string' && field)
+  if (!fields.includes(columnImpactField.value)) columnImpactField.value = fields[0] || ''
+})
+
+watch([columnImpactVersionId, columnImpactTable, columnImpactField, columnImpactChange, columnImpactNewName, columnImpactNewType], clearColumnImpactResult)
+
+function columnImpactStatusLabel(status) {
+  return ({
+    missing_field: '找不到字段',
+    no_impact: '没有下游影响',
+    impacts: '发现下游影响',
+    cycle: '发现循环依赖',
+  })[status] || '字段影响分析结果'
+}
+
+function columnImpactChangeLabel(change) {
+  return ({removed: '删除字段', renamed: '重命名字段', type_incompatible: '修改字段类型'})[change] || change || '未知变更'
+}
+
+async function loadColumnImpact() {
+  if (!columnImpactCanRun.value || columnImpactLoading.value) return
+  const request = ++columnImpactRequest
+  columnImpactLoading.value = true
+  columnImpactError.value = ''
+  columnImpactResult.value = null
+  const body = {
+    version_id: columnImpactVersionId.value,
+    table: columnImpactTable.value,
+    field: columnImpactField.value,
+    change: columnImpactChange.value,
+  }
+  if (columnImpactChange.value === 'renamed') body.new_name = columnImpactNewName.value
+  if (columnImpactChange.value === 'type_incompatible') body.new_type = columnImpactNewType.value
+  try {
+    const result = await responseValue(await fetch('/api/demo/v2/column-impact', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
+    }), '查询字段变更影响失败')
+    if (request === columnImpactRequest) columnImpactResult.value = result
+  } catch (exception) {
+    if (request === columnImpactRequest) columnImpactError.value = exception.message || '查询字段变更影响失败。'
+  } finally {
+    if (request === columnImpactRequest) columnImpactLoading.value = false
   }
 }
 
@@ -728,6 +928,12 @@ button.subtle { border-color: #8596a0; background: transparent; color: var(--col
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid #8596a0; white-space: nowrap; }
 .relationships, .impact ul { padding-left: 22px; }
+.column-impact-query { padding: 14px; margin: 20px 0; border: 1px solid #8596a0; border-radius: 10px; }
+.column-impact-query h3 { margin-top: 0; }
+.column-impact-result > h3 { margin-top: 0; }
+.impact-model-group { padding: 8px 12px; margin: 12px 0; border-left: 3px solid var(--color-accent, #087f8c); background: var(--color-bg-elevated, #f7fafb); }
+.impact-model-group h4, .impact-cycle h4 { margin: 4px 0; }
+.impact-model-group h4 small { font-size: 12px; font-weight: normal; color: var(--color-text-secondary, #546374); }
 .model-preview { padding: 16px; margin: 18px 0; border: 1px solid #8596a0; border-radius: 10px; }
 .model-preview h3 { margin-top: 0; }
 li { padding: 4px 0; overflow-wrap: anywhere; }

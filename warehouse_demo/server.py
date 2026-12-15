@@ -15,7 +15,7 @@ from .pipeline import run
 from . import history, studio
 from . import join_workbench
 from . import pivot_explorer
-from .column_lineage import ecommerce_lineage
+from .column_lineage import ecommerce_lineage, trace_impact
 from .sources import COLUMNS, MAX_SOURCE_BYTES, parse_sources
 from .serialization import browser_safe
 from warehouse_modeling_agent.revenue_drivers import analyze_csv, export_csv, export_html, preview_csv
@@ -382,6 +382,7 @@ class Handler(SimpleHTTPRequestHandler):
                 '/api/demo/v2/scd2', '/api/demo/v2/sql-lineage',
                 '/api/demo/v2/model-lineage-export',
             }
+            column_impact_request = path == '/api/demo/v2/column-impact'
             model_diff_request = path == '/api/demo/v2/model-diff'
             join_workbench_request = path.startswith('/api/demo/join/')
             data_dictionary_request = path.startswith('/api/demo/data-dictionary/')
@@ -398,6 +399,7 @@ class Handler(SimpleHTTPRequestHandler):
             maximum = (
                 studio.MAX_REQUEST
                 if version_two or model_diff_request or inventory_analysis or customer_segments or conversion_funnels or cohort_analysis or retention_analysis or revenue_analysis
+                else 65536 if column_impact_request
                 else MAX_SOURCE_BYTES * 2 + 65536 if path == '/api/demo/join/datasets'
                 else 65536 if join_workbench_request or pivot_explorer_request or group_summary_request or data_dictionary_request
                 else DBT_SCAFFOLD_MAX_REQUEST_BYTES if dbt_scaffold_request
@@ -426,6 +428,77 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(_model_diff_response(
                     studio.data_directory(ROOT), payload['left_id'], payload['right_id']
                 ))
+            if column_impact_request:
+                change = payload.get('change')
+                if change not in {'removed', 'renamed', 'type_incompatible'}:
+                    raise ValueError('change must be removed, renamed or type_incompatible')
+                expected = {'version_id', 'table', 'field', 'change'}
+                if change == 'renamed':
+                    expected.add('new_name')
+                elif change == 'type_incompatible':
+                    expected.add('new_type')
+                if set(payload) != expected:
+                    missing = expected - set(payload)
+                    if missing:
+                        raise ValueError(f"Provide {', '.join(sorted(missing))} for this column change")
+                    raise ValueError('Provide the fields required for this column change')
+                if not isinstance(payload['version_id'], str) or not re.fullmatch(
+                    r'[0-9a-f]{32}', payload['version_id']
+                ):
+                    raise ValueError('Invalid model version ID')
+                if any(
+                    not isinstance(payload[key], str)
+                    or not payload[key].strip()
+                    or len(payload[key]) > 255
+                    for key in ('table', 'field')
+                ):
+                    raise ValueError('table and field must be non-empty text of at most 255 characters')
+                if change == 'renamed' and (
+                    not isinstance(payload['new_name'], str)
+                    or not payload['new_name'].strip()
+                    or len(payload['new_name']) > 255
+                ):
+                    raise ValueError('new_name must be non-empty text of at most 255 characters')
+                if change == 'type_incompatible' and (
+                    not isinstance(payload['new_type'], str)
+                    or not payload['new_type'].strip()
+                    or len(payload['new_type']) > 255
+                ):
+                    raise ValueError('new_type must be non-empty text of at most 255 characters')
+
+                data_directory = studio.data_directory(ROOT)
+                _, blueprint = studio.get_model_version(data_directory, payload['version_id'])
+                source_field = f"{payload['table']}.{payload['field']}"
+                tables = blueprint.get('tables', []) if isinstance(blueprint, dict) else []
+                field_exists = any(
+                    table.get('name') == payload['table']
+                    and any(
+                        isinstance(column, dict) and column.get('name') == payload['field']
+                        for column in table.get('columns', [])
+                    )
+                    for table in tables
+                    if isinstance(table, dict) and isinstance(table.get('columns', []), list)
+                )
+                response = {
+                    'status': 'missing_field',
+                    'source_field': source_field,
+                    'change': change,
+                    'impacted_assets': [],
+                    'cycle_edges': [],
+                }
+                if not field_exists:
+                    return self.send_json(response)
+
+                trace = trace_impact(studio.blueprint_lineage(blueprint), source_field)
+                response.update({
+                    'status': (
+                        'cycle' if trace['cycle'] else
+                        'impacts' if trace['references'] else 'no_impact'
+                    ),
+                    'impacted_assets': trace['references'],
+                    'cycle_edges': trace['cycle_edges'],
+                })
+                return self.send_json(response)
             if dbt_scaffold_request:
                 from warehouse_modeling_agent.column_dictionary import build_dictionary
                 from warehouse_modeling_agent.dbt_scaffold import generate_dbt_scaffold
