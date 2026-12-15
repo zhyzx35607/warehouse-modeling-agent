@@ -1,0 +1,802 @@
+diff --git a/README.md b/README.md
+index d29fc71a3216c20c95c99fd1a7d021a086f55a2a..8f66bf47aceaaab144b6703ca2dbd597a1fb4f3c 100644
+--- a/README.md
++++ b/README.md
+@@ -11 +11 @@
+-本地数据实验室无需外部数据库或模型服务即可运行。以下步骤会启动看板，并用两份临时 CSV 完成关联结果汇总。需要 Python 3.11+ 和 Node.js 20+；请在仓库根目录执行命令。
++本地数据实验室使用本机 SQLite 和默认配置。以下步骤会启动看板，并用两份临时 CSV 完成关联结果汇总。全新环境请先安装 Python 3.12（含 `venv`）、Node.js 22 和 npm，与 CI 使用的版本一致。项目支持 Python 3.11 及以上。请在可联网的 Linux 或 macOS 上进入仓库根目录，在 Bash 中执行以下命令。
+@@ -17,6 +17,12 @@ export TMPDIR="${TMPDIR:-/tmp}"
+-python3 -m venv "$TMPDIR/venv"
+-. "$TMPDIR/venv/bin/activate"
+-python -m pip install -e vendor/cli-anything-dolphinscheduler
+-python -m pip install -e '.[live,dev]'
+-npm --prefix dashboard ci
+-NODE_OPTIONS=--max-old-space-size=1024 npm --prefix dashboard run build
++mkdir -p "$TMPDIR"
++export UV_CACHE_DIR="$TMPDIR/warehouse-uv-cache"
++export PIP_CACHE_DIR="$TMPDIR/warehouse-pip-cache"
++export npm_config_cache="$TMPDIR/warehouse-npm-cache"
++python3.12 --version
++node --version
++npm --version
++python3.12 -m venv "$TMPDIR/warehouse-venv"
++. "$TMPDIR/warehouse-venv/bin/activate"
++python -m pip install -e '.[dev]'
++npm --prefix dashboard ci --ignore-scripts --include=optional
++NODE_OPTIONS=--max-old-space-size=2048 npm --prefix dashboard run build
+@@ -39 +45 @@ CSV
+-安装和构建完成后，在当前终端启动看板：
++虚拟环境和 pip、npm 缓存位于 `TMPDIR`。使用 uv 安装时会沿用 `UV_CACHE_DIR`。本地看板及模型关系导出的定向验证使用 `.[dev]`，与 CI 的看板任务一致。运行 Live 工作流或完整 Python 测试套件时，在已激活的虚拟环境中按 CI 的顺序安装仓库自带的调度器包和 `.[live,dev]`。
+@@ -42 +48,2 @@ CSV
+-python3 -m warehouse_demo --serve
++python -m pip install -e vendor/cli-anything-dolphinscheduler
++python -m pip install -e '.[live,dev]'
+@@ -45 +52,7 @@ python3 -m warehouse_demo --serve
+-服务默认监听 `127.0.0.1:8000`；完成下面步骤前，请保持该终端运行。
++安装和构建完成后，在当前终端启动看板。
++
++```bash
++python -m warehouse_demo --serve
++```
++
++服务默认监听 `127.0.0.1:8000`；完成下面步骤前，请保持该终端运行。重新打开终端时，需要激活同一虚拟环境；若自定义了 `TMPDIR`，也要使用相同目录。
+@@ -71 +84 @@ WAREHOUSE_STUDIO_DATA="$TMPDIR/warehouse-metric-data" python3 -m warehouse_demo
+-### 两个入口怎么选
++### 本地入口怎么选
+@@ -72,0 +86 @@ WAREHOUSE_STUDIO_DATA="$TMPDIR/warehouse-metric-data" python3 -m warehouse_demo
++- `/studio`（<http://127.0.0.1:8000/studio>）：导入并探查 CSV、审核蓝图、编译执行 SQLite、比较模型版本与导出模型关系，操作见[导出模型血缘](#导出模型血缘)。
+@@ -98,0 +113 @@ python3 scripts/smoke_query_presets.py
++| 模型关系 Mermaid 导出 | 从已编译蓝图预览、复制与下载表级关系图；节点显示表名及已声明字段名，区分来源读取与显式关联键，无关系时仍保留表节点 |
+@@ -253,3 +268,89 @@ curl -o model-diff.json \
+-1. 按快速开始的步骤构建看板，从仓库根目录运行 `python3 -m warehouse_demo --serve`，然后[打开建模工作台](http://127.0.0.1:8000/studio)。
+-2. 选择 `examples/retail/` 中的 `customers.csv`、`products.csv` 和 `sales.csv`，点击“探查源数据”，再点击“编译并执行 SQLite”。“模型血缘导出”面板会自动预览本次编译的表级血缘。零售示例包含 11 个节点和 8 条来源依赖。
+-3. 展开“查看 Mermaid 源码”核对图的定义，点击“复制 Mermaid”复制源码，或点击“下载 .mmd”保存 `model-lineage.mmd`。在支持 Mermaid 的 Markdown 文档中，可将完整源码放入标记为 `mermaid` 的代码块来渲染。
++关系图根据**审核后的模型蓝图**生成。模型表节点逐行显示表名与蓝图已声明的字段名，源表引用节点显示表名。实线表示 `tables[].source` 到下游模型的读取依赖。虚线表示 `relationships` 中引用表到被引用表的关联键，可包含复合键。导出接口以只读方式生成关系图。
++
++通过以下看板或 API 步骤导出 Mermaid。字段字典 JSON、Markdown 和 SQLite 建表 SQL 由 `warehouse-model-export` 导出。Live 设计页面的“查看字段来源”展示 SQL 输出字段的来源。
++
++### 从页面导出
++
++1. 打开 `http://127.0.0.1:8000/studio`，选择 `examples/retail/` 下的 `customers.csv`、`products.csv`、`sales.csv`，点击“探查源数据”。
++2. 展开“编辑蓝图 JSON”，审核模型表、字段及来源。将下面的对象加入顶层 `relationships` 数组，以声明销售与商品的关联键。
++
++   ```json
++   {
++     "source_table": "dwd_sales",
++     "source_columns": ["product_id"],
++     "target_table": "dim_products",
++     "target_columns": ["product_id"]
++   }
++   ```
++
++3. 点击“编译并执行 SQLite”。“模型血缘导出”面板预览本次已编译蓝图的关系。
++4. 点击“复制 Mermaid”或“下载 .mmd”。下载文件名为 `model-lineage.mmd`，保存位置由浏览器的下载设置决定。展开“查看 Mermaid 源码”也可手动保存。
++
++### 用 API 保存到明确路径
++
++保持服务运行，在另一终端进入仓库根目录并执行以下命令。命令用实际 CSV 探查并编译模型，再导出该蓝图。服务使用其他端口时，在此终端设置 `WAREHOUSE_BASE_URL`。
++
++```bash
++python3.12 - <<'PY'
++import json
++import os
++from pathlib import Path
++from urllib.request import Request, urlopen
++
++base_url = os.environ.get("WAREHOUSE_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
++
++def post(action, payload):
++    request = Request(
++        f"{base_url}/api/demo/v2/{action}",
++        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
++        headers={"Content-Type": "application/json"},
++        method="POST",
++    )
++    with urlopen(request, timeout=60) as response:
++        return json.load(response)
++
++tables = {
++    name: Path(f"examples/retail/{name}.csv").read_text(encoding="utf-8")
++    for name in ("customers", "products", "sales")
++}
++blueprint = post("profile", {"tables": tables})["blueprint"]
++blueprint.setdefault("relationships", []).append({
++    "source_table": "dwd_sales",
++    "source_columns": ["product_id"],
++    "target_table": "dim_products",
++    "target_columns": ["product_id"],
++})
++compiled = post("compile", {"tables": tables, "blueprint": blueprint})
++result = post("model-lineage-export", {"blueprint": blueprint})
++
++output = Path("artifacts")
++output.mkdir(parents=True, exist_ok=True)
++(output / "model-lineage.mmd").write_text(result["mermaid"], encoding="utf-8")
++(output / "model-blueprint.json").write_text(
++    json.dumps(blueprint, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
++)
++with urlopen(base_url + compiled["download"], timeout=60) as response:
++    (output / "warehouse.sqlite").write_bytes(response.read())
++print("产物目录：", output.resolve())
++print(f"表节点：{result['table_count']}；关系：{result['relationship_count']}")
++PY
++```
++
++输出为仓库根目录下的 `artifacts/model-lineage.mmd`、`artifacts/model-blueprint.json` 和实际编译的 `artifacts/warehouse.sqlite`；同名文件会被覆盖。可将 `.mmd` 的内容放入支持 Mermaid 的 Markdown 代码块中渲染。
++
++此示例生成 11 个表节点（含 3 个源表）、8 条读取依赖和 1 条显式关联键关系。响应中的 `relationships` 列出这些边，`relationship_count` 为 `9`。`POST /api/demo/v2/model-lineage-export` 接收形如 `{"blueprint": ...}` 的请求体。
++
++### 没有关系时
++
++`relationships: []` 时，声明了 `source` 的模型表仍会生成读取依赖边。两类边均缺省时，`relationship_count` 为 `0`，已声明的表节点及字段仍可预览、复制和下载。
++
++保持本地服务运行，用 `curl` 向导出接口提交一个只声明表和字段的蓝图。
++
++```bash
++base_url="${WAREHOUSE_BASE_URL:-http://127.0.0.1:8000}"
++curl --fail --silent --show-error \
++  -H 'Content-Type: application/json' \
++  --data-binary @- "${base_url%/}/api/demo/v2/model-lineage-export" <<'JSON'
++{"blueprint":{"tables":[{"name":"isolated_sales","layer":"ADS","columns":[{"name":"product_id"},{"name":"quantity"}]}],"relationships":[]}}
++JSON
++```
+@@ -257 +358 @@ curl -o model-diff.json \
+-实线从 `tables[].source` 指定的来源表指向下游模型表。虚线从 `relationships` 中的引用表指向被引用表，并标注两端关联字段。例如，可在“编辑蓝图 JSON”中将以下对象加入顶层 `relationships` 数组，再点击“编译并执行 SQLite”，在图中查看 `dwd_sales` 到 `dim_products` 的商品关联。
++响应包含一张表、两个字段和零条边。
+@@ -261,4 +362,4 @@ curl -o model-diff.json \
+-  "source_table": "dwd_sales",
+-  "source_columns": ["product_id"],
+-  "target_table": "dim_products",
+-  "target_columns": ["product_id"]
++  "mermaid": "flowchart LR\n  n0[\"isolated_sales<br/>product_id<br/>quantity\"]\n",
++  "table_count": 1,
++  "relationship_count": 0,
++  "relationships": []
+@@ -268 +369,34 @@ curl -o model-diff.json \
+-当两类关系都为空时，面板会提示补充表来源或关联后重新编译。也可通过 `POST /api/demo/v2/model-lineage-export` 导出，将蓝图对象放入 JSON 请求体的 `blueprint` 字段。响应包括 `mermaid` 源码、`table_count`、`relationship_count` 和 `relationships`。
++以上蓝图用于验证导出接口和独立挂载的“模型血缘导出”面板，面板会提示“当前模型暂无关系”，并提供复制和下载。Studio 中先按页面步骤编译满足字段和来源约束的蓝图，再导出关系图。首次编译完成后，面板的导出按钮才可用。
++
++### 失败恢复
++
++| 现象 | 恢复方式 |
++|---|---|
++| 页面返回 503，提示构建看板 | 缺少 `dashboard/dist/index.html`。重新执行安装步骤中的 npm 安装和构建命令，再刷新页面。 |
++| npm 缺少平台相关的可选依赖 | 使用 `npm --prefix dashboard ci --ignore-scripts --include=optional` 按锁文件重新安装，再构建。 |
++| 端口占用或 API 连不上 | 使用 `python -m warehouse_demo --serve --port 8001`，浏览器改用 `http://127.0.0.1:8001`，API 命令前设置 `export WAREHOUSE_BASE_URL=http://127.0.0.1:8001`。 |
++| 编译报错或提示“下面显示上次编译的结果” | 修正蓝图 JSON 或点击“恢复推断蓝图”，再点击“编译并执行 SQLite”。 |
++| 导出接口返回 HTTP 400 | 检查各模型表名是否唯一、关系两端的表和字段是否已声明、两侧字段列表是否等长。修正蓝图后重新编译。 |
++| 请求失败或图形预览失败 | 请求失败可点“重新生成血缘”。Mermaid 渲染失败时可复制或下载源码。剪贴板失败时，展开“查看 Mermaid 源码”手动复制。 |
++
++需要隔离数据排查时，停止服务后用新目录启动。
++
++```bash
++export TMPDIR="${TMPDIR:-/tmp}"
++mkdir -p "$TMPDIR"
++recovery_data="$(mktemp -d "$TMPDIR/warehouse-recovery-data.XXXXXX")" &&
++WAREHOUSE_STUDIO_DATA="$recovery_data" python -m warehouse_demo --serve
++```
++
++### 定向验证与浏览器冒烟
++
++在仓库根目录用[快速开始](#快速开始)准备的虚拟环境运行模型关系的定向测试。
++
++```bash
++export TMPDIR="${TMPDIR:-/tmp}"
++mkdir -p "$TMPDIR"
++. "$TMPDIR/warehouse-venv/bin/activate"
++python -m pytest tests/test_model_lineage_export.py -q
++```
++
++浏览器冒烟使用快速开始构建的看板。已有与锁文件配套的 Playwright Chromium 时，沿用当前浏览器缓存位置和 `PLAYWRIGHT_BROWSERS_PATH` 设置，直接运行以下命令。
+@@ -270 +404,16 @@ curl -o model-diff.json \
+-构建看板后，从仓库根目录运行 `python scripts/smoke_model_lineage_export.py`。脚本复用本机已安装的 Playwright Chromium。若浏览器安装在自定义目录，运行时将 `PLAYWRIGHT_BROWSERS_PATH` 指向该目录。脚本使用临时数据启动本地看板，通过 HTTP 和浏览器验证 CSV 导入、编译、图形预览、复制和 `.mmd` 下载。
++```bash
++python scripts/smoke_model_lineage_export.py
++```
++
++全新环境缺少 Playwright Chromium 时，可按 CI 的命令首次安装。Linux 安装系统依赖可能需要管理员权限。后续运行沿用同一 `PLAYWRIGHT_BROWSERS_PATH`。
++
++```bash
++export TMPDIR="${TMPDIR:-/tmp}"
++mkdir -p "$TMPDIR"
++. "$TMPDIR/warehouse-venv/bin/activate"
++export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$TMPDIR/warehouse-playwright}"
++(cd dashboard && npx playwright install --with-deps chromium)
++python scripts/smoke_model_lineage_export.py
++```
++
++Linux 上若浏览器已缓存但启动时缺少系统库，可执行 `(cd dashboard && npx playwright install-deps chromium)` 后重试。冒烟脚本启动临时 HTTP 服务，用实际 CSV 验证编译、SVG 预览、复制、下载和无关系状态，并核对导出前后的模型版本与 SQLite 校验值。脚本结束时清理 `TMPDIR` 下为本次验证创建的临时目录。
+@@ -277 +426 @@ curl -o model-diff.json \
+-npm --prefix dashboard ci
++npm --prefix dashboard ci --ignore-scripts --include=optional
+@@ -316,16 +465 @@ python3 -m warehouse_demo --serve
+-首次运行时，在仓库根目录安装 Python 依赖并构建看板；需要 Python 3.11+ 和 Node.js 20+。虚拟环境和 Playwright 浏览器均放在临时目录中：
+-
+-```bash
+-export TMPDIR="${TMPDIR:-/tmp}"
+-export PLAYWRIGHT_BROWSERS_PATH="$TMPDIR/playwright"
+-python3 -m venv "$TMPDIR/venv"
+-. "$TMPDIR/venv/bin/activate"
+-python -m pip install -e '.[dev]'
+-npm --prefix dashboard ci
+-(
+-  cd dashboard
+-  npx playwright install chromium
+-)
+-NODE_OPTIONS=--max-old-space-size=1024 npm --prefix dashboard run build
+-python3 -m warehouse_demo --serve
+-```
++按[快速开始](#快速开始)安装依赖并启动看板。
+@@ -343 +477 @@ python3 -m warehouse_demo --serve
+-端到端冒烟会通过本地看板上传这份真实 CSV，在页面中生成上述柱状图和折线图、下载 PNG，并检查图片可打开且包含图表内容。需安装项目开发依赖、看板依赖及 Playwright Chromium，然后在仓库根目录运行：
++端到端冒烟会通过本地看板上传这份真实 CSV，在页面中生成上述柱状图和折线图、下载 PNG，并检查图片可打开且包含图表内容。按[定向验证与浏览器冒烟](#定向验证与浏览器冒烟)准备 Playwright Chromium，然后在仓库根目录运行以下命令。
+@@ -372 +506 @@ python3 -m warehouse_modeling_agent.group_summary --help
+-npm --prefix dashboard ci
++npm --prefix dashboard ci --ignore-scripts --include=optional
+@@ -389 +523 @@ pytest -q tests/test_group_summary.py tests/test_group_summary_http.py tests/tes
+-npm --prefix dashboard ci
++npm --prefix dashboard ci --ignore-scripts --include=optional
+@@ -526 +660 @@ python -S scripts/run_demo.py --orders 20
+-npm --prefix dashboard ci
++npm --prefix dashboard ci --ignore-scripts --include=optional
+@@ -555 +689 @@ cd dashboard
+-npm ci
++npm ci --ignore-scripts --include=optional
+@@ -619 +753 @@ cd dashboard
+-npm ci --ignore-scripts
++npm ci --ignore-scripts --include=optional
+@@ -629 +763 @@ python3 ../scripts/smoke-retention-cohorts.py
+-本地验证：815 项 Python、5 项 JavaScript 测试通过；离线演示 10 个模型、26 项质量检查通过；Vue 生产构建通过。范围、依赖版本与未验证项见 [验证记录](docs/verification.md)。[简历与面试演示](docs/resume.md) 包含项目描述、架构图与三分钟演示步骤。
++历史验证记录包含 815 项 Python、5 项 JavaScript 测试，以及离线演示的 10 个模型、26 项质量检查和 Vue 生产构建；这些数量不代表当前提交已验证。范围、依赖版本与未验证项见 [验证记录](docs/verification.md)。[简历与面试演示](docs/resume.md) 包含项目描述、架构图与三分钟演示步骤。
+diff --git a/dashboard/.test-vite-harness.mjs b/dashboard/.test-vite-harness.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..d720f12679629a5a0e3d94e8f7d5242e35756409
+--- /dev/null
++++ b/dashboard/.test-vite-harness.mjs
+@@ -0,0 +1,6 @@
++import { createServer } from 'vite'
++import { join } from 'node:path'
++const root='/data/factory-workspaces/auto-20261215-warehouse-current-ci-recovery'
++const harnessConfig={root:join(root,'dashboard'),logLevel:'error',cacheDir:'/tmp/test-vite-cache',plugins:[{name:'x',enforce:'pre',load(id){ console.log('LOAD',id); if(id!==join(root,'dashboard/src/main.js')) return; return `import {createApp, h} from 'vue'; import ModelLineagePanel from '/src/components/ModelLineagePanel.vue'; createApp({render: () => h(ModelLineagePanel,{blueprint:${JSON.stringify({tables:[{name:'isolated_sales',layer:'ADS',columns:[{name:'quantity'}]}],relationships:[]})}})}).mount('#app')` }}]}
++const s=await createServer({...harnessConfig,server:{host:'127.0.0.1',port:5174,proxy:{'/api':{target:'http://127.0.0.1:1'}}}}); await s.listen(); console.log('READY');
++setTimeout(()=>{},100000)
+diff --git a/dashboard/src/components/ModelLineagePanel.vue b/dashboard/src/components/ModelLineagePanel.vue
+index c16c27f89d5a9c66da48977ace6d9abaa7ea3f82..97d388febaac13c51cc80cb536bfa858949b6a09 100644
+--- a/dashboard/src/components/ModelLineagePanel.vue
++++ b/dashboard/src/components/ModelLineagePanel.vue
+@@ -4 +4 @@
+-    <p>预览已编译模型的表级血缘。实线表示读取来源，虚线表示关联键。</p>
++    <p>预览已编译模型的表级血缘与声明字段。实线表示读取来源，虚线表示关联键。</p>
+@@ -17 +17,2 @@
+-    <p v-else-if="result && !hasRelationships" class="note" data-testid="model-lineage-empty">当前模型暂无关系，无法生成血缘图。请在蓝图中补充表来源或 relationships 关系后重新编译。</p>
++    <p v-else-if="result && !hasTables" class="note" data-testid="model-lineage-empty">当前模型没有可导出的模型表，请在蓝图中补充模型表后重新编译。</p>
++    <p v-else-if="result && !hasRelationships" class="note" data-testid="model-lineage-empty">当前模型暂无关系，仍可查看、复制或下载孤立模型表。请在蓝图中补充表来源或 relationships 关系后重新编译。</p>
+@@ -20 +21 @@
+-      <div v-if="svg" class="lineage-preview" role="img" aria-label="已编译模型的表级血缘图" data-testid="model-lineage-preview" v-html="svg"></div>
++      <div v-if="svg" class="lineage-preview" role="img" aria-label="已编译模型的表级血缘与声明字段图" data-testid="model-lineage-preview" v-html="svg"></div>
+@@ -45,0 +47 @@ let requestVersion = 0
++const hasTables = computed(() => result.value?.table_count > 0)
+@@ -47 +49 @@ const hasRelationships = computed(() => result.value?.relationship_count > 0)
+-const canExport = computed(() => !requestLoading.value && hasRelationships.value && !!result.value?.mermaid)
++const canExport = computed(() => !requestLoading.value && hasTables.value && !!result.value?.mermaid)
+@@ -80 +82,3 @@ async function loadExport(blueprint) {
+-    if (version === requestVersion) requestError.value = exception.message || '生成模型血缘失败。'
++    if (version === requestVersion) {
++      requestError.value = `生成模型血缘失败：${exception.message || '服务器暂时不可用。'} 请点击“重新生成血缘”重试。`
++    }
+@@ -85 +89 @@ async function loadExport(blueprint) {
+-  if (version !== requestVersion || !hasRelationships.value) return
++  if (version !== requestVersion || !hasTables.value) return
+diff --git a/scripts/smoke_debug_temp.py b/scripts/smoke_debug_temp.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..c0d59c5f5827e6164e785c68ec4eb4134c531975
+--- /dev/null
++++ b/scripts/smoke_debug_temp.py
+@@ -0,0 +1,344 @@
++#!/usr/bin/env python3
++"""真实 HTTP 与 Chromium 验证模型 Mermaid 导出，所有临时数据均放入 TMPDIR。"""
++from __future__ import annotations
++
++from hashlib import sha256
++from http.server import ThreadingHTTPServer
++import json
++import os
++from pathlib import Path
++import re
++import subprocess
++import sys
++import tempfile
++import threading
++from urllib.request import Request, urlopen
++
++
++ROOT = Path(__file__).resolve().parents[1]
++EXPORT_PATH = "/api/demo/v2/model-lineage-export"
++SOURCE_EDGES = {
++    ("customers", "ods_customers"), ("ods_customers", "dim_customers"),
++    ("products", "ods_products"), ("ods_products", "dim_products"),
++    ("sales", "ods_sales"), ("ods_sales", "dwd_sales"),
++    ("dwd_sales", "dws_sales"), ("dws_sales", "ads_sales"),
++}
++FOREIGN_KEY = {
++    "source_table": "dwd_sales", "source_columns": ["product_id"],
++    "target_table": "dim_products", "target_columns": ["product_id"],
++}
++sys.path.insert(0, str(ROOT))
++sys.dont_write_bytecode = True
++
++BROWSER_SOURCE = r"""
++import assert from 'node:assert/strict'
++import { createHash } from 'node:crypto'
++import { readFile } from 'node:fs/promises'
++import { createRequire } from 'node:module'
++import { basename, join } from 'node:path'
++
++const [baseUrl, root, artifacts] = process.argv.slice(2)
++const require = createRequire(join(root, 'dashboard/package.json'))
++const { chromium } = require('playwright')
++const fixture = JSON.parse(await readFile(join(artifacts, 'fixture.json'), 'utf8'))
++const browser = await chromium.launch({headless: true, downloadsPath: artifacts})
++try {
++  const context = await browser.newContext({
++    baseURL: baseUrl, acceptDownloads: true,
++    permissions: ['clipboard-read', 'clipboard-write'],
++  })
++  const page = await context.newPage()
++  const pageErrors = [], consoleErrors = [], serverErrors = [], exportRequests = []
++  page.on('pageerror', error => pageErrors.push(error.message))
++  page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()) })
++  page.on('response', response => {
++    if (response.status() >= 500) serverErrors.push(`${response.status()} ${response.url()}`)
++  })
++  page.on('request', request => {
++    if (new URL(request.url()).pathname === fixture.export_path) exportRequests.push(request.postDataJSON())
++  })
++  const snapshot = async compiled => {
++    const values = []
++    for (const path of ['/api/demo/v2/model-versions',
++      `/api/demo/v2/model-versions/${compiled.model_version.id}`, compiled.download]) {
++      const response = await context.request.get(path)
++      assert.equal(response.status(), 200, path)
++      values.push(path === compiled.download
++        ? createHash('sha256').update(await response.body()).digest('hex')
++        : await response.json())
++    }
++    return values
++  }
++  await page.goto('/studio')
++  await page.getByRole('heading', {name: '数仓建模工作台'}).waitFor()
++  const panel = page.getByTestId('model-lineage-panel')
++  await panel.waitFor()
++  await panel.getByTestId('model-lineage-empty').waitFor({state: 'visible'})
++  assert.equal(await panel.locator('svg').count(), 0)
++  assert.equal(await panel.getByTestId('model-lineage-copy').isEnabled(), false)
++  assert.equal(await panel.getByTestId('model-lineage-download').isEnabled(), false)
++
++  await page.locator('section[aria-labelledby="import-title"] input[type="file"]').setInputFiles(fixture.csv_paths)
++  const profilePromise = page.waitForResponse(response => new URL(response.url()).pathname === '/api/demo/v2/profile')
++  await page.getByRole('button', {name: '探查源数据', exact: true}).click()
++  const profiled = await profilePromise
++  assert.equal(profiled.status(), 200)
++  await page.getByText('编辑蓝图 JSON', {exact: true}).click()
++  const editor = page.getByLabel('模型定义', {exact: true})
++  const blueprint = (await profiled.json()).blueprint
++  assert.deepEqual(JSON.parse(await editor.inputValue()), blueprint)
++  blueprint.relationships.push(fixture.foreign_key)
++  const originalText = JSON.stringify(blueprint, null, 2)
++  await editor.fill(originalText)
++
++  const compilePromise = page.waitForResponse(response => new URL(response.url()).pathname === '/api/demo/v2/compile')
++  const exportPromise = page.waitForResponse(response => new URL(response.url()).pathname === fixture.export_path)
++  await page.getByRole('button', {name: '编译并执行 SQLite', exact: true}).click()
++  const compileResponse = await compilePromise
++  assert.equal(compileResponse.status(), 200)
++  const compiled = await compileResponse.json()
++  const exportResponse = await exportPromise
++  assert.equal(exportResponse.status(), 200)
++  assert.deepEqual(await exportResponse.json(), fixture.retail_export)
++  assert.deepEqual(exportRequests, [{blueprint}])
++  const svg = panel.getByTestId('model-lineage-preview').locator('svg')
++  await svg.waitFor({state: 'visible'})
++  assert.ok((await svg.boundingBox()).height > 0)
++  const svgText = await svg.textContent()
++  for (const name of fixture.table_names) assert.ok(svgText.includes(name), `图中缺少表 ${name}`)
++  for (const name of fixture.column_names) assert.ok(svgText.includes(name), `图中缺少字段 ${name}`)
++  assert.equal(await svg.locator('.flowchart-link').count(), fixture.retail_export.relationship_count)
++  const renderedRelationshipLabels = (await svg.locator('.edgeLabel').allTextContents())
++    .map(label => label.replace(/\s+/g, ' ').trim().replace(/\s*→\s*/g, ' → '))
++    .filter(Boolean)
++  assert.deepEqual(renderedRelationshipLabels, ['关联 product_id → product_id'])
++  const source = panel.getByTestId('model-lineage-source')
++  assert.equal(await source.textContent(), fixture.retail_export.mermaid)
++  assert.equal(await editor.inputValue(), originalText)
++  const before = await snapshot(compiled)
++  assert.deepEqual(before[1].blueprint, blueprint)
++
++  await panel.getByTestId('model-lineage-copy').click()
++  await panel.getByTestId('model-lineage-status').filter({hasText: 'Mermaid 源码已复制。'}).waitFor()
++  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), fixture.retail_export.mermaid)
++  const downloadPromise = page.waitForEvent('download')
++  await panel.getByTestId('model-lineage-download').click()
++  const download = await downloadPromise
++  assert.match(download.suggestedFilename(), /\.mmd$/)
++  const downloadedPath = join(artifacts, basename(download.suggestedFilename()))
++  await download.saveAs(downloadedPath)
++  assert.equal(await readFile(downloadedPath, 'utf8'), fixture.retail_export.mermaid)
++  assert.equal(await source.textContent(), fixture.retail_export.mermaid)
++  assert.equal(await editor.inputValue(), originalText)
++  assert.deepEqual(await snapshot(compiled), before)
++
++  await page.locator('section[aria-labelledby="import-title"] select').selectOption('sqlite')
++  await svg.waitFor({state: 'detached'})
++  await panel.getByTestId('model-lineage-empty').waitFor({state: 'visible'})
++  assert.equal(await panel.getByTestId('model-lineage-copy').isEnabled(), false)
++  assert.equal(await panel.getByTestId('model-lineage-download').isEnabled(), false)
++  await page.waitForLoadState('networkidle')
++
++  console.log('真实工作台通过：CSV 上传、编译、SVG、复制和下载；继续验证孤表。')
++  const { createServer } = await import('vite')
++  const harnessConfig = {
++    root: join(root, 'dashboard'), logLevel: 'error',
++    cacheDir: join(artifacts, 'vite-cache'),
++    plugins: [{
++      name: 'model-lineage-empty-smoke', enforce: 'pre',
++      load(id) {
++        if (id !== join(root, 'dashboard/src/main.js')) return
++        return `import {createApp, h} from 'vue'
++          import ModelLineagePanel from '/src/components/ModelLineagePanel.vue'
++          createApp({render: () => h(ModelLineagePanel, {
++            blueprint: ${JSON.stringify(fixture.empty_blueprint)}
++          })}).mount('#app')`
++      },
++    }],
++  }
++  const harness = await createServer({
++    ...harnessConfig,
++    server: {host: '127.0.0.1', port: 0, proxy: {'/api': {target: baseUrl, changeOrigin: false}}},
++  })
++  try {
++    await harness.listen()
++    console.log('孤表验证：真实组件开发服务器已启动。')
++    const emptyPage = await context.newPage()
++    emptyPage.on('pageerror', error => pageErrors.push(error.message))
++    emptyPage.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()) })
++    emptyPage.on('response', response => {
++      if (response.status() >= 500) serverErrors.push(`${response.status()} ${response.url()}`)
++    })
++    const emptyResponse = emptyPage.waitForResponse(response => new URL(response.url()).pathname === fixture.export_path, {timeout: 5000}).catch(error => null)
++    emptyPage.on('request', request => console.log('REQ', request.method(), request.url(), request.postData() || ''))
++    emptyPage.on('response', response => console.log('RESP', response.status(), response.url()))
++    await emptyPage.goto(`http://127.0.0.1:${harness.httpServer.address().port}`)
++    const response = await emptyResponse
++    console.log('DEBUG URL', emptyPage.url(), 'TITLE', await emptyPage.title())
++    console.log('DEBUG CONTENT', (await emptyPage.content()).slice(0, 2000))
++    console.log('DEBUG PAGEERRORS', JSON.stringify(pageErrors), 'CONSOLE', JSON.stringify(consoleErrors))
++    if (!response) throw new Error('no export response')
++    console.log('孤表验证：收到导出响应。')
++    assert.equal(response.status(), 200, await response.text())
++    assert.deepEqual(await response.json(), fixture.empty_export)
++    const emptyPanel = emptyPage.getByTestId('model-lineage-panel')
++    await emptyPanel.getByTestId('model-lineage-empty').filter({hasText: '当前模型暂无关系'}).waitFor()
++    const emptySvg = emptyPanel.getByTestId('model-lineage-preview').locator('svg')
++    await emptySvg.waitFor({state: 'visible'})
++    console.log('孤表验证：SVG 已绘制。')
++    assert.ok((await emptySvg.boundingBox()).height > 0)
++    const emptySvgText = await emptySvg.textContent()
++    assert.ok(emptySvgText.includes('isolated_sales'))
++    for (const column of fixture.empty_column_names) {
++      assert.ok(emptySvgText.includes(column), `孤表图中缺少字段 ${column}`)
++    }
++    assert.equal(await emptySvg.locator('.node').count(), 1)
++    assert.equal(await emptySvg.locator('.flowchart-link').count(), 0)
++    assert.equal(await emptyPanel.getByTestId('model-lineage-source').textContent(), fixture.empty_export.mermaid)
++    assert.equal(await emptyPanel.getByTestId('model-lineage-copy').isEnabled(), true)
++    assert.equal(await emptyPanel.getByTestId('model-lineage-download').isEnabled(), true)
++    await emptyPanel.getByTestId('model-lineage-copy').click()
++    await emptyPanel.getByTestId('model-lineage-status').filter({hasText: 'Mermaid 源码已复制。'}).waitFor()
++    assert.equal(await emptyPage.evaluate(() => navigator.clipboard.readText()), fixture.empty_export.mermaid)
++    const emptyDownloadPromise = emptyPage.waitForEvent('download')
++    await emptyPanel.getByTestId('model-lineage-download').click()
++    const emptyDownload = await emptyDownloadPromise
++    assert.match(emptyDownload.suggestedFilename(), /\.mmd$/)
++    const emptyDownloadedPath = join(artifacts, `isolated-${basename(emptyDownload.suggestedFilename())}`)
++    await emptyDownload.saveAs(emptyDownloadedPath)
++    assert.equal(await readFile(emptyDownloadedPath, 'utf8'), fixture.empty_export.mermaid)
++    await emptyPage.close()
++    console.log('孤表验证：复制和下载通过。')
++  } finally {
++    await harness.close()
++  }
++  assert.deepEqual(pageErrors, [], `pageerror ${JSON.stringify(pageErrors)}`)
++  assert.deepEqual(consoleErrors, [], `console.error ${JSON.stringify(consoleErrors)}`)
++  assert.deepEqual(serverErrors, [], `HTTP 5xx ${JSON.stringify(serverErrors)}`)
++  console.log('浏览器通过：真实 CSV 上传、探查和编译，表与字段 SVG、剪贴板、.mmd、模型一致性、首次/重置空态及孤表零关系导出。')
++} finally {
++  await browser.close()
++}
++"""
++
++
++def assert_retail_export(result: dict, blueprint: dict) -> None:
++    text = result["mermaid"]
++    assert text.startswith("flowchart LR\n"), text
++    model_labels = dict(re.findall(r'^  (n\d+)\["([^"]*)"\]$', text, re.MULTILINE))
++    models = {node_id: label.split("<br/>")[0] for node_id, label in model_labels.items()}
++    sources = dict(re.findall(r'^  (n\d+)\[\("([^"]*)"\)\]$', text, re.MULTILINE))
++    assert set(models.values()) == {table["name"] for table in blueprint["tables"]}, models
++    assert set(model_labels.values()) == {
++        "<br/>".join([table["name"], *sorted(column["name"] for column in table["columns"])])
++        for table in blueprint["tables"]
++    }, model_labels
++    assert set(sources.values()) == {"customers", "products", "sales"}, sources
++    nodes = models | sources
++    assert result["table_count"] == len(nodes) == 11
++    assert result["relationship_count"] == len(result["relationships"]) == 9
++    actual_sources = set()
++    foreign_keys = []
++    for edge in result["relationships"]:
++        assert nodes[edge["source_id"]] == edge["source_table"]
++        assert nodes[edge["target_id"]] == edge["target_table"]
++        prefix = f'  {edge["source_id"]}'
++        if edge["kind"] == "source":
++            actual_sources.add((edge["source_table"], edge["target_table"]))
++            assert f'{prefix} --> {edge["target_id"]}\n' in text
++        else:
++            assert edge["kind"] == "foreign_key"
++            foreign_keys.append({key: edge[key] for key in FOREIGN_KEY})
++            assert f'{prefix} -.->|"关联 product_id → product_id"| {edge["target_id"]}\n' in text
++    assert actual_sources == SOURCE_EDGES, actual_sources
++    assert foreign_keys == [FOREIGN_KEY], foreign_keys
++
++
++def main() -> int:
++    if not (ROOT / "dashboard/dist/index.html").is_file():
++        raise RuntimeError("缺少看板构建文件，请先执行 cd dashboard && npm ci --ignore-scripts --include=optional && npm run build，再回到仓库根目录重试。")
++    previous_data = os.environ.get("WAREHOUSE_STUDIO_DATA")
++    try:
++        with tempfile.TemporaryDirectory(prefix="model-lineage-export-smoke-", dir=os.environ.get("TMPDIR")) as temporary:
++            artifacts = Path(temporary)
++            data = artifacts / "studio-data"
++            os.environ["WAREHOUSE_STUDIO_DATA"] = str(data)
++            from warehouse_demo import server
++
++            class QuietHandler(server.Handler):
++                def log_message(self, format, *args):
++                    pass
++
++            httpd = ThreadingHTTPServer(("127.0.0.1", 0), QuietHandler)
++            worker = threading.Thread(target=httpd.serve_forever, daemon=True)
++            worker.start()
++            base = f"http://127.0.0.1:{httpd.server_port}"
++            try:
++                def call(path, payload=None):
++                    body = json.dumps(payload, ensure_ascii=False).encode() if payload is not None else None
++                    request = Request(base + path, data=body, headers={"Content-Type": "application/json"})
++                    with urlopen(request, timeout=60) as response:
++                        assert response.status == 200, (path, response.status)
++                        return response.read()
++
++                def post(path, payload):
++                    return json.loads(call(path, payload))
++
++                csv_paths = sorted((ROOT / "examples/retail").glob("*.csv"))
++                tables = {path.stem: path.read_text(encoding="utf-8") for path in csv_paths}
++                assert set(tables) == {"customers", "products", "sales"}, tables.keys()
++                blueprint = post("/api/demo/v2/profile", {"tables": tables})["blueprint"]
++                blueprint["relationships"].append(FOREIGN_KEY.copy())
++                original = json.dumps(blueprint, ensure_ascii=False, sort_keys=True)
++                compiled = post("/api/demo/v2/compile", {"tables": tables, "blueprint": blueprint})
++                version_path = "/api/demo/v2/model-versions/" + compiled["model_version"]["id"]
++                version_before = call(version_path)
++                database_before = call(compiled["download"])
++                files_before = {str(path.relative_to(data)): sha256(path.read_bytes()).hexdigest()
++                                for path in data.rglob("*") if path.is_file()}
++                exported = post(EXPORT_PATH, {"blueprint": blueprint})
++                assert_retail_export(exported, blueprint)
++                assert post(EXPORT_PATH, {"blueprint": blueprint}) == exported
++                empty = {"tables": [{
++                    "name": "isolated_sales", "layer": "ADS",
++                    "columns": [{"name": "quantity"}, {"name": "product_id"}],
++                }], "relationships": []}
++                empty_export = post(EXPORT_PATH, {"blueprint": empty})
++                assert empty_export == {
++                    "mermaid": 'flowchart LR\n  n0["isolated_sales<br/>product_id<br/>quantity"]\n',
++                    "table_count": 1, "relationship_count": 0, "relationships": [],
++                }, empty_export
++                assert json.dumps(blueprint, ensure_ascii=False, sort_keys=True) == original
++                assert call(version_path) == version_before
++                assert call(compiled["download"]) == database_before
++                assert {str(path.relative_to(data)): sha256(path.read_bytes()).hexdigest()
++                        for path in data.rglob("*") if path.is_file()} == files_before
++                fixture = {
++                    "csv_paths": [str(path) for path in csv_paths], "foreign_key": FOREIGN_KEY,
++                    "export_path": EXPORT_PATH, "retail_export": exported,
++                    "empty_blueprint": empty, "empty_export": empty_export,
++                    "table_names": sorted({name for pair in SOURCE_EDGES for name in pair}),
++                    "column_names": sorted({column["name"] for table in blueprint["tables"] for column in table["columns"]}),
++                    "empty_column_names": sorted(column["name"] for column in empty["tables"][0]["columns"]),
++                }
++                (artifacts / "fixture.json").write_text(json.dumps(fixture, ensure_ascii=False), encoding="utf-8")
++                environment = os.environ | {"TMPDIR": temporary}
++                subprocess.run(
++                    ["node", "--input-type=module", "-", base, str(ROOT), temporary],
++                    input=BROWSER_SOURCE, text=True, cwd=ROOT / "dashboard", env=environment, check=True, timeout=180,
++                )
++            finally:
++                httpd.shutdown()
++                httpd.server_close()
++                worker.join(timeout=5)
++    finally:
++        if previous_data is None:
++            os.environ.pop("WAREHOUSE_STUDIO_DATA", None)
++        else:
++            os.environ["WAREHOUSE_STUDIO_DATA"] = previous_data
++    print("PASS：模型 Mermaid 真实 HTTP 与浏览器导出，11 张表、8 条读取边、1 条外键、孤表零关系及模型只读验证。")
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/scripts/smoke_model_lineage_export.py b/scripts/smoke_model_lineage_export.py
+index f95464a1d72af7a8db240f6a7e5ef55d47dfc0b8..542fc68fb3596f017898a3d0f0e308ec84e2c1cc 100644
+--- a/scripts/smoke_model_lineage_export.py
++++ b/scripts/smoke_model_lineage_export.py
+@@ -108,0 +109 @@ try {
++  for (const name of fixture.column_names) assert.ok(svgText.includes(name), `图中缺少字段 ${name}`)
+@@ -109,0 +111,4 @@ try {
++  const renderedRelationshipLabels = (await svg.locator('.edgeLabel').allTextContents())
++    .map(label => label.replace(/\s+/g, ' ').trim().replace(/\s*→\s*/g, ' → '))
++    .filter(Boolean)
++  assert.deepEqual(renderedRelationshipLabels, ['关联 product_id → product_id'])
+@@ -136,0 +142 @@ try {
++  console.log('真实工作台通过：CSV 上传、编译、SVG、复制和下载；继续验证孤表。')
+@@ -138 +144 @@ try {
+-  const harness = await createServer({
++  const harnessConfig = {
+@@ -141,2 +146,0 @@ try {
+-    optimizeDeps: {noDiscovery: true, include: []},
+-    server: {host: '127.0.0.1', port: 0, proxy: {'/api': {target: baseUrl, changeOrigin: false}}},
+@@ -153,0 +158,4 @@ try {
++  }
++  const harness = await createServer({
++    ...harnessConfig,
++    server: {host: '127.0.0.1', port: 0, proxy: {'/api': {target: baseUrl, changeOrigin: false}}},
+@@ -156,0 +165 @@ try {
++    console.log('孤表验证：真实组件开发服务器已启动。')
+@@ -159,0 +169,3 @@ try {
++    emptyPage.on('response', response => {
++      if (response.status() >= 500) serverErrors.push(`${response.status()} ${response.url()}`)
++    })
+@@ -162,0 +175 @@ try {
++    console.log('孤表验证：收到导出响应。')
+@@ -167,3 +180,24 @@ try {
+-    assert.equal(await emptyPanel.locator('svg').count(), 0)
+-    assert.equal(await emptyPanel.getByTestId('model-lineage-copy').isEnabled(), false)
+-    assert.equal(await emptyPanel.getByTestId('model-lineage-download').isEnabled(), false)
++    const emptySvg = emptyPanel.getByTestId('model-lineage-preview').locator('svg')
++    await emptySvg.waitFor({state: 'visible'})
++    console.log('孤表验证：SVG 已绘制。')
++    assert.ok((await emptySvg.boundingBox()).height > 0)
++    const emptySvgText = await emptySvg.textContent()
++    assert.ok(emptySvgText.includes('isolated_sales'))
++    for (const column of fixture.empty_column_names) {
++      assert.ok(emptySvgText.includes(column), `孤表图中缺少字段 ${column}`)
++    }
++    assert.equal(await emptySvg.locator('.node').count(), 1)
++    assert.equal(await emptySvg.locator('.flowchart-link').count(), 0)
++    assert.equal(await emptyPanel.getByTestId('model-lineage-source').textContent(), fixture.empty_export.mermaid)
++    assert.equal(await emptyPanel.getByTestId('model-lineage-copy').isEnabled(), true)
++    assert.equal(await emptyPanel.getByTestId('model-lineage-download').isEnabled(), true)
++    await emptyPanel.getByTestId('model-lineage-copy').click()
++    await emptyPanel.getByTestId('model-lineage-status').filter({hasText: 'Mermaid 源码已复制。'}).waitFor()
++    assert.equal(await emptyPage.evaluate(() => navigator.clipboard.readText()), fixture.empty_export.mermaid)
++    const emptyDownloadPromise = emptyPage.waitForEvent('download')
++    await emptyPanel.getByTestId('model-lineage-download').click()
++    const emptyDownload = await emptyDownloadPromise
++    assert.match(emptyDownload.suggestedFilename(), /\.mmd$/)
++    const emptyDownloadedPath = join(artifacts, `isolated-${basename(emptyDownload.suggestedFilename())}`)
++    await emptyDownload.saveAs(emptyDownloadedPath)
++    assert.equal(await readFile(emptyDownloadedPath, 'utf8'), fixture.empty_export.mermaid)
+@@ -170,0 +205 @@ try {
++    console.log('孤表验证：复制和下载通过。')
+@@ -177 +212 @@ try {
+-  console.log('浏览器通过：真实 CSV 上传、探查和编译，SVG、剪贴板、.mmd、模型一致性、首次/重置空态及孤表组件空态。')
++  console.log('浏览器通过：真实 CSV 上传、探查和编译，表与字段 SVG、剪贴板、.mmd、模型一致性、首次/重置空态及孤表零关系导出。')
+@@ -187 +222,2 @@ def assert_retail_export(result: dict, blueprint: dict) -> None:
+-    models = dict(re.findall(r'^  (n\d+)\["([^"]*)"\]$', text, re.MULTILINE))
++    model_labels = dict(re.findall(r'^  (n\d+)\["([^"]*)"\]$', text, re.MULTILINE))
++    models = {node_id: label.split("<br/>")[0] for node_id, label in model_labels.items()}
+@@ -189,0 +226,4 @@ def assert_retail_export(result: dict, blueprint: dict) -> None:
++    assert set(model_labels.values()) == {
++        "<br/>".join([table["name"], *sorted(column["name"] for column in table["columns"])])
++        for table in blueprint["tables"]
++    }, model_labels
+@@ -213 +253 @@ def main() -> int:
+-        raise RuntimeError("请先在 dashboard 中执行 npm ci && npm run build，并安装 Playwright Chromium")
++        raise RuntimeError("缺少看板构建文件，请先执行 cd dashboard && npm ci --ignore-scripts --include=optional && npm run build，再回到仓库根目录重试。")
+@@ -256 +296,4 @@ def main() -> int:
+-                empty = {"tables": [{"name": "isolated_sales", "layer": "ADS", "columns": []}], "relationships": []}
++                empty = {"tables": [{
++                    "name": "isolated_sales", "layer": "ADS",
++                    "columns": [{"name": "quantity"}, {"name": "product_id"}],
++                }], "relationships": []}
+@@ -259 +302 @@ def main() -> int:
+-                    "mermaid": 'flowchart LR\n  n0["isolated_sales"]\n',
++                    "mermaid": 'flowchart LR\n  n0["isolated_sales<br/>product_id<br/>quantity"]\n',
+@@ -271,0 +315,2 @@ def main() -> int:
++                    "column_names": sorted({column["name"] for table in blueprint["tables"] for column in table["columns"]}),
++                    "empty_column_names": sorted(column["name"] for column in empty["tables"][0]["columns"]),
+diff --git a/tests/test_model_lineage_export.py b/tests/test_model_lineage_export.py
+index 0bbccaa0ed2ea1360419ebedfdf244b37afa6e00..814ed1c6c958f2d6282f3f04f2d2d8c3ea484692 100644
+--- a/tests/test_model_lineage_export.py
++++ b/tests/test_model_lineage_export.py
+@@ -55,3 +55,15 @@ def test_retail_blueprint_exports_source_reads_and_reviewed_relationships():
+-
+-
+-@pytest.mark.parametrize("tables", [[], [{"name": "isolated_sales", "columns": []}]])
++    for table in blueprint["tables"]:
++        label = "<br/>".join([
++            table["name"], *sorted(column["name"] for column in table["columns"]),
++        ])
++        assert f'["{label}"]' in mermaid
++    for source in ("customers", "products", "sales"):
++        assert f'[("{source}")]' in mermaid
++
++
++@pytest.mark.parametrize("tables", [
++    [],
++    [{"name": "isolated_sales", "columns": []}],
++    [{"name": "isolated_sales"}],
++    [{"name": "isolated_sales", "columns": [{"name": "quantity"}, {"name": "product_id"}]}],
++])
+@@ -67 +79,4 @@ def test_blueprint_without_relationships_keeps_all_declared_tables(tables):
+-        assert f'"{table["name"]}"' in result["mermaid"]
++        label = "<br/>".join([
++            table["name"], *sorted(column["name"] for column in table.get("columns", [])),
++        ])
++        assert f'["{label}"]' in result["mermaid"]
+@@ -72,3 +87,9 @@ def test_order_and_duplicate_relationships_preserve_composite_key_pairs():
+-        {"name": "sales", "layer": "ODS", "source": "sales"},
+-        {"name": "dwd_sales", "source": "sales"},
+-        {"name": "dim_products"},
++        {"name": "sales", "layer": "ODS", "source": "sales", "columns": [
++            {"name": "store_id"}, {"name": "product_id"}, {"name": "quantity"},
++        ]},
++        {"name": "dwd_sales", "source": "sales", "columns": [
++            {"name": "store_id"}, {"name": "product_id"}, {"name": "quantity"},
++        ]},
++        {"name": "dim_products", "columns": [
++            {"name": "branch_id"}, {"name": "id"}, {"name": "product_name"},
++        ]},
+@@ -91 +112,5 @@ def test_order_and_duplicate_relationships_preserve_composite_key_pairs():
+-        "tables": list(reversed(tables)), "relationships": [reordered, relationship],
++        "tables": [
++            {**table, "columns": list(reversed(table["columns"]))}
++            for table in reversed(tables)
++        ],
++        "relationships": [reordered, relationship],
+@@ -103,0 +129,2 @@ def test_order_and_duplicate_relationships_preserve_composite_key_pairs():
++    assert f'{raw_read["source_id"]}[("sales")]' in result["mermaid"]
++    assert f'{raw_read["target_id"]}["sales<br/>product_id<br/>quantity<br/>store_id"]' in result["mermaid"]
+@@ -131,0 +159 @@ def test_mermaid_escapes_delimiters_in_table_and_column_labels():
++    note_column_name = '备注<br/>#34; & [值] {x} \\ ` %;\n\r\t'
+@@ -134 +162,3 @@ def test_mermaid_escapes_delimiters_in_table_and_column_labels():
+-            {"name": table_name, "columns": [{"name": column_name}]},
++            {"name": table_name, "columns": [
++                {"name": column_name}, {"name": note_column_name},
++            ]},
+@@ -147 +177,6 @@ def test_mermaid_escapes_delimiters_in_table_and_column_labels():
+-    assert '"销售#91;#34;A#34;#93;#124; #35;34#59; #38; #60;B#62;#10;年度"' in mermaid
++    assert (
++        '["销售#91;#34;A#34;#93;#124; #35;34#59; #38; #60;B#62;#10;年度'
++        '<br/>备注#60;br/#62;#35;34#59; #38; #91;值#93; #123;x#125; #92; #96; #37;#59;#10;#13;#9;'
++        '<br/>金额 #34;Q1#34;#124;"]'
++    ) in mermaid
++    assert '["产品<br/>编号"]' in mermaid
+diff --git a/warehouse_modeling_agent/model_lineage/core.py b/warehouse_modeling_agent/model_lineage/core.py
+index 78de35b536ba4be076af6015b54b4514574cc7d3..48cf6996f0a4bb433b11f6fd61570198fc23367e 100644
+--- a/warehouse_modeling_agent/model_lineage/core.py
++++ b/warehouse_modeling_agent/model_lineage/core.py
+@@ -92,0 +93,2 @@ def export_mermaid(blueprint):
++        if kind == "model" and columns[name]:
++            label += "".join(f"<br/>{_label(column)}" for column in sorted(columns[name]))
