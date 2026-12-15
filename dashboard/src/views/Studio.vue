@@ -52,6 +52,25 @@
           </li>
         </ul>
         <p v-else class="note">没有发现{{ selectedTable ? '与此表相关的' : '' }}关系。</p>
+        <section class="downstream-impact" aria-labelledby="downstream-impact-title" data-testid="downstream-impact">
+          <h3 id="downstream-impact-title">下游影响分析</h3>
+          <p v-if="!selectedTable" class="note">选择一张源表后查看受影响的模型表。</p>
+          <p v-else-if="!impactBlueprint" class="note">蓝图 JSON 有效时显示“{{ selectedTable }}”的下游影响。</p>
+          <template v-else>
+            <p class="note">
+              源表 <code>{{ selectedTable }}</code> 将影响 {{ directImpacts.length }} 张直接模型表、{{ indirectImpacts.length }} 张间接模型表；路径按蓝图中的读取来源计算。
+            </p>
+            <div v-if="downstreamImpacts.length" class="table-wrap"><table>
+              <thead><tr><th>受影响模型</th><th>层</th><th>影响级别</th><th>依赖路径</th></tr></thead>
+              <tbody><tr v-for="impact in downstreamImpacts" :key="impact.table.name">
+                <td>{{ impact.table.name }}</td><td>{{ impact.table.layer }}</td>
+                <td>{{ impact.distance === 1 ? '直接' : `间接 · ${impact.distance} 层` }}</td>
+                <td><code>{{ impact.path.join(' → ') }}</code></td>
+              </tr></tbody>
+            </table></div>
+            <p v-else class="note">当前蓝图中没有从此源表读取数据的模型表。</p>
+          </template>
+        </section>
         <div class="table-wrap"><table>
           <thead><tr><th>层</th><th>模型</th><th>读取来源</th><th>字段数</th><th v-if="compiled">SQLite 行数</th></tr></thead>
           <tbody><tr v-for="table in modelTables" :key="table.name"><td>{{ table.layer }}</td><td>{{ table.name }}</td><td>{{ table.source }}</td><td>{{ table.columns.length }}</td><td v-if="compiled">{{ compiled.materialized[table.name] ?? '—' }}</td></tr></tbody>
@@ -202,7 +221,7 @@ import { useRoute, useRouter } from 'vue-router'
 import StudioGraph from '../components/StudioGraph.vue'
 import StudioRows from '../components/StudioRows.vue'
 import ModelLineagePanel from '../components/ModelLineagePanel.vue'
-import { DIALECTS, LAYERS, MAX_UPLOAD_BYTES, importPayload, parseBlueprint, traceField, studioRequest, makeLineageNodes } from '../utils/studio.js'
+import { DIALECTS, LAYERS, MAX_UPLOAD_BYTES, importPayload, parseBlueprint, traceField, traceTableImpact, studioRequest, makeLineageNodes } from '../utils/studio.js'
 
 const mode = ref('csv')
 const route = useRoute()
@@ -257,6 +276,12 @@ const modelTables = computed(() => {
   if (compiledModel.value) return compiledModel.value.tables
   try { return JSON.parse(originalBlueprint.value).tables || [] } catch { return [] }
 })
+const impactBlueprint = computed(() => {
+  try { return parseBlueprint(blueprintText.value) } catch { return null }
+})
+const downstreamImpacts = computed(() => traceTableImpact(impactBlueprint.value, selectedTable.value))
+const directImpacts = computed(() => downstreamImpacts.value.filter(impact => impact.distance === 1))
+const indirectImpacts = computed(() => downstreamImpacts.value.filter(impact => impact.distance > 1))
 const lineageEdges = computed(() => exampleLineage.value || compiled.value?.lineage || [])
 const lineageNodes = computed(() => makeLineageNodes(lineageEdges.value, exampleLineage.value ? [] : compiledModel.value?.tables))
 const trace = computed(() => traceField(lineageEdges.value, selectedField.value))

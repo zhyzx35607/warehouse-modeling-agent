@@ -81,6 +81,42 @@ export function traceField(edges, field) {
   }
 }
 
+export function traceTableImpact(blueprint, sourceName) {
+  if (!sourceName || !Array.isArray(blueprint?.tables)) return []
+
+  const tables = new Map()
+  const dependencies = new Map()
+  const keyOf = name => name.toLocaleLowerCase()
+  for (const table of blueprint.tables) {
+    if (typeof table?.name !== 'string') continue
+    tables.set(keyOf(table.name), table)
+    if (typeof table.source !== 'string') continue
+    const source = keyOf(table.source)
+    if (!dependencies.has(source)) dependencies.set(source, [])
+    dependencies.get(source).push(table.name)
+  }
+
+  const start = keyOf(sourceName)
+  const distances = new Map([[start, 0]])
+  const paths = new Map([[start, [sourceName]]])
+  const queue = [start]
+  for (let index = 0; index < queue.length; index++) {
+    const current = queue[index]
+    for (const dependent of dependencies.get(current) || []) {
+      const key = keyOf(dependent)
+      if (distances.has(key)) continue
+      distances.set(key, distances.get(current) + 1)
+      paths.set(key, [...paths.get(current), dependent])
+      queue.push(key)
+    }
+  }
+
+  return [...distances]
+    .filter(([key, distance]) => distance > 0 && tables.has(key))
+    .map(([key, distance]) => ({table: tables.get(key), distance, path: paths.get(key)}))
+    .sort((left, right) => left.distance - right.distance || left.table.name.localeCompare(right.table.name))
+}
+
 export function layoutGraph(nodes, edges, layers) {
   const grouped = new Map(layers.map(layer => [layer, []]))
   const points = new Map()
