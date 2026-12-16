@@ -147,9 +147,9 @@ try {
     plugins: [{
       name: 'model-lineage-empty-smoke', enforce: 'pre',
       load(id) {
-        if (id !== join(root, 'dashboard/src/main.js')) return
+        if (id !== '/src/main.js' && id !== join(root, 'dashboard/src/main.js')) return
         return `import {createApp, h} from 'vue'
-          import ModelLineagePanel from '/src/components/ModelLineagePanel.vue'
+          import ModelLineagePanel from './components/ModelLineagePanel.vue'
           createApp({render: () => h(ModelLineagePanel, {
             blueprint: ${JSON.stringify(fixture.empty_blueprint)}
           })}).mount('#app')`

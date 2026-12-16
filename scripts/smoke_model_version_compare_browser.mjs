@@ -92,7 +92,7 @@ try {
           : item.change === 'removed' ? ['旧版定义'] : ['变更前', '变更后']
         assert.deepEqual(await card.locator('.diff-value-label').allTextContents(), labels)
         if (item.changed_properties?.length) {
-          assert.equal(await card.locator('.note').textContent(), `变更字段：${item.changed_properties.join('、')}`)
+          assert.equal(await card.locator(':scope > .diff-item-heading + p.note').textContent(), `变更字段：${item.changed_properties.join('、')}`)
         }
       }
     }
