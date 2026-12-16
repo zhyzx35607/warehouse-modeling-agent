@@ -722,6 +722,21 @@ python -m src.lineage_impact.cli examples/lineage-impact/schema-change.json
 
 结果的 `impacted_assets` 数组逐项列出受影响资产，包括名称和类型、变更类型、严重级别、节点 ID 组成的依赖路径及解释。字段删除的严重级别为 `critical`，重命名和不兼容类型变更为 `high`。示例中的 `amount` 从 `decimal` 改为 `string`，会影响 `daily_revenue` 模型和 `finance_report` 报表。
 
+## Studio 模型字段上游来源说明
+
+在 `/studio` 的“字段级血缘与变更影响”面板编译模型后，点击血缘图中的字段，可查看已解析的来源模型、来源字段及原始公式或表达式。无法确认的来源会单独显示为“未解析来源”，附上原始引用或表达式及未解析原因，不会作为已确认来源显示。编译响应和已保存模型版本详情均提供 `lineage` 与 `unresolved_lineage`；版本详情接口为 `GET /api/demo/v2/model-versions/<id>`。对已解析来源，可使用“在图中查看此来源”跳转并选中来源字段。
+
+在仓库根目录运行以下浏览器冒烟，可检查已解析来源公式、未解析的 `COUNT` 来源说明、跨模型来源字段跳转，以及 ADS 指标的多来源表达式：
+
+```bash
+export TMPDIR="${TMPDIR:-/tmp}"
+mkdir -p "$TMPDIR"
+python3 scripts/smoke_upstream_field_explanation.py \
+  --screenshots-dir "$TMPDIR/upstream-field-explanation-screenshots"
+```
+
+该脚本通过 Chromium 和 Vite 运行真实 Studio 页面，使用临时合成 CSV 与临时看板数据目录；运行结束时核对 CSV 和仓库零售模型样例的 SHA-256 未改变，并打印截图目录。完整的依赖准备、生产构建与 HTTP 冒烟、复用现有 Chromium 的无下载步骤，以及本次 CI 失败的证据状态，见[恢复记录](docs/ci-recovery/upstream-field-explanation-recovery.md)。
+
 ## 导出模型运行结果为 Excel
 
 首次使用时，在仓库根目录构建并启动看板（Python 环境与依赖按“快速开始”一节准备）：
