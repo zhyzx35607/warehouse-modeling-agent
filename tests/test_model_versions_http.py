@@ -7,7 +7,7 @@ from urllib.request import Request, urlopen
 
 import pytest
 
-from warehouse_demo import server
+from warehouse_demo import server, studio
 
 
 @pytest.fixture
@@ -75,7 +75,13 @@ def test_model_versions_and_diffs_round_trip_over_http(model_versions_api):
     )
     assert status == 200
     detail = json.loads(body)
-    assert detail == {"version": first_version, "blueprint": blueprint}
+    lineage, unresolved_lineage = studio.blueprint_lineage_details(blueprint)
+    assert detail == {
+        "version": first_version,
+        "blueprint": blueprint,
+        "lineage": lineage,
+        "unresolved_lineage": unresolved_lineage,
+    }
 
     revised_blueprint = deepcopy(blueprint)
     revised_blueprint["tables"][0]["comment"] += "（修订）"

@@ -722,6 +722,12 @@ python -m src.lineage_impact.cli examples/lineage-impact/schema-change.json
 
 结果的 `impacted_assets` 数组逐项列出受影响资产，包括名称和类型、变更类型、严重级别、节点 ID 组成的依赖路径及解释。字段删除的严重级别为 `critical`，重命名和不兼容类型变更为 `high`。示例中的 `amount` 从 `decimal` 改为 `string`，会影响 `daily_revenue` 模型和 `finance_report` 报表。
 
+## Studio 模型字段上游来源说明
+
+在 `/studio` 的“字段级血缘与变更影响”面板编译模型后，点击血缘图中的字段，可查看已解析的来源模型、来源字段及原始公式或表达式。无法确认的来源会显示“未解析来源”、原始引用或表达式及未解析原因，不会作为已确认来源显示。编译响应和已保存模型版本详情均提供 `lineage` 与 `unresolved_lineage`；版本详情接口为 `GET /api/demo/v2/model-versions/<id>`。
+
+在仓库根目录运行 `python3 scripts/smoke_upstream_field_explanation.py --screenshots-dir docs/screenshots/upstream-field-explanation` 可通过真实 Studio 浏览器流程检查已解析与未解析来源说明并保留截图。省略 `--screenshots-dir` 时截图保存在临时目录，脚本会打印实际路径；验证使用临时合成模型并确认原模型文件未改动。
+
 ## 导出模型运行结果为 Excel
 
 首次使用时，在仓库根目录构建并启动看板（Python 环境与依赖按“快速开始”一节准备）：
@@ -799,7 +805,7 @@ Live 工作台位于 `/live`，原有任务监控、人工澄清、审批、设�
 
 ### 建模 SQL 字段来源追溯
 
-启动 Live 工作台后，在“任务”列表打开一个已有建模方案，进入“设计方案”页面（`/task/{任务编号}/design`）。在目标 SQL 区块点击“查看字段来源”，即可查看输入表、输出字段、解析到的表达式和上游表字段；带有可定位模型 SQL 的来源可点击跳转。来源关系根据模型 SQL 自动解析，无法识别的表达式不会显示为已确认的字段映射。
+启动 Live 工作台后，在“任务”列表打开一个已有建模方案，进入“设计方案”页面（`/task/{任务编号}/design`）。在目标 SQL 区块点击“查看字段来源”，面板会列出输入表及别名，并逐个输出字段展示 SQL 表达式和解析出的上游 `表名.字段名`。一个输出字段可对应多个来源字段。来源表匹配到方案中的 SQL 产物时，点击来源字段可定位到对应 SQL 区块。面板根据模型 SQL 自动解析来源，未识别到来源的字段会显示“未识别到来源字段”。
 
 在仓库根目录运行 `python3 scripts/smoke-sql-lineage.py` 可通过本地 HTTP 接口验证零售示例模型的字段来源追溯，包括 `dws_sales.sum_sales_amount` 到 `dwd_sales.sales_amount` 的来源。该检查使用临时数据目录，不需要连接外部服务，也不生成浏览器截图。本仓库目前未附 Live 设计页截图；如需截图，可在已有建模方案的设计方案页展开“查看字段来源”面板后自行截取。
 

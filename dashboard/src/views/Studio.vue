@@ -189,29 +189,36 @@
       <p>点击任一字段，查看所有上游来源、下游影响与计算公式。</p>
       <div class="controls">
         <button class="subtle" :disabled="lineageLoading" @click="loadExample">查看电商 ADS 指标示例</button>
-        <button v-if="compiled && exampleLineage" class="subtle" @click="showImportLineage">返回本次导入的血缘</button>
-        <button v-if="selectedField" class="subtle" @click="selectedField = ''">清除高亮</button>
+        <button v-if="compiled && (exampleLineage || savedLineage)" class="subtle" @click="showImportLineage">返回本次导入的血缘</button>
+        <button v-if="selectedField" class="subtle" @click="clearLineageSelection">清除高亮</button>
       </div>
       <p v-if="lineageError" class="error" role="alert">{{ lineageError }}</p>
-      <p v-if="lineageEdges.length" class="note">{{ exampleLineage ? '当前：电商指标示例' : '当前：已编译的模型' }}</p>
+      <p v-if="lineageEdges.length" class="note">{{ lineageViewLabel }}</p>
       <div v-if="lineageEdges.length" ref="lineageGraph">
-        <StudioGraph :nodes="lineageNodes" :edges="lineageEdges" :layers="LAYERS" :selected="selectedField" label="分层字段级血缘图" @select="selectedField = $event" />
+        <StudioGraph :nodes="lineageNodes" :edges="lineageEdges" :layers="LAYERS" :selected="selectedField" label="分层字段级血缘图" @select="selectLineageField" />
       </div>
       <p v-else class="note">导入编译后查看当前模型的血缘，或加载内置电商示例。</p>
       <div v-if="selectedField" class="impact" aria-live="polite">
         <h3>{{ selectedField }}</h3>
         <h4>上游来源</h4>
-        <ul v-if="trace.upstreamSources?.length" class="lineage-sources">
-          <li v-for="(source, index) in trace.upstreamSources" :key="`${source.target || 'target'}-${index}`">
+        <ul v-if="displayedUpstreamSources.length" class="lineage-sources">
+          <li v-for="(source, index) in displayedUpstreamSources" :key="`${source.target || 'target'}-${source.reference || source.source || 'source'}-${index}`">
             <template v-if="source.resolved">
               来源模型 <code>{{ source.model }}</code> · 字段 <code>{{ source.field }}</code>
-              <button v-if="source.source" type="button" class="subtle" @click="selectLineageSource(source.source)">在图中查看此来源</button>
+              <button v-if="source.source" type="button" class="subtle" :disabled="lineageNavigationLoading" @click="selectLineageSource(source.source)">在图中查看此来源</button>
             </template>
-            <strong v-else class="lineage-unresolved">未解析来源</strong> <code v-if="!source.resolved">{{ source.source }}</code>
-            <p v-if="source.expression" class="note">原始转换表达式：<code>{{ source.expression }}</code></p>
+            <template v-else>
+              <strong class="lineage-unresolved">未解析来源</strong>
+              <code v-if="source.reference">{{ source.reference }}</code>
+              <code v-else-if="source.source">{{ [source.source, source.source_column].filter(Boolean).join('.') }}</code>
+              <span v-if="source.reason" class="note">{{ unresolvedLineageReason(source.reason) }}</span>
+            </template>
+            <p v-if="source.expression !== undefined && source.expression !== null" class="note">原始公式 / 表达式：<code>{{ formatLineageExpression(source.expression) }}</code></p>
           </li>
         </ul>
         <p v-else class="note">没有可展示的上游来源。</p>
+        <p v-if="lineageNavigationLoading" class="note" role="status">正在查找来源字段所在的已保存版本…</p>
+        <p v-if="lineageNavigationError" class="error" role="alert">{{ lineageNavigationError }}</p>
         <p>下游 {{ trace.downstream.length }} 个字段：{{ trace.downstream.join('、') || '无' }}</p>
         <ul><li v-for="(edge, i) in trace.edges" :key="i"><code>{{ edge.source }}</code> → <code>{{ edge.target }}</code><template v-if="edge.formula"> · <code>{{ edge.formula }}</code></template></li></ul>
       </div>
@@ -315,12 +322,12 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import StudioGraph from '../components/StudioGraph.vue'
 import StudioRows from '../components/StudioRows.vue'
 import ModelLineagePanel from '../components/ModelLineagePanel.vue'
-import { DIALECTS, LAYERS, MAX_UPLOAD_BYTES, importPayload, parseBlueprint, traceField, studioRequest, makeLineageNodes } from '../utils/studio.js'
+import { DIALECTS, LAYERS, MAX_UPLOAD_BYTES, importPayload, parseBlueprint, traceField, studioRequest, makeLineageNodes, findUniqueSavedLineageMatch } from '../utils/studio.js'
 
 const mode = ref('csv')
 const route = useRoute()
@@ -348,8 +355,11 @@ const selectedTable = ref('')
 const selectedField = ref('')
 const lineageGraph = ref(null)
 const exampleLineage = ref(null)
+const savedLineage = ref(null)
 const lineageLoading = ref(false)
 const lineageError = ref('')
+const lineageNavigationLoading = ref(false)
+const lineageNavigationError = ref('')
 const modelVersions = ref([])
 const modelVersionsLoading = ref(false)
 const modelVersionsError = ref('')
@@ -372,6 +382,7 @@ const modelDiffLoading = ref(false)
 const modelDiffError = ref('')
 let importVersion = 0
 let exampleVersion = 0
+let lineageNavigationRequest = 0
 let handoffVersion = 0
 let modelVersionsRequest = 0
 let modelDiffRequest = 0
@@ -407,9 +418,29 @@ const previewModels = computed(() => {
     return []
   }
 })
-const lineageEdges = computed(() => exampleLineage.value || compiled.value?.lineage || [])
-const lineageNodes = computed(() => makeLineageNodes(lineageEdges.value, exampleLineage.value ? [] : compiledModel.value?.tables))
+const lineageEdges = computed(() => exampleLineage.value || savedLineage.value?.lineage || compiled.value?.lineage || [])
+const lineageModelTables = computed(() => exampleLineage.value ? [] : savedLineage.value?.blueprint?.tables || compiledModel.value?.tables || [])
+const lineageNodes = computed(() => makeLineageNodes(lineageEdges.value, lineageModelTables.value))
 const trace = computed(() => traceField(lineageEdges.value, selectedField.value))
+const lineageViewLabel = computed(() => {
+  if (exampleLineage.value) return '当前：电商指标示例'
+  if (savedLineage.value) return `当前：已保存的模型版本 ${savedLineage.value.version?.id || ''}`
+  return '当前：本次导入的模型'
+})
+const unresolvedLineage = computed(() => {
+  if (exampleLineage.value) return []
+  return savedLineage.value?.unresolved_lineage || compiled.value?.unresolved_lineage || []
+})
+const displayedUpstreamSources = computed(() => {
+  const upstreamFields = new Set([
+    selectedField.value,
+    ...trace.value.upstreamSources.flatMap(source => [source.source, source.target]),
+  ])
+  const unresolved = unresolvedLineage.value
+    .filter(item => item && upstreamFields.has(item.target))
+    .map(item => ({...item, resolved: false}))
+  return [...trace.value.upstreamSources, ...unresolved]
+})
 const columnImpactTables = computed(() => Array.isArray(columnImpactBlueprint.value?.tables)
   ? columnImpactBlueprint.value.tables.filter(table => table && typeof table.name === 'string') : [])
 const columnImpactFields = computed(() => {
@@ -474,6 +505,26 @@ watch([blueprintText, previewModel, previewDialect], () => {
 
 function hasModelVersion(id) {
   return id !== '' && id !== null && id !== undefined
+}
+
+function unresolvedLineageReason(reason) {
+  return ({
+    unsupported_expression: '表达式无法解析为确定的字段来源。',
+    count_has_no_field_reference: 'COUNT 没有指向具体来源字段。',
+    missing_source_table: '蓝图没有提供来源模型。',
+    missing_source_column: '蓝图没有提供来源字段。',
+    unknown_source_table: '找不到来源模型。',
+    ambiguous_source_table: '来源模型名称不唯一。',
+    unknown_source_column: '来源模型中找不到该字段。',
+    ambiguous_source_column: '来源模型中有多个同名字段。',
+    unqualified_source_column: '字段引用没有限定来源模型。',
+    invalid_group_by: '聚合分组字段定义无效。',
+    unknown_group_by_column: '来源模型中找不到该分组字段。',
+  })[reason] || `无法解析来源（${reason}）。`
+}
+
+function formatLineageExpression(expression) {
+  return typeof expression === 'string' ? expression : JSON.stringify(expression)
 }
 
 function versionLabel(version) {
@@ -675,16 +726,23 @@ async function loadModelDiff() {
 
 function resetImport() {
   importVersion++
+  exampleVersion++
+  lineageLoading.value = false
+  lineageError.value = ''
   files.value = []
   profile.value = null
   payload.value = null
   compiled.value = null
   compiledModel.value = null
   compiledBlueprint.value = ''
+  savedLineage.value = null
   blueprintText.value = ''
   originalBlueprint.value = ''
   selectedTable.value = ''
   if (!exampleLineage.value) selectedField.value = ''
+  lineageNavigationRequest++
+  lineageNavigationLoading.value = false
+  lineageNavigationError.value = ''
   loading.value = ''
   error.value = ''
   compileError.value = ''
@@ -843,24 +901,77 @@ function downloadPreviewSql() {
 function showImportLineage() {
   exampleVersion++
   exampleLineage.value = null
+  savedLineage.value = null
   lineageLoading.value = false
   selectedField.value = ''
   lineageError.value = ''
+  lineageNavigationRequest++
+  lineageNavigationLoading.value = false
+  lineageNavigationError.value = ''
 }
 
-function selectLineageSource(field) {
+function selectLineageField(field) {
+  lineageNavigationRequest++
+  lineageNavigationLoading.value = false
+  lineageNavigationError.value = ''
   selectedField.value = field
-  lineageGraph.value?.scrollIntoView({behavior: 'smooth', block: 'center'})
+}
+
+function clearLineageSelection() {
+  selectLineageField('')
+}
+
+async function selectLineageSource(field) {
+  const request = ++lineageNavigationRequest
+  lineageNavigationError.value = ''
+  const fieldIsInCurrentGraph = lineageEdges.value.some(edge => edge.source === field || edge.target === field)
+  if (fieldIsInCurrentGraph) {
+    lineageNavigationLoading.value = false
+    selectedField.value = field
+    await nextTick()
+    if (request === lineageNavigationRequest) lineageGraph.value?.scrollIntoView({behavior: 'smooth', block: 'center'})
+    return
+  }
+
+  lineageNavigationLoading.value = true
+  try {
+    const versionList = await responseValue(await fetch('/api/demo/v2/model-versions'), '加载模型版本失败')
+    if (request !== lineageNavigationRequest) return
+    const versions = Array.isArray(versionList.versions)
+      ? versionList.versions.filter(version => hasModelVersion(version?.id))
+      : []
+    modelVersions.value = versions
+    const details = await Promise.all(versions.map(async version => responseValue(
+      await fetch(`/api/demo/v2/model-versions/${encodeURIComponent(version.id)}`),
+      '读取模型版本失败',
+    )))
+    if (request !== lineageNavigationRequest) return
+    const match = findUniqueSavedLineageMatch(field, details)
+    if (!match) throw new Error('没有找到包含此来源字段的唯一且完整的已保存版本。')
+    savedLineage.value = match
+    exampleLineage.value = null
+    selectedField.value = field
+    await nextTick()
+    if (request === lineageNavigationRequest) lineageGraph.value?.scrollIntoView({behavior: 'smooth', block: 'center'})
+  } catch (exception) {
+    if (request === lineageNavigationRequest) lineageNavigationError.value = exception.message || '无法打开此来源字段。'
+  } finally {
+    if (request === lineageNavigationRequest) lineageNavigationLoading.value = false
+  }
 }
 
 async function loadExample() {
   const version = ++exampleVersion
+  lineageNavigationRequest++
+  lineageNavigationLoading.value = false
+  lineageNavigationError.value = ''
   lineageLoading.value = true
   lineageError.value = ''
   try {
     const result = await studioRequest('lineage')
     if (version !== exampleVersion) return
     exampleLineage.value = result.lineage
+    savedLineage.value = null
     selectedField.value = exampleLineage.value.find(edge => edge.target.startsWith('ads_'))?.target || ''
   } catch (exc) {
     if (version === exampleVersion) lineageError.value = exc.message

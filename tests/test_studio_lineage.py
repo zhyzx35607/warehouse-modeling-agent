@@ -298,6 +298,210 @@ def test_blueprint_lineage_tolerates_malformed_blueprint_containers():
     }) == ([], [])
 
 
+def test_blueprint_lineage_resolves_qualified_references_in_expressions():
+    expression = (
+        "ROUND(SUM(DISTINCT ods_orders.amount) "
+        "/ NULLIF(AVG(ods_tax.rate), 0), 2)"
+    )
+    blueprint = {
+        "tables": [
+            {
+                "name": "ods_orders",
+                "layer": "ODS",
+                "source": "orders",
+                "columns": [{"name": "amount"}],
+            },
+            {
+                "name": "ods_tax",
+                "layer": "ODS",
+                "source": "taxes",
+                "columns": [{"name": "rate"}],
+            },
+            {
+                "name": "ads_revenue",
+                "layer": "ADS",
+                "columns": [{"name": "revenue", "expression": expression}],
+            },
+        ]
+    }
+
+    lineage, unresolved = blueprint_lineage_details(blueprint)
+
+    assert [edge for edge in lineage if edge["target"] == "ads_revenue.revenue"] == [
+        {
+            "source": "ods_orders.amount",
+            "target": "ads_revenue.revenue",
+            "formula": expression,
+        },
+        {
+            "source": "ods_tax.rate",
+            "target": "ads_revenue.revenue",
+            "formula": expression,
+        },
+    ]
+    assert unresolved == []
+
+
+def test_blueprint_lineage_reports_unresolved_qualified_and_bare_references():
+    expression = "ods_orders.amount + missing.tax + ods_orders.missing + bare_value"
+    blueprint = {
+        "tables": [
+            {
+                "name": "ods_orders",
+                "layer": "ODS",
+                "source": "orders",
+                "columns": [{"name": "amount"}],
+            },
+            {
+                "name": "ads_revenue",
+                "layer": "ADS",
+                "columns": [{"name": "revenue", "expression": expression}],
+            },
+        ]
+    }
+
+    lineage, unresolved = blueprint_lineage_details(blueprint)
+
+    assert [edge for edge in lineage if edge["target"] == "ads_revenue.revenue"] == [
+        {
+            "source": "ods_orders.amount",
+            "target": "ads_revenue.revenue",
+            "formula": expression,
+        },
+    ]
+    assert unresolved == [
+        {
+            "source": None,
+            "source_column": None,
+            "target": "ads_revenue.revenue",
+            "expression": expression,
+            "reason": "unknown_source_table",
+            "reference": "missing.tax",
+        },
+        {
+            "source": None,
+            "source_column": None,
+            "target": "ads_revenue.revenue",
+            "expression": expression,
+            "reason": "unknown_source_column",
+            "reference": "ods_orders.missing",
+        },
+        {
+            "source": None,
+            "source_column": None,
+            "target": "ads_revenue.revenue",
+            "expression": expression,
+            "reason": "unqualified_source_column",
+            "reference": "bare_value",
+        },
+    ]
+
+
+def test_blueprint_lineage_marks_ambiguous_qualified_references_unresolved():
+    blueprint = {
+        "tables": [
+            {
+                "name": "ods_orders",
+                "layer": "ODS",
+                "source": "orders_a",
+                "columns": [{"name": "amount"}],
+            },
+            {
+                "name": "ods_orders",
+                "layer": "ODS",
+                "source": "orders_b",
+                "columns": [{"name": "amount"}],
+            },
+            {
+                "name": "ods_customers",
+                "layer": "ODS",
+                "source": "customers",
+                "columns": [{"name": "region"}, {"name": "region"}],
+            },
+            {
+                "name": "ads_summary",
+                "layer": "ADS",
+                "columns": [{
+                    "name": "total",
+                    "expression": "ods_orders.amount + ods_customers.region",
+                }],
+            },
+        ]
+    }
+
+    lineage, unresolved = blueprint_lineage_details(blueprint)
+
+    assert not [edge for edge in lineage if edge["target"] == "ads_summary.total"]
+    assert [item["reason"] for item in unresolved] == [
+        "ambiguous_source_table",
+        "ambiguous_source_column",
+    ]
+    assert [item["reference"] for item in unresolved] == [
+        "ods_orders.amount",
+        "ods_customers.region",
+    ]
+
+
+def test_blueprint_lineage_does_not_guess_references_from_unsupported_sql():
+    blueprint = {
+        "tables": [
+            {
+                "name": "ods_orders",
+                "layer": "ODS",
+                "source": "orders",
+                "columns": [{"name": "amount"}],
+            },
+            {
+                "name": "ads_summary",
+                "layer": "ADS",
+                "columns": [
+                    {
+                        "name": "case_total",
+                        "expression": (
+                            "CASE WHEN ods_orders.amount > 0 "
+                            "THEN ods_orders.amount ELSE 0 END"
+                        ),
+                    },
+                    {
+                        "name": "wildcard_total",
+                        "expression": "SUM(*) + ods_orders.amount",
+                    },
+                    {
+                        "name": "count_total",
+                        "expression": "COUNT(*) + ods_orders.amount",
+                    },
+                    {
+                        "name": "extra_comma",
+                        "expression": "COALESCE(ods_orders.amount,, 0)",
+                    },
+                    {
+                        "name": "malformed_nesting",
+                        "expression": "ROUND((ods_orders.amount, 2)",
+                    },
+                ],
+            },
+        ]
+    }
+
+    lineage, unresolved = blueprint_lineage_details(blueprint)
+
+    assert not [edge for edge in lineage if edge["target"].startswith("ads_summary.")]
+    assert [item["reason"] for item in unresolved] == [
+        "unsupported_expression",
+        "unsupported_expression",
+        "unsupported_expression",
+        "unsupported_expression",
+        "unsupported_expression",
+    ]
+    assert [item["expression"] for item in unresolved] == [
+        "CASE WHEN ods_orders.amount > 0 THEN ods_orders.amount ELSE 0 END",
+        "SUM(*) + ods_orders.amount",
+        "COUNT(*) + ods_orders.amount",
+        "COALESCE(ods_orders.amount,, 0)",
+        "ROUND((ods_orders.amount, 2)",
+    ]
+
+
 def test_blueprint_lineage_does_not_invent_unconfirmed_group_edges():
     blueprint = {
         "tables": [

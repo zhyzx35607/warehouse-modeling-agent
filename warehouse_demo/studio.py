@@ -18,6 +18,11 @@ DIALECTS = ('sqlite', 'postgresql', 'doris', 'duckdb')
 MAX_REQUEST = 16 * 1024 * 1024
 _VERSION_ID = re.compile(r'^[0-9a-f]{32}$')
 _VERSION_FILE_LIMIT = 16 * 1024 * 1024
+_EXPRESSION_TOKEN = re.compile(
+    r'(?:[^\W\d]|_)[\w$]*|(?:\d+(?:\.\d*)?|\.\d+)|[()+\-*/%,.]',
+    re.UNICODE,
+)
+_EXPRESSION_IDENTIFIER = re.compile(r'(?:[^\W\d]|_)[\w$]*\Z', re.UNICODE)
 
 
 def data_directory(root):
@@ -217,6 +222,126 @@ def dataset_from(payload):
             raise ValueError('Could not read the SQLite upload') from exc
 
 
+def _expression_references(expression):
+    """Parse a conservative arithmetic subset and return field references.
+
+    Each reference is ``(table, column)`` for qualified names or
+    ``(None, column)`` for bare names. SQL syntax outside this subset remains
+    unresolved instead of contributing guessed dependencies.
+    """
+    if not isinstance(expression, str) or not expression.strip():
+        return None
+
+    tokens = []
+    position = 0
+    for match in _EXPRESSION_TOKEN.finditer(expression):
+        if expression[position:match.start()].strip():
+            return None
+        tokens.append(match.group())
+        position = match.end()
+    if expression[position:].strip() or not tokens:
+        return None
+
+    references = []
+    index = 0
+    wildcard_seen = False
+
+    def parse_expression():
+        nonlocal index
+        if not parse_term():
+            return False
+        while index < len(tokens) and tokens[index] in {'+', '-'}:
+            index += 1
+            if not parse_term():
+                return False
+        return True
+
+    def parse_term():
+        nonlocal index
+        if not parse_primary():
+            return False
+        while index < len(tokens) and tokens[index] in {'*', '/', '%'}:
+            index += 1
+            if not parse_primary():
+                return False
+        return True
+
+    def parse_primary():
+        nonlocal index, wildcard_seen
+        if index >= len(tokens):
+            return False
+
+        token = tokens[index]
+        if token in {'+', '-'}:
+            index += 1
+            return parse_primary()
+        if token == '(':
+            index += 1
+            if not parse_expression() or index >= len(tokens) or tokens[index] != ')':
+                return False
+            index += 1
+            return True
+        if token[0].isdigit() or token.startswith('.') and token[1:].isdigit():
+            index += 1
+            return True
+        if not _EXPRESSION_IDENTIFIER.fullmatch(token):
+            return False
+
+        index += 1
+        if index < len(tokens) and tokens[index] == '.':
+            index += 1
+            if index >= len(tokens) or not _EXPRESSION_IDENTIFIER.fullmatch(tokens[index]):
+                return False
+            references.append((token, tokens[index]))
+            index += 1
+            return True
+        if index < len(tokens) and tokens[index] == '(':
+            function = token.upper()
+            index += 1
+            if index < len(tokens) and tokens[index] == '*':
+                if function != 'COUNT':
+                    return False
+                wildcard_seen = True
+                index += 1
+                if index >= len(tokens) or tokens[index] != ')':
+                    return False
+            elif index < len(tokens) and tokens[index] != ')':
+                distinct = (
+                    function in {'COUNT', 'SUM', 'MIN', 'MAX', 'AVG'}
+                    and tokens[index].upper() == 'DISTINCT'
+                )
+                if distinct:
+                    index += 1
+                    if index >= len(tokens) or tokens[index] == ')':
+                        return False
+                if not parse_expression():
+                    return False
+                if distinct:
+                    if index < len(tokens) and tokens[index] == ',':
+                        return False
+                else:
+                    while index < len(tokens) and tokens[index] == ',':
+                        index += 1
+                        if not parse_expression():
+                            return False
+            if index >= len(tokens) or tokens[index] != ')':
+                return False
+            index += 1
+            return True
+        if token.upper() not in {'NULL', 'TRUE', 'FALSE'}:
+            references.append((None, token))
+        return True
+
+    if not parse_expression() or index != len(tokens):
+        return None
+    # COUNT(*) has no field-level dependency. If it is combined with named
+    # references, emitting only those names would understate the expression's
+    # inputs, so leave the full expression unresolved.
+    if wildcard_seen and references:
+        return None
+    return references
+
+
 def blueprint_lineage_details(blueprint):
     """Return confirmed field edges and dependencies that cannot be resolved."""
     tables = blueprint.get('tables', []) if isinstance(blueprint, dict) else []
@@ -272,7 +397,63 @@ def blueprint_lineage_details(blueprint):
                 'expression': expression,
             }
             if operation not in supported:
-                unresolved.append(item | {'reason': 'unsupported_expression'})
+                references = _expression_references(expression)
+                if references is None or not any(table for table, _ in references):
+                    unresolved.append(item | {'reason': 'unsupported_expression'})
+                    continue
+
+                dependencies = []
+                seen_references = set()
+                for reference_table, reference_column in references:
+                    reference = (
+                        f'{reference_table}.{reference_column}'
+                        if reference_table is not None else reference_column
+                    )
+                    if reference in seen_references:
+                        continue
+                    seen_references.add(reference)
+                    if reference_table is None:
+                        unresolved.append(item | {
+                            'reason': 'unqualified_source_column',
+                            'reference': reference,
+                        })
+                        continue
+                    if reference_table in duplicate_table_names:
+                        unresolved.append(item | {
+                            'reason': 'ambiguous_source_table',
+                            'reference': reference,
+                        })
+                        continue
+                    reference_source = table_by_name.get(reference_table)
+                    if reference_source is None:
+                        unresolved.append(item | {
+                            'reason': 'unknown_source_table',
+                            'reference': reference,
+                        })
+                        continue
+                    reference_columns = reference_source.get('columns', [])
+                    matching_columns = [
+                        candidate.get('name')
+                        for candidate in reference_columns
+                        if isinstance(candidate, dict)
+                        and candidate.get('name') == reference_column
+                    ] if isinstance(reference_columns, list) else []
+                    if not matching_columns:
+                        unresolved.append(item | {
+                            'reason': 'unknown_source_column',
+                            'reference': reference,
+                        })
+                        continue
+                    if len(matching_columns) > 1:
+                        unresolved.append(item | {
+                            'reason': 'ambiguous_source_column',
+                            'reference': reference,
+                        })
+                        continue
+                    dependencies.append(reference)
+
+                if dependencies:
+                    graph.extend(edges(target, dependencies, expression))
                 continue
             if operation == 'count':
                 unresolved.append(item | {'reason': 'count_has_no_field_reference'})
