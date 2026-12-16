@@ -18,6 +18,11 @@ DIALECTS = ('sqlite', 'postgresql', 'doris', 'duckdb')
 MAX_REQUEST = 16 * 1024 * 1024
 _VERSION_ID = re.compile(r'^[0-9a-f]{32}$')
 _VERSION_FILE_LIMIT = 16 * 1024 * 1024
+_EXPRESSION_TOKEN = re.compile(
+    r'(?:[^\W\d]|_)[\w$]*|(?:\d+(?:\.\d*)?|\.\d+)|[()+\-*/%,.]',
+    re.UNICODE,
+)
+_EXPRESSION_IDENTIFIER = re.compile(r'(?:[^\W\d]|_)[\w$]*\Z', re.UNICODE)
 
 
 def data_directory(root):
@@ -217,22 +222,324 @@ def dataset_from(payload):
             raise ValueError('Could not read the SQLite upload') from exc
 
 
-def blueprint_lineage(blueprint):
-    graph = []
-    for table in blueprint['tables']:
-        source = table['source']
-        groups = table.get('group_by', [])
-        for column in table['columns']:
-            name = column['name']
-            origin = column.get('source_column', name)
+def _expression_references(expression):
+    """Parse a conservative arithmetic subset and return field references.
+
+    Each reference is ``(table, column)`` for qualified names or
+    ``(None, column)`` for bare names. SQL syntax outside this subset remains
+    unresolved instead of contributing guessed dependencies.
+    """
+    if not isinstance(expression, str) or not expression.strip():
+        return None
+
+    tokens = []
+    position = 0
+    for match in _EXPRESSION_TOKEN.finditer(expression):
+        if expression[position:match.start()].strip():
+            return None
+        tokens.append(match.group())
+        position = match.end()
+    if expression[position:].strip() or not tokens:
+        return None
+
+    references = []
+    index = 0
+    wildcard_seen = False
+
+    def parse_expression():
+        nonlocal index
+        if not parse_term():
+            return False
+        while index < len(tokens) and tokens[index] in {'+', '-'}:
+            index += 1
+            if not parse_term():
+                return False
+        return True
+
+    def parse_term():
+        nonlocal index
+        if not parse_primary():
+            return False
+        while index < len(tokens) and tokens[index] in {'*', '/', '%'}:
+            index += 1
+            if not parse_primary():
+                return False
+        return True
+
+    def parse_primary():
+        nonlocal index, wildcard_seen
+        if index >= len(tokens):
+            return False
+
+        token = tokens[index]
+        if token in {'+', '-'}:
+            index += 1
+            return parse_primary()
+        if token == '(':
+            index += 1
+            if not parse_expression() or index >= len(tokens) or tokens[index] != ')':
+                return False
+            index += 1
+            return True
+        if token[0].isdigit() or token.startswith('.') and token[1:].isdigit():
+            index += 1
+            return True
+        if not _EXPRESSION_IDENTIFIER.fullmatch(token):
+            return False
+
+        index += 1
+        if index < len(tokens) and tokens[index] == '.':
+            index += 1
+            if index >= len(tokens) or not _EXPRESSION_IDENTIFIER.fullmatch(tokens[index]):
+                return False
+            references.append((token, tokens[index]))
+            index += 1
+            return True
+        if index < len(tokens) and tokens[index] == '(':
+            function = token.upper()
+            index += 1
+            if index < len(tokens) and tokens[index] == '*':
+                if function != 'COUNT':
+                    return False
+                wildcard_seen = True
+                index += 1
+                if index >= len(tokens) or tokens[index] != ')':
+                    return False
+            elif index < len(tokens) and tokens[index] != ')':
+                distinct = (
+                    function in {'COUNT', 'SUM', 'MIN', 'MAX', 'AVG'}
+                    and tokens[index].upper() == 'DISTINCT'
+                )
+                if distinct:
+                    index += 1
+                    if index >= len(tokens) or tokens[index] == ')':
+                        return False
+                if not parse_expression():
+                    return False
+                if distinct:
+                    if index < len(tokens) and tokens[index] == ',':
+                        return False
+                else:
+                    while index < len(tokens) and tokens[index] == ',':
+                        index += 1
+                        if not parse_expression():
+                            return False
+            if index >= len(tokens) or tokens[index] != ')':
+                return False
+            index += 1
+            return True
+        if token.upper() not in {'NULL', 'TRUE', 'FALSE'}:
+            references.append((None, token))
+        return True
+
+    if not parse_expression() or index != len(tokens):
+        return None
+    # COUNT(*) has no field-level dependency. If it is combined with named
+    # references, emitting only those names would understate the expression's
+    # inputs, so leave the full expression unresolved.
+    if wildcard_seen and references:
+        return None
+    return references
+
+
+def blueprint_lineage_details(blueprint):
+    """Return confirmed field edges and dependencies that cannot be resolved."""
+    tables = blueprint.get('tables', []) if isinstance(blueprint, dict) else []
+    if not isinstance(tables, list):
+        tables = []
+    table_by_name = {}
+    duplicate_table_names = set()
+    for table in tables:
+        if not isinstance(table, dict):
+            continue
+        table_name = table.get('name')
+        if not isinstance(table_name, str) or not table_name:
+            continue
+        if table_name in table_by_name:
+            duplicate_table_names.add(table_name)
+        else:
+            table_by_name[table_name] = table
+    graph, unresolved = [], []
+    supported = {'identity', 'sum', 'min', 'max', 'avg', 'count'}
+
+    for table in tables:
+        if not isinstance(table, dict):
+            continue
+        source = table.get('source')
+        columns = table.get('columns', [])
+        if not isinstance(columns, list):
+            continue
+        for column in columns:
+            if not isinstance(column, dict) or not isinstance(column.get('name'), str):
+                continue
+            table_name = table.get('name')
+            if not isinstance(table_name, str) or not table_name:
+                continue
+            target = f'{table_name}.{column["name"]}'
             expression = column.get('expression')
-            formula = f'{expression.upper()}({origin})' if expression else origin
-            dependencies = [f'{source}.{origin}']
-            if expression and groups:
-                formula += ' GROUP BY ' + ', '.join(groups)
-                dependencies.extend(f'{source}.{group}' for group in groups if group != origin)
-            graph.extend(edges(f"{table['name']}.{name}", dependencies, formula))
-    return graph
+            operation = (
+                'identity'
+                if expression is None
+                else expression.strip().lower() if isinstance(expression, str) else None
+            )
+            has_source_column = 'source_column' in column
+            source_column = column.get('source_column')
+            if (
+                operation in {'identity', 'sum', 'min', 'max', 'avg', 'count'}
+                and not has_source_column
+            ):
+                source_column = column['name']
+
+            item = {
+                'source': source,
+                'source_column': source_column,
+                'target': target,
+                'expression': expression,
+            }
+            if operation not in supported:
+                references = _expression_references(expression)
+                if references is None or not any(table for table, _ in references):
+                    unresolved.append(item | {'reason': 'unsupported_expression'})
+                    continue
+
+                dependencies = []
+                seen_references = set()
+                for reference_table, reference_column in references:
+                    reference = (
+                        f'{reference_table}.{reference_column}'
+                        if reference_table is not None else reference_column
+                    )
+                    if reference in seen_references:
+                        continue
+                    seen_references.add(reference)
+                    if reference_table is None:
+                        unresolved.append(item | {
+                            'reason': 'unqualified_source_column',
+                            'reference': reference,
+                        })
+                        continue
+                    if reference_table in duplicate_table_names:
+                        unresolved.append(item | {
+                            'reason': 'ambiguous_source_table',
+                            'reference': reference,
+                        })
+                        continue
+                    reference_source = table_by_name.get(reference_table)
+                    if reference_source is None:
+                        unresolved.append(item | {
+                            'reason': 'unknown_source_table',
+                            'reference': reference,
+                        })
+                        continue
+                    reference_columns = reference_source.get('columns', [])
+                    matching_columns = [
+                        candidate.get('name')
+                        for candidate in reference_columns
+                        if isinstance(candidate, dict)
+                        and candidate.get('name') == reference_column
+                    ] if isinstance(reference_columns, list) else []
+                    if not matching_columns:
+                        unresolved.append(item | {
+                            'reason': 'unknown_source_column',
+                            'reference': reference,
+                        })
+                        continue
+                    if len(matching_columns) > 1:
+                        unresolved.append(item | {
+                            'reason': 'ambiguous_source_column',
+                            'reference': reference,
+                        })
+                        continue
+                    dependencies.append(reference)
+
+                if dependencies:
+                    graph.extend(edges(target, dependencies, expression))
+                continue
+            if operation == 'count':
+                unresolved.append(item | {'reason': 'count_has_no_field_reference'})
+                continue
+            if operation not in {'identity', 'sum', 'min', 'max', 'avg'}:
+                unresolved.append(item | {'reason': 'unsupported_expression'})
+                continue
+            layer = table.get('layer')
+            if isinstance(layer, str):
+                layer = layer.upper()
+            if layer == 'ODS' and operation != 'identity':
+                unresolved.append(item | {'reason': 'unsupported_expression'})
+                continue
+            if not isinstance(source, str) or not source:
+                unresolved.append(item | {'reason': 'missing_source_table'})
+                continue
+            if not isinstance(source_column, str) or not source_column:
+                unresolved.append(item | {'reason': 'missing_source_column'})
+                continue
+
+            if source in duplicate_table_names:
+                unresolved.append(item | {'reason': 'ambiguous_source_table'})
+                continue
+            source_table = table_by_name.get(source)
+            if source_table is not None:
+                source_table_columns = source_table.get('columns', [])
+                source_columns = set()
+                if isinstance(source_table_columns, list):
+                    source_columns = {
+                        candidate.get('name')
+                        for candidate in source_table_columns
+                        if isinstance(candidate, dict)
+                        and isinstance(candidate.get('name'), str)
+                    }
+                if source_column not in source_columns:
+                    unresolved.append(item | {'reason': 'unknown_source_column'})
+                    continue
+            elif layer != 'ODS':
+                unresolved.append(item | {'reason': 'unknown_source_table'})
+                continue
+
+            group_by = table.get('group_by', [])
+            if operation in {'sum', 'min', 'max', 'avg'}:
+                if not isinstance(group_by, list) or any(
+                    not isinstance(group, str) or not group for group in group_by
+                ):
+                    unresolved.append(item | {
+                        'reason': 'invalid_group_by',
+                        'group_by': group_by,
+                    })
+                    continue
+                confirmed_groups = group_by
+                if source_table is not None:
+                    missing_groups = [
+                        group for group in group_by if group not in source_columns
+                    ]
+                    if missing_groups:
+                        unresolved.extend(
+                            item | {
+                                'reason': 'unknown_group_by_column',
+                                'group_by_column': group,
+                            }
+                            for group in missing_groups
+                        )
+                        confirmed_groups = [
+                            group for group in group_by if group in source_columns
+                        ]
+
+            formula = None
+            dependencies = [f'{source}.{source_column}']
+            if operation in {'sum', 'min', 'max', 'avg'}:
+                formula = f'{operation.upper()}({source_column})'
+                if group_by:
+                    formula += ' GROUP BY ' + ', '.join(group_by)
+                    dependencies.extend(
+                        f'{source}.{group}'
+                        for group in confirmed_groups
+                        if group != source_column
+                    )
+            graph.extend(edges(target, dependencies, formula))
+
+    return graph, unresolved
+
+
+def blueprint_lineage(blueprint):
+    return blueprint_lineage_details(blueprint)[0]
 
 
 def operate(action, payload, output):
@@ -284,7 +591,7 @@ def operate(action, payload, output):
     if not isinstance(blueprint, dict):
         raise ValueError('Provide the reviewed blueprint')
     sql = {dialect: compile_blueprint(blueprint, dialect) for dialect in DIALECTS}
-    lineage = blueprint_lineage(blueprint)
+    lineage, unresolved_lineage = blueprint_lineage_details(blueprint)
     data_root = Path(output)
     output = data_root / 'studio'
     output.mkdir(parents=True, exist_ok=True)
@@ -294,6 +601,7 @@ def operate(action, payload, output):
         counts = materialize_sqlite(dataset, blueprint, working)
         working.replace(output / (identifier + '.sqlite'))
     model_version = _persist_model_version(data_root, identifier, blueprint)
-    return dict(sql=sql, lineage=lineage, materialized=counts,
+    return dict(sql=sql, lineage=lineage, unresolved_lineage=unresolved_lineage,
+                materialized=counts,
                 download=f'/api/demo/v2/database/{identifier}',
                 model_version=model_version)

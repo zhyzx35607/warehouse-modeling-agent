@@ -73,12 +73,38 @@ export function traceField(edges, field) {
   }
   const upstream = walk('target', 'source')
   const downstream = walk('source', 'target')
+  const upstreamSources = [...upstream.path].map(edge => {
+    const separator = edge.source.lastIndexOf('.')
+    return {
+      source: edge.source,
+      target: edge.target,
+      model: separator > 0 ? edge.source.slice(0, separator) : '',
+      field: separator > 0 ? edge.source.slice(separator + 1) : edge.source,
+      resolved: separator > 0 && separator < edge.source.length - 1,
+      expression: edge.formula,
+    }
+  })
   return {
     upstream: [...upstream.fields].filter(f => f !== field),
     downstream: [...downstream.fields].filter(f => f !== field),
+    upstreamSources,
     fields: new Set([...upstream.fields, ...downstream.fields]),
     edges: new Set([...upstream.path, ...downstream.path]),
   }
+}
+
+export function findUniqueSavedLineageMatch(sourceField, details) {
+  if (typeof sourceField !== 'string' || !sourceField || !Array.isArray(details)) return null
+  const matches = []
+  for (const detail of details) {
+    if (!detail || typeof detail !== 'object' || !detail.version || detail.version.id === undefined
+      || !detail.blueprint || !Array.isArray(detail.blueprint.tables) || !Array.isArray(detail.lineage)
+      || detail.lineage.some(edge => !edge || typeof edge.source !== 'string' || typeof edge.target !== 'string')) {
+      return null
+    }
+    if (detail.lineage.some(edge => edge.source === sourceField || edge.target === sourceField)) matches.push(detail)
+  }
+  return matches.length === 1 ? matches[0] : null
 }
 
 export function layoutGraph(nodes, edges, layers) {

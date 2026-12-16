@@ -54,7 +54,13 @@ DBT_SCAFFOLD_MAX_REQUEST_BYTES = MAX_SOURCE_BYTES * 2 + 65536
 
 def _model_version_response(data_directory, version_id):
     metadata, blueprint = studio.get_model_version(data_directory, version_id)
-    return {'version': metadata, 'blueprint': blueprint}
+    lineage, unresolved_lineage = studio.blueprint_lineage_details(blueprint)
+    return {
+        'version': metadata,
+        'blueprint': blueprint,
+        'lineage': lineage,
+        'unresolved_lineage': unresolved_lineage,
+    }
 
 
 def _model_diff_response(data_directory, left_id, right_id):

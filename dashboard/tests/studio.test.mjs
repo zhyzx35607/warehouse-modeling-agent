@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   DIALECTS, LAYERS, MAX_UPLOAD_BYTES, csvFiles, importPayload, parseBlueprint,
-  traceField, layoutGraph, studioRequest, makeLineageNodes,
+  traceField, findUniqueSavedLineageMatch, layoutGraph, studioRequest, makeLineageNodes,
 } from '../src/utils/studio.js'
 
 const csv = (name, size = 12, content = 'id,value\n1,a\n') => ({
@@ -51,6 +51,33 @@ test('does not mark unrelated sibling branches as impacts', () => {
 })
 test('returns selected field even when no lineage edge exists', () => assert.equal(traceField([], 'unknown').fields.has('unknown'), true))
 test('preserves calculation formulas on lineage edges', () => assert.equal(traceField(edges, 'ads.daily.order_id').edges.has(edges[1]), true))
+test('explains resolved upstream fields with their model and expression', () => {
+  const result = traceField(edges, 'ads.daily.order_id')
+  const source = result.upstreamSources.find(item => item.source === 'ods.orders.id')
+  assert.deepEqual(source, {
+    source: 'ods.orders.id', target: 'dwd.orders.id', model: 'ods.orders', field: 'id',
+    resolved: true, expression: 'identity',
+  })
+})
+test('preserves unqualified upstream references as unresolved sources', () => {
+  const result = traceField([{source: 'amount', target: 'dws.sales.total'}], 'dws.sales.total')
+  assert.deepEqual(result.upstreamSources, [{
+    source: 'amount', target: 'dws.sales.total', model: '', field: 'amount',
+    resolved: false, expression: undefined,
+  }])
+})
+test('matches a saved graph by the complete source field ID', () => {
+  const detail = {version: {id: 'v1'}, blueprint, lineage: [{source: 'ods.orders.id', target: 'dwd_orders.id'}]}
+  assert.equal(findUniqueSavedLineageMatch('ods.orders.id', [detail]), detail)
+  assert.equal(findUniqueSavedLineageMatch('orders.id', [detail]), null)
+})
+test('does not navigate to missing, ambiguous, or unverifiable saved graphs', () => {
+  const first = {version: {id: 'v1'}, blueprint, lineage: [{source: 'ods.orders.id', target: 'dwd_orders.id'}]}
+  const second = {version: {id: 'v2'}, blueprint, lineage: [{source: 'ods.orders.id', target: 'dim.orders.id'}]}
+  assert.equal(findUniqueSavedLineageMatch('not.present', [first]), null)
+  assert.equal(findUniqueSavedLineageMatch('ods.orders.id', [first, second]), null)
+  assert.equal(findUniqueSavedLineageMatch('ods.orders.id', [first, {...second, lineage: undefined}]), null)
+})
 test('lays out nodes by the requested layer columns', () => {
   const graph = layoutGraph([{id:'a',layer:'ODS'}, {id:'b',layer:'ADS'}], [{source:'a',target:'b'}], ['ODS','ADS'])
   assert.equal(graph.points[0].x, 16)
