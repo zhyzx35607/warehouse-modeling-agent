@@ -194,11 +194,24 @@
       </div>
       <p v-if="lineageError" class="error" role="alert">{{ lineageError }}</p>
       <p v-if="lineageEdges.length" class="note">{{ exampleLineage ? '当前：电商指标示例' : '当前：已编译的模型' }}</p>
-      <StudioGraph v-if="lineageEdges.length" :nodes="lineageNodes" :edges="lineageEdges" :layers="LAYERS" :selected="selectedField" label="分层字段级血缘图" @select="selectedField = $event" />
+      <div v-if="lineageEdges.length" ref="lineageGraph">
+        <StudioGraph :nodes="lineageNodes" :edges="lineageEdges" :layers="LAYERS" :selected="selectedField" label="分层字段级血缘图" @select="selectedField = $event" />
+      </div>
       <p v-else class="note">导入编译后查看当前模型的血缘，或加载内置电商示例。</p>
       <div v-if="selectedField" class="impact" aria-live="polite">
         <h3>{{ selectedField }}</h3>
-        <p>上游 {{ trace.upstream.length }} 个字段：{{ trace.upstream.join('、') || '无' }}</p>
+        <h4>上游来源</h4>
+        <ul v-if="trace.upstreamSources?.length" class="lineage-sources">
+          <li v-for="(source, index) in trace.upstreamSources" :key="`${source.target || 'target'}-${index}`">
+            <template v-if="source.resolved">
+              来源模型 <code>{{ source.model }}</code> · 字段 <code>{{ source.field }}</code>
+              <button v-if="source.source" type="button" class="subtle" @click="selectLineageSource(source.source)">在图中查看此来源</button>
+            </template>
+            <strong v-else class="lineage-unresolved">未解析来源</strong> <code v-if="!source.resolved">{{ source.source }}</code>
+            <p v-if="source.expression" class="note">原始转换表达式：<code>{{ source.expression }}</code></p>
+          </li>
+        </ul>
+        <p v-else class="note">没有可展示的上游来源。</p>
         <p>下游 {{ trace.downstream.length }} 个字段：{{ trace.downstream.join('、') || '无' }}</p>
         <ul><li v-for="(edge, i) in trace.edges" :key="i"><code>{{ edge.source }}</code> → <code>{{ edge.target }}</code><template v-if="edge.formula"> · <code>{{ edge.formula }}</code></template></li></ul>
       </div>
@@ -333,6 +346,7 @@ const previewError = ref('')
 const previewMessage = ref('')
 const selectedTable = ref('')
 const selectedField = ref('')
+const lineageGraph = ref(null)
 const exampleLineage = ref(null)
 const lineageLoading = ref(false)
 const lineageError = ref('')
@@ -832,6 +846,11 @@ function showImportLineage() {
   lineageLoading.value = false
   selectedField.value = ''
   lineageError.value = ''
+}
+
+function selectLineageSource(field) {
+  selectedField.value = field
+  lineageGraph.value?.scrollIntoView({behavior: 'smooth', block: 'center'})
 }
 
 async function loadExample() {

@@ -217,22 +217,148 @@ def dataset_from(payload):
             raise ValueError('Could not read the SQLite upload') from exc
 
 
-def blueprint_lineage(blueprint):
-    graph = []
-    for table in blueprint['tables']:
-        source = table['source']
-        groups = table.get('group_by', [])
-        for column in table['columns']:
-            name = column['name']
-            origin = column.get('source_column', name)
+def blueprint_lineage_details(blueprint):
+    """Return confirmed field edges and dependencies that cannot be resolved."""
+    tables = blueprint.get('tables', []) if isinstance(blueprint, dict) else []
+    if not isinstance(tables, list):
+        tables = []
+    table_by_name = {}
+    duplicate_table_names = set()
+    for table in tables:
+        if not isinstance(table, dict):
+            continue
+        table_name = table.get('name')
+        if not isinstance(table_name, str) or not table_name:
+            continue
+        if table_name in table_by_name:
+            duplicate_table_names.add(table_name)
+        else:
+            table_by_name[table_name] = table
+    graph, unresolved = [], []
+    supported = {'identity', 'sum', 'min', 'max', 'avg', 'count'}
+
+    for table in tables:
+        if not isinstance(table, dict):
+            continue
+        source = table.get('source')
+        columns = table.get('columns', [])
+        if not isinstance(columns, list):
+            continue
+        for column in columns:
+            if not isinstance(column, dict) or not isinstance(column.get('name'), str):
+                continue
+            table_name = table.get('name')
+            if not isinstance(table_name, str) or not table_name:
+                continue
+            target = f'{table_name}.{column["name"]}'
             expression = column.get('expression')
-            formula = f'{expression.upper()}({origin})' if expression else origin
-            dependencies = [f'{source}.{origin}']
-            if expression and groups:
-                formula += ' GROUP BY ' + ', '.join(groups)
-                dependencies.extend(f'{source}.{group}' for group in groups if group != origin)
-            graph.extend(edges(f"{table['name']}.{name}", dependencies, formula))
-    return graph
+            operation = (
+                'identity'
+                if expression is None
+                else expression.strip().lower() if isinstance(expression, str) else None
+            )
+            has_source_column = 'source_column' in column
+            source_column = column.get('source_column')
+            if (
+                operation in {'identity', 'sum', 'min', 'max', 'avg', 'count'}
+                and not has_source_column
+            ):
+                source_column = column['name']
+
+            item = {
+                'source': source,
+                'source_column': source_column,
+                'target': target,
+                'expression': expression,
+            }
+            if operation not in supported:
+                unresolved.append(item | {'reason': 'unsupported_expression'})
+                continue
+            if operation == 'count':
+                unresolved.append(item | {'reason': 'count_has_no_field_reference'})
+                continue
+            if operation not in {'identity', 'sum', 'min', 'max', 'avg'}:
+                unresolved.append(item | {'reason': 'unsupported_expression'})
+                continue
+            layer = table.get('layer')
+            if isinstance(layer, str):
+                layer = layer.upper()
+            if layer == 'ODS' and operation != 'identity':
+                unresolved.append(item | {'reason': 'unsupported_expression'})
+                continue
+            if not isinstance(source, str) or not source:
+                unresolved.append(item | {'reason': 'missing_source_table'})
+                continue
+            if not isinstance(source_column, str) or not source_column:
+                unresolved.append(item | {'reason': 'missing_source_column'})
+                continue
+
+            if source in duplicate_table_names:
+                unresolved.append(item | {'reason': 'ambiguous_source_table'})
+                continue
+            source_table = table_by_name.get(source)
+            if source_table is not None:
+                source_table_columns = source_table.get('columns', [])
+                source_columns = set()
+                if isinstance(source_table_columns, list):
+                    source_columns = {
+                        candidate.get('name')
+                        for candidate in source_table_columns
+                        if isinstance(candidate, dict)
+                        and isinstance(candidate.get('name'), str)
+                    }
+                if source_column not in source_columns:
+                    unresolved.append(item | {'reason': 'unknown_source_column'})
+                    continue
+            elif layer != 'ODS':
+                unresolved.append(item | {'reason': 'unknown_source_table'})
+                continue
+
+            group_by = table.get('group_by', [])
+            if operation in {'sum', 'min', 'max', 'avg'}:
+                if not isinstance(group_by, list) or any(
+                    not isinstance(group, str) or not group for group in group_by
+                ):
+                    unresolved.append(item | {
+                        'reason': 'invalid_group_by',
+                        'group_by': group_by,
+                    })
+                    continue
+                confirmed_groups = group_by
+                if source_table is not None:
+                    missing_groups = [
+                        group for group in group_by if group not in source_columns
+                    ]
+                    if missing_groups:
+                        unresolved.extend(
+                            item | {
+                                'reason': 'unknown_group_by_column',
+                                'group_by_column': group,
+                            }
+                            for group in missing_groups
+                        )
+                        confirmed_groups = [
+                            group for group in group_by if group in source_columns
+                        ]
+
+            formula = None
+            dependencies = [f'{source}.{source_column}']
+            if operation in {'sum', 'min', 'max', 'avg'}:
+                formula = f'{operation.upper()}({source_column})'
+                if group_by:
+                    formula += ' GROUP BY ' + ', '.join(group_by)
+                    dependencies.extend(
+                        f'{source}.{group}'
+                        for group in confirmed_groups
+                        if group != source_column
+                    )
+            graph.extend(edges(target, dependencies, formula))
+
+    return graph, unresolved
+
+
+def blueprint_lineage(blueprint):
+    return blueprint_lineage_details(blueprint)[0]
 
 
 def operate(action, payload, output):
@@ -284,7 +410,7 @@ def operate(action, payload, output):
     if not isinstance(blueprint, dict):
         raise ValueError('Provide the reviewed blueprint')
     sql = {dialect: compile_blueprint(blueprint, dialect) for dialect in DIALECTS}
-    lineage = blueprint_lineage(blueprint)
+    lineage, unresolved_lineage = blueprint_lineage_details(blueprint)
     data_root = Path(output)
     output = data_root / 'studio'
     output.mkdir(parents=True, exist_ok=True)
@@ -294,6 +420,7 @@ def operate(action, payload, output):
         counts = materialize_sqlite(dataset, blueprint, working)
         working.replace(output / (identifier + '.sqlite'))
     model_version = _persist_model_version(data_root, identifier, blueprint)
-    return dict(sql=sql, lineage=lineage, materialized=counts,
+    return dict(sql=sql, lineage=lineage, unresolved_lineage=unresolved_lineage,
+                materialized=counts,
                 download=f'/api/demo/v2/database/{identifier}',
                 model_version=model_version)
