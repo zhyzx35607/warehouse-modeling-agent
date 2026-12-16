@@ -92,6 +92,33 @@ def preview_table(root: Path, run_id: str, table: str, limit: int = 25, offset: 
                 'total': db.execute(f'SELECT COUNT(*) FROM {quote(table)}').fetchone()[0], 'limit': limit, 'offset': offset}
 
 
+def quality_table(root: Path, run_id: str, table: str) -> dict:
+    report = get_run(root, run_id)
+    if table not in set(COLUMNS) | {model['name'] for model in report['models']}:
+        raise ValueError('Unknown source or materialized table')
+    with closing(readonly_database(root, run_id)) as db:
+        table_name = quote(table)
+        total = db.execute(f'SELECT COUNT(*) FROM {table_name}').fetchone()[0]
+        columns = [row[1] for row in db.execute(f'PRAGMA table_info({table_name})')]
+        profiles = []
+        for column in columns:
+            column_name = quote(column)
+            null_count, unique_count = db.execute(
+                f'SELECT COUNT(*) - COUNT({column_name}), COUNT(DISTINCT {column_name}) FROM {table_name}'
+            ).fetchone()
+            examples = [row[0] for row in db.execute(
+                f'SELECT {column_name} FROM {table_name} WHERE {column_name} IS NOT NULL ORDER BY rowid LIMIT 3'
+            )]
+            profiles.append({
+                'name': column,
+                'null_count': null_count,
+                'null_rate': null_count / total if total else 0.0,
+                'unique_count': unique_count,
+                'examples': examples,
+            })
+    return {'table': table, 'total': total, 'columns': profiles}
+
+
 def export_tables_xlsx(root: Path, run_id: str, tables: list[str]) -> bytes:
     """Export complete, allowlisted source or materialized tables from one run."""
     report = get_run(root, run_id)

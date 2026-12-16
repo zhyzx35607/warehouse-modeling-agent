@@ -350,6 +350,8 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.send_bytes(artifact.read_bytes(), 'application/octet-stream', filename=parts[2])
                 if len(parts) == 3 and parts[1] == 'tables':
                     return self.send_json(history.preview_table(ROOT, run_id, parts[2], int(query.get('limit', ['25'])[0]), int(query.get('offset', ['0'])[0])))
+                if len(parts) == 4 and parts[1] == 'tables' and parts[3] == 'quality':
+                    return self.send_json(history.quality_table(ROOT, run_id, parts[2]))
                 return self.send_json({'detail': 'Unknown route'}, 404)
             if path.startswith('/api/') or path.startswith('/ws'):
                 return self.send_json({'detail': 'This endpoint requires the live server; offline lab supports /api/demo/* only.'}, 409)
