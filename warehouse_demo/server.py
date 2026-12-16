@@ -49,6 +49,7 @@ from warehouse_modeling_agent.group_summary import (
 )
 
 ROOT = Path(__file__).resolve().parent.parent
+DASHBOARD_DIST = ROOT / 'dashboard' / 'dist'
 DBT_SCAFFOLD_MAX_REQUEST_BYTES = MAX_SOURCE_BYTES * 2 + 65536
 
 
@@ -77,7 +78,7 @@ def _model_diff_response(data_directory, left_id, right_id):
 
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
-        super().__init__(*args, directory=str(ROOT/'dashboard'/'dist'), **kwargs)
+        super().__init__(*args, directory=str(DASHBOARD_DIST), **kwargs)
 
     def send_bytes(self, data, content_type, status=200, filename=None, headers=None):
         self.send_response(status)
@@ -355,7 +356,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({'detail': 'Unknown route'}, 404)
             if path.startswith('/api/') or path.startswith('/ws'):
                 return self.send_json({'detail': 'This endpoint requires the live server; offline lab supports /api/demo/* only.'}, 409)
-            if not (ROOT/'dashboard'/'dist'/'index.html').exists():
+            if not (DASHBOARD_DIST/'index.html').exists():
                 return self.send_json({'detail': 'Build dashboard with npm ci && npm run build, or use CLI: python -m warehouse_demo'}, 503)
             if '.' not in path.rsplit('/', 1)[-1]:
                 self.path = '/index.html'

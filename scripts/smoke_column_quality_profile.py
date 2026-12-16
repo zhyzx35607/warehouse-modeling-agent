@@ -136,19 +136,21 @@ def main() -> int:
         try:
             environment = os.environ | {"TMPDIR": temporary}
             environment["NODE_OPTIONS"] = "--max-old-space-size=2048"
-            subprocess.run(
-                ["npm", "run", "build"],
-                text=True,
-                cwd=ROOT / "dashboard",
-                env=environment,
-                check=True,
-                timeout=240,
-            )
+            dashboard_dist = ROOT / "dashboard" / "dist"
+            if not (dashboard_dist / "index.html").is_file():
+                subprocess.run(
+                    ["npm", "run", "build"],
+                    text=True,
+                    cwd=ROOT / "dashboard",
+                    env=environment,
+                    check=True,
+                    timeout=240,
+                )
 
             class QuietHandler(server.Handler):
                 def __init__(self, *args, **kwargs):
                     SimpleHTTPRequestHandler.__init__(
-                        self, *args, directory=str(ROOT / "dashboard" / "dist"), **kwargs
+                        self, *args, directory=str(dashboard_dist), **kwargs
                     )
 
                 def log_message(self, format, *args):
