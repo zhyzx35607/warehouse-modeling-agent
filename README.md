@@ -726,7 +726,7 @@ python -m src.lineage_impact.cli examples/lineage-impact/schema-change.json
 
 在 `/studio` 的“字段级血缘与变更影响”面板编译模型后，点击血缘图中的字段，可查看已解析的来源模型、来源字段及原始公式或表达式。无法确认的来源会显示“未解析来源”、原始引用或表达式及未解析原因，不会作为已确认来源显示。编译响应和已保存模型版本详情均提供 `lineage` 与 `unresolved_lineage`；版本详情接口为 `GET /api/demo/v2/model-versions/<id>`。
 
-在仓库根目录运行 `python3 scripts/smoke_upstream_field_explanation.py --screenshots-dir docs/screenshots/upstream-field-explanation` 可通过真实 Studio 浏览器流程检查已解析与未解析来源说明并保留截图。省略 `--screenshots-dir` 时截图保存在临时目录，脚本会打印实际路径；验证使用临时合成模型并确认原模型文件未改动。
+在仓库根目录运行 `python3 scripts/smoke_upstream_field_explanation.py --screenshots-dir docs/screenshots/upstream-field-explanation` 可通过真实 Studio 浏览器流程检查已解析与未解析来源说明、跨模型跳转并保留截图。省略 `--screenshots-dir` 时截图保存在新建的临时目录，脚本会打印实际路径；验证使用临时合成 CSV，并通过 SHA-256 确认导入的原始 CSV 和仓库零售模型样例文件均未改动。验收截图与记录见[字段上游来源独立验收](docs/upstream-field-explanation-acceptance.md)。
 
 ## 导出模型运行结果为 Excel
 

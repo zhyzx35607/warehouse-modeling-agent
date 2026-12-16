@@ -92,10 +92,19 @@ jobs:
         working-directory: .
         env:
           TMPDIR: ${{ runner.temp }}
+      - run: python3 ../scripts/smoke_upstream_field_explanation.py --screenshots-dir "${TMPDIR}/upstream-field-explanation-screenshots"
+        env:
+          TMPDIR: ${{ runner.temp }}
       - run: python scripts/smoke_column_impact.py
         working-directory: .
         env:
           TMPDIR: ${{ runner.temp }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upstream-field-explanation-screenshots
+          path: ${{ runner.temp }}/upstream-field-explanation-screenshots/
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:
