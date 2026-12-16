@@ -140,6 +140,7 @@
       <p v-if="modelDiffSameVersion" class="error" role="alert">左右版本必须不同。</p>
       <p v-if="modelDiffError" class="error" role="alert">{{ modelDiffError }}</p>
       <template v-if="modelDiffResult">
+        <p v-if="modelDiffImpactItems.length" class="note">可为新增、删除字段和字段类型变更预览下游影响；新增字段按变更后版本分析，删除和类型变更按变更前版本分析。</p>
         <div class="diff-summary" aria-label="差异摘要">
           <div><strong>{{ modelDiffSummary.added ?? 0 }}</strong><span>新增</span></div>
           <div><strong>{{ modelDiffSummary.removed ?? 0 }}</strong><span>删除</span></div>
@@ -168,6 +169,32 @@
                 <strong>{{ diffIdentity(item) }}</strong>
               </div>
               <p v-if="item.changed_properties?.length" class="note">变更字段：{{ item.changed_properties.join('、') }}</p>
+              <div v-if="section.key === 'fields' && modelDiffImpactChange(item)" class="diff-impact-preview">
+                <button type="button" class="subtle" :disabled="modelDiffLoading || modelDiffImpactState(item).loading" @click="loadModelDiffImpact(item)">
+                  {{ modelDiffImpactState(item).loading ? '正在分析下游影响…' : modelDiffImpactState(item).result ? '重新分析下游影响' : '预览下游影响' }}
+                </button>
+                <span class="note">{{ modelDiffImpactChange(item).versionSide === 'after' ? '按变更后版本分析' : '按变更前版本分析' }}</span>
+                <p v-if="modelDiffImpactState(item).error" class="error" role="alert">{{ modelDiffImpactState(item).error }}</p>
+                <div v-if="modelDiffImpactState(item).result" class="diff-impact-result" aria-live="polite">
+                  <strong>{{ columnImpactStatusLabel(modelDiffImpactState(item).result.status) }}</strong>
+                  <template v-if="modelDiffImpactState(item).result.impacted_assets?.length">
+                    <p>发现 {{ modelDiffImpactState(item).result.impacted_assets.length }} 条下游字段引用：</p>
+                    <ul>
+                      <li v-for="(asset, assetIndex) in modelDiffImpactState(item).result.impacted_assets" :key="`${asset.location || asset.field || 'asset'}-${assetIndex}`">
+                        <strong>{{ asset.location || asset.field || '未知字段' }}</strong>
+                        <span v-if="asset.formula"> · 公式 <code>{{ asset.formula }}</code></span>
+                        <span v-if="asset.path?.length"> · 路径 <code>{{ asset.path.join(' → ') }}</code></span>
+                      </li>
+                    </ul>
+                  </template>
+                  <p v-else-if="modelDiffImpactState(item).result.status === 'no_impact'">没有找到引用此字段的下游模型字段。</p>
+                  <p v-else-if="modelDiffImpactState(item).result.status === 'missing_field'">旧版中找不到此字段，无法分析下游影响。</p>
+                  <template v-else-if="modelDiffImpactState(item).result.cycle_edges?.length">
+                    <p>分析发现循环依赖；以下循环边已跳过重复遍历：</p>
+                    <ul><li v-for="(edge, edgeIndex) in modelDiffImpactState(item).result.cycle_edges" :key="edgeIndex"><code>{{ edge.source || edge[0] }}</code> → <code>{{ edge.target || edge[1] }}</code></li></ul>
+                  </template>
+                </div>
+              </div>
               <div class="diff-values">
                 <div v-if="item.change !== 'added'">
                   <span class="diff-value-label">{{ item.change === 'removed' ? '旧版定义' : '变更前' }}</span>
@@ -380,12 +407,15 @@ const modelDiffRightId = ref('')
 const modelDiffResult = ref(null)
 const modelDiffLoading = ref(false)
 const modelDiffError = ref('')
+const modelDiffImpactStates = ref({})
 let importVersion = 0
 let exampleVersion = 0
 let lineageNavigationRequest = 0
 let handoffVersion = 0
 let modelVersionsRequest = 0
 let modelDiffRequest = 0
+let modelDiffImpactGeneration = 0
+const modelDiffImpactRequests = new Map()
 let columnImpactBlueprintRequest = 0
 let columnImpactRequest = 0
 let previewRequest = 0
@@ -483,6 +513,8 @@ const modelDiffSections = computed(() => [
   {key: 'fields', label: '字段差异', items: modelDiffResult.value?.diff?.fields || []},
   {key: 'relationships', label: '关系差异', items: modelDiffResult.value?.diff?.relationships || []},
 ])
+const modelDiffImpactItems = computed(() => modelDiffSections.value
+  .find(section => section.key === 'fields')?.items.filter(item => modelDiffImpactChange(item)) || [])
 const modelDiffSameVersion = computed(() => hasModelVersion(modelDiffLeftId.value) && hasModelVersion(modelDiffRightId.value)
   && String(modelDiffLeftId.value) === String(modelDiffRightId.value))
 const canCompareModels = computed(() => hasModelVersion(modelDiffLeftId.value)
@@ -571,6 +603,62 @@ function diffItemKey(section, item) {
 
 function diffItemId(section, index) {
   return `model-diff-${section}-${index}`
+}
+
+function modelDiffImpactChange(item) {
+  if (!item || typeof item.table !== 'string' || typeof item.name !== 'string') return null
+  if (item.change === 'added') return {change: 'added', versionSide: 'after'}
+  if (item.change === 'removed') return {change: 'removed', versionSide: 'before'}
+  if (item.change === 'modified' && item.changed_properties?.includes('type')
+    && typeof item.after?.type === 'string' && item.after.type.trim()) {
+    return {change: 'type_incompatible', newType: item.after.type, versionSide: 'before'}
+  }
+  return null
+}
+
+function modelDiffImpactKey(item) {
+  return JSON.stringify([item.table, item.name])
+}
+
+function modelDiffImpactState(item) {
+  return modelDiffImpactStates.value[modelDiffImpactKey(item)] || {}
+}
+
+function clearModelDiffImpactPreviews() {
+  modelDiffImpactGeneration++
+  modelDiffImpactStates.value = {}
+  modelDiffImpactRequests.clear()
+}
+
+async function loadModelDiffImpact(item) {
+  const change = modelDiffImpactChange(item)
+  if (!change || modelDiffLoading.value) return
+  const versionId = change.versionSide === 'after' ? modelDiffRightId.value : modelDiffLeftId.value
+  if (!hasModelVersion(versionId)) return
+  const key = modelDiffImpactKey(item)
+  const generation = modelDiffImpactGeneration
+  const request = (modelDiffImpactRequests.get(key) || 0) + 1
+  modelDiffImpactRequests.set(key, request)
+  modelDiffImpactStates.value[key] = {loading: true, error: '', result: null}
+  const body = {
+    version_id: versionId,
+    table: item.table,
+    field: item.name,
+    change: change.change,
+  }
+  if (change.change === 'type_incompatible') body.new_type = change.newType
+  try {
+    const result = await responseValue(await fetch('/api/demo/v2/column-impact', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
+    }), '预览字段下游影响失败')
+    if (generation === modelDiffImpactGeneration && request === modelDiffImpactRequests.get(key)) {
+      modelDiffImpactStates.value[key] = {loading: false, error: '', result}
+    }
+  } catch (exception) {
+    if (generation === modelDiffImpactGeneration && request === modelDiffImpactRequests.get(key)) {
+      modelDiffImpactStates.value[key] = {loading: false, error: exception.message || '预览字段下游影响失败。', result: null}
+    }
+  }
 }
 
 function locateDiffItem(section, index) {
@@ -706,6 +794,7 @@ async function loadModelDiff() {
     if (modelDiffSameVersion.value) modelDiffError.value = '请选择两个不同的模型版本。'
     return
   }
+  clearModelDiffImpactPreviews()
   const request = ++modelDiffRequest
   modelDiffLoading.value = true
   try {
@@ -825,9 +914,12 @@ watch(() => route.query.dataset_id, async datasetId => {
 }, {immediate: true})
 
 watch([modelDiffLeftId, modelDiffRightId], () => {
+  modelDiffRequest++
+  modelDiffLoading.value = false
   modelDiffResult.value = null
   modelDiffError.value = ''
-})
+  clearModelDiffImpactPreviews()
+}, {flush: 'sync'})
 
 onMounted(loadModelVersions)
 
@@ -1094,6 +1186,13 @@ fieldset { padding: 12px; border: 1px solid #8596a0; border-radius: 8px; display
 .change-added { background: #26734d; }
 .change-removed { background: #b14236; }
 .change-modified { background: #946e1f; }
+.diff-impact-preview { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px; margin-top: 10px; border-left: 3px solid var(--color-accent, #087f8c); background: var(--color-bg-elevated, #f7fafb); }
+.diff-impact-preview > .note { margin: 0; }
+.diff-impact-preview > .error, .diff-impact-result { flex-basis: 100%; min-width: 0; margin: 0; }
+.diff-impact-result { padding-top: 4px; }
+.diff-impact-result > p { margin: 6px 0; }
+.diff-impact-result ul { max-height: 200px; overflow: auto; padding-left: 22px; margin: 6px 0 0; }
+.diff-impact-result code { overflow-wrap: anywhere; }
 .diff-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
 .diff-values > div { min-width: 0; }
 .diff-values > div:only-child { grid-column: 1 / -1; }

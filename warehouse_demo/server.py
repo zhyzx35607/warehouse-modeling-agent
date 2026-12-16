@@ -436,8 +436,8 @@ class Handler(SimpleHTTPRequestHandler):
                 ))
             if column_impact_request:
                 change = payload.get('change')
-                if change not in {'removed', 'renamed', 'type_incompatible'}:
-                    raise ValueError('change must be removed, renamed or type_incompatible')
+                if change not in {'added', 'removed', 'renamed', 'type_incompatible'}:
+                    raise ValueError('change must be added, removed, renamed or type_incompatible')
                 expected = {'version_id', 'table', 'field', 'change'}
                 if change == 'renamed':
                     expected.add('new_name')
