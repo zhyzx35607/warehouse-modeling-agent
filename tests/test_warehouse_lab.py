@@ -2,9 +2,13 @@ from contextlib import closing
 import io
 import json
 import sqlite3
+from http.server import ThreadingHTTPServer
+import threading
+from urllib.request import urlopen
 import zipfile
 import pytest
 
+from warehouse_demo import server
 from warehouse_demo.pipeline import run
 from warehouse_demo.sources import parse_sources, read_directory, sample_sources
 from warehouse_demo import history
@@ -64,6 +68,42 @@ def test_preview_is_paginated_readonly_and_rejects_sql(tmp_path):
     for table in ['sqlite_master', 'orders; DELETE FROM orders', '../warehouse.sqlite']:
         with pytest.raises(ValueError): history.preview_table(tmp_path, 'first', table)
     with pytest.raises(ValueError): history.preview_table(tmp_path, 'first', 'orders', limit=101)
+
+
+def test_table_quality_http_profiles_real_run_values_readonly(tmp_path, monkeypatch):
+    run(tmp_path/'.demo-data'/'first', orders=5)
+    database = tmp_path/'.demo-data'/'first'/'warehouse.sqlite'
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute('UPDATE dwd_order SET order_id=NULL WHERE order_id=1')
+
+    monkeypatch.setattr(server, 'ROOT', tmp_path)
+    httpd = ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with urlopen(
+            f'http://127.0.0.1:{httpd.server_port}/api/demo/runs/first/tables/dwd_order/quality',
+            timeout=3,
+        ) as response:
+            assert response.status == 200
+            quality = json.loads(response.read())
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=2)
+
+    assert quality['table'] == 'dwd_order' and quality['total'] == 5
+    order_id = next(column for column in quality['columns'] if column['name'] == 'order_id')
+    assert order_id == {
+        'name': 'order_id',
+        'null_count': 1,
+        'null_rate': 0.2,
+        'unique_count': 4,
+        'examples': [2, 3, 4],
+    }
+    assert len(order_id['examples']) <= 3
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute('SELECT COUNT(*) FROM dwd_order WHERE order_id IS NULL').fetchone()[0] == 1
 
 
 def test_revalidation_detects_mutation_without_overwriting_report(tmp_path):
