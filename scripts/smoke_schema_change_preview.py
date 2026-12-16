@@ -94,7 +94,6 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="schema-change-preview-smoke-") as data_directory:
         environment = os.environ.copy()
         environment["WAREHOUSE_STUDIO_DATA"] = str(Path(data_directory) / "studio-data")
-        environment.setdefault("PLAYWRIGHT_BROWSERS_PATH", "/root/.cache/ms-playwright")
         server = subprocess.Popen(
             [
                 sys.executable,
