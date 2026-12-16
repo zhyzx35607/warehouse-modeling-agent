@@ -96,6 +96,10 @@ jobs:
         working-directory: .
         env:
           TMPDIR: ${{ runner.temp }}
+      - run: python scripts/smoke_schema_change_preview.py
+        working-directory: .
+        env:
+          TMPDIR: ${{ runner.temp }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

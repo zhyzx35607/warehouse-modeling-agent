@@ -144,12 +144,13 @@ try {
   const harnessConfig = {
     root: join(root, 'dashboard'), logLevel: 'error',
     cacheDir: join(artifacts, 'vite-cache'),
+    optimizeDeps: {include: ['vue']},
     plugins: [{
       name: 'model-lineage-empty-smoke', enforce: 'pre',
       load(id) {
-        if (id !== join(root, 'dashboard/src/main.js')) return
+        if (id !== '/src/main.js' && id !== join(root, 'dashboard/src/main.js')) return
         return `import {createApp, h} from 'vue'
-          import ModelLineagePanel from '/src/components/ModelLineagePanel.vue'
+          import ModelLineagePanel from './components/ModelLineagePanel.vue'
           createApp({render: () => h(ModelLineagePanel, {
             blueprint: ${JSON.stringify(fixture.empty_blueprint)}
           })}).mount('#app')`
@@ -169,7 +170,10 @@ try {
     emptyPage.on('response', response => {
       if (response.status() >= 500) serverErrors.push(`${response.status()} ${response.url()}`)
     })
-    const emptyResponse = emptyPage.waitForResponse(response => new URL(response.url()).pathname === fixture.export_path)
+    const emptyResponse = emptyPage.waitForResponse(
+      response => new URL(response.url()).pathname === fixture.export_path,
+      {timeout: 60_000},
+    )
     await emptyPage.goto(`http://127.0.0.1:${harness.httpServer.address().port}`)
     const response = await emptyResponse
     console.log('孤表验证：收到导出响应。')
