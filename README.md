@@ -289,6 +289,20 @@ python scripts/smoke_model_version_compare.py --screenshots-dir docs/screenshots
 
 验证逐项对照真实 API 响应中的完整前后定义，覆盖表/独立删除字段/无名关系的鼠标及键盘定位、移动视口、反向值、切换版本清理、同版本保护和真实 JSON 下载；页面错误、`console.error` 及 HTTP 5xx 必须均为零。截图包括正向、删除关系定位、反向及排序零差异。不传 `--screenshots-dir` 时使用临时截图目录，并在输出中打印路径。不改动仓库中的示例 CSV。
 
+排查本地或 CI 失败时，可先确认使用已安装 `.[dev]` 的 Python 环境，并按需重装看板依赖或 Chromium。若 Linux 上 Chromium 已安装但启动报共享库缺失，可单独安装系统依赖。失败运行可指定临时截图目录，浏览器阶段会尝试保存 `model-version-compare-failure.png` 并输出路径；CI 的 dashboard job 会在结束后上传 `model-version-compare-screenshots` 产物，失败时也可从 Actions 运行中下载。
+
+```bash
+npm --prefix dashboard ci --ignore-scripts --include=optional
+(cd dashboard && npx playwright install --with-deps chromium)
+python scripts/smoke_model_version_compare.py --screenshots-dir "${TMPDIR:-/tmp}/model-version-compare-screenshots"
+```
+
+若 Chromium 已安装但 Linux 缺少共享库，可单独执行以下系统依赖安装命令后重试冒烟脚本：
+
+```bash
+(cd dashboard && npx playwright install-deps chromium)
+```
+
 启动本地看板后打开 <http://127.0.0.1:8000/studio>，完成至少两次编译，再选择两个版本执行比较。服务也提供以下接口，接口返回 JSON，`<id>` 是版本列表中的版本标识：
 
 - `GET /api/demo/v2/model-versions` 获取版本列表。响应的 `versions` 数组包含 `id`、`created_at`、`table_count` 和 `field_count`。

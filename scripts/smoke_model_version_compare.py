@@ -16,6 +16,8 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from PIL import Image
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -46,6 +48,24 @@ def request_json(url: str, payload: dict | None = None) -> dict:
     result = json.loads(response_body.decode("utf-8"))
     assert isinstance(result, dict), (url, result)
     return result
+
+
+def assert_readable_screenshot(path: Path) -> None:
+    with Image.open(path) as screenshot:
+        assert screenshot.format == "PNG", (path, screenshot.format)
+        screenshot.verify()
+
+    with Image.open(path) as screenshot:
+        screenshot.load()
+        assert screenshot.width >= 100 and screenshot.height >= 100, (
+            path,
+            screenshot.size,
+        )
+        colors = screenshot.convert("RGB").getcolors(maxcolors=256)
+        assert colors is None or len(colors) >= 8, (
+            path,
+            "截图像素过于单一",
+        )
 
 
 def main() -> int:
@@ -187,21 +207,30 @@ def main() -> int:
                     f"模型版本比较浏览器实跑失败，退出码 {browser.returncode}"
                 )
 
-            for screenshot_name in (
+            screenshot_names = (
                 "forward",
                 "located-removed-relationship",
                 "reverse",
                 "sorted-only",
-            ):
-                screenshot = screenshots / f"model-version-compare-{screenshot_name}.png"
+            )
+            expected_screenshots = {
+                (screenshots / f"model-version-compare-{name}.png").resolve()
+                for name in screenshot_names
+            }
+            for screenshot in expected_screenshots:
                 assert screenshot.is_file() and screenshot.stat().st_size > 0, screenshot
+                assert_readable_screenshot(screenshot)
 
             screenshot_paths = re.findall(
                 r"^MODEL_VERSION_COMPARE_SCREENSHOT_[A-Z_]+=(.+)$",
                 browser.stdout,
                 re.MULTILINE,
             )
-            assert len(screenshot_paths) == 4, browser.stdout
+            assert len(screenshot_paths) == len(expected_screenshots), browser.stdout
+            assert {Path(path).resolve() for path in screenshot_paths} == expected_screenshots, (
+                screenshot_paths,
+                expected_screenshots,
+            )
             print(f"MODEL_VERSION_COMPARE_VERSIONS={','.join(version_ids)}")
             print(f"MODEL_VERSION_COMPARE_SCREENSHOT_DIR={screenshots}")
             print(
