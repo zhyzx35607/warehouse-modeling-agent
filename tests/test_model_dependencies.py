@@ -27,6 +27,7 @@ def test_retail_blueprint_reports_direct_and_transitive_source_chains():
             {"name": "ods_sales", "layer": "ODS", "source": "sales", "distance": 3},
         ],
         "downstream": [],
+        "unresolved": [],
     }
 
     reverse = model_dependencies(blueprint, "ods_sales")
@@ -73,6 +74,7 @@ def test_ods_external_same_name_input_is_not_a_model_dependency():
     assert result["downstream"] == [
         {"name": "dwd_sales", "layer": "DWD", "source": "ods_sales", "distance": 1},
     ]
+    assert result["unresolved"] == []
     assert model_dependencies(blueprint, "sales")["downstream"] == []
 
 
@@ -86,4 +88,27 @@ def test_unknown_table_is_rejected_and_isolated_table_has_no_dependencies():
         "table": {"name": "standalone", "layer": "DWD", "source": "external"},
         "upstream": [],
         "downstream": [],
+        "unresolved": [{
+            "table": "standalone",
+            "source": "external",
+            "reason": "unknown_source_table",
+        }],
     }
+
+
+def test_missing_model_source_is_reported_for_reachable_tables_only():
+    blueprint = {
+        "tables": [
+            {"name": "dwd_sales", "layer": "DWD", "source": "renamed_ods_sales"},
+            {"name": "dws_sales", "layer": "DWS", "source": "dwd_sales"},
+            {"name": "unrelated", "layer": "DWD", "source": "external"},
+        ]
+    }
+
+    result = model_dependencies(blueprint, "dws_sales")
+
+    assert result["unresolved"] == [{
+        "table": "dwd_sales",
+        "source": "renamed_ods_sales",
+        "reason": "unknown_source_table",
+    }]

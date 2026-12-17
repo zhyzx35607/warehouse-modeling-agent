@@ -85,6 +85,7 @@ try {
       downstream: [['ads_sales', 1]],
     },
     isolated_sales: {upstream: [], downstream: []},
+    unexpandable_sales: {upstream: [], downstream: []},
   }
   const selectModel = async name => {
     const responsePromise = page.waitForResponse(response => {
@@ -105,6 +106,9 @@ try {
     for (const direction of ['upstream', 'downstream']) {
       assert.deepEqual(result[direction].map(item => [item.name, item.distance]), expected[name][direction])
     }
+    assert.deepEqual(result.unresolved, name === 'unexpandable_sales'
+      ? [{table: name, source: 'missing_sales_source', reason: 'unknown_source_table'}]
+      : [])
     const latestRequest = dependencyRequests.at(-1)
     assert.equal(latestRequest.table, name)
     assert.deepEqual(latestRequest.blueprint, blueprint)
@@ -115,6 +119,27 @@ try {
   await panel.getByTestId('model-dependencies-upstream').getByText('ods_sales', {exact: true}).waitFor()
   await panel.getByTestId('model-dependencies-downstream').getByText('dws_sales', {exact: true}).waitFor()
   await panel.getByTestId('model-dependencies-downstream').getByText('ads_sales', {exact: true}).waitFor()
+  assert.deepEqual(
+    await panel.getByTestId('model-dependency-map-node').allTextContents(),
+    ['ods_sales', 'dwd_sales', 'dws_sales', 'ads_sales'],
+  )
+  assert.deepEqual(
+    await panel.getByTestId('model-dependency-map-edge').evaluateAll(edges =>
+      edges.map(edge => [edge.dataset.source, edge.dataset.target])),
+    [['ods_sales', 'dwd_sales'], ['dwd_sales', 'dws_sales'], ['dws_sales', 'ads_sales']],
+  )
+
+  const graphNode = panel.getByTestId('model-dependency-map-node').filter({hasText: 'dws_sales'})
+  const graphNavigationPromise = page.waitForResponse(response => {
+    const request = response.request()
+    return new URL(response.url()).pathname === fixture.dependencies_path
+      && request.method() === 'POST' && request.postDataJSON()?.table === 'dws_sales'
+  })
+  await graphNode.click()
+  const graphNavigation = await graphNavigationPromise
+  assert.equal(graphNavigation.status(), 200, await graphNavigation.text())
+  assert.equal(await selector.inputValue(), 'dws_sales')
+  await selectModel('dwd_sales')
 
   const relatedModel = panel.getByTestId('model-dependency-link').filter({hasText: 'dws_sales'})
   const dwsPromise = page.waitForResponse(response => {
@@ -134,6 +159,7 @@ try {
       {name: 'ods_sales', layer: 'ODS', source: 'sales', distance: 2},
     ],
     downstream: [{name: 'ads_sales', layer: 'ADS', source: 'dws_sales', distance: 1}],
+    unresolved: [],
   })
   assert.deepEqual(dependencyRequests.at(-1), {blueprint, table: 'dws_sales'})
   await panel.getByTestId('model-dependencies-upstream').getByText('dwd_sales', {exact: true}).waitFor()
@@ -142,12 +168,27 @@ try {
   await selectModel(fixture.isolated_table)
   await panel.getByTestId('model-dependencies-empty').waitFor({state: 'visible'})
   assert.equal(await panel.getByTestId('model-dependency-link').count(), 0)
+
+  const dwdTable = blueprint.tables.find(table => table.name === 'dwd_sales')
+  assert.ok(dwdTable, 'profile did not produce dwd_sales')
+  blueprint.tables.push({
+    ...structuredClone(dwdTable),
+    name: 'unexpandable_sales',
+    source: 'missing_sales_source',
+  })
+  await editor.fill(JSON.stringify(blueprint, null, 2))
+  await selectModel('unexpandable_sales')
+  const unresolvedPanel = panel.getByTestId('model-dependencies-unresolved')
+  await unresolvedPanel.getByText('missing_sales_source').waitFor()
+  const unresolvedText = await unresolvedPanel.innerText()
+  assert.ok(unresolvedText.includes('无法继续展开'), unresolvedText)
+  assert.equal(await panel.getByTestId('model-dependencies-empty').count(), 0)
   await page.waitForLoadState('networkidle')
   assert.deepEqual(pageErrors, [], `pageerror ${JSON.stringify(pageErrors)}`)
   assert.deepEqual(consoleErrors, [], `console.error ${JSON.stringify(consoleErrors)}`)
   assert.deepEqual(serverErrors, [], `HTTP 5xx ${JSON.stringify(serverErrors)}`)
   assert.ok(dwd, 'dwd_sales dependency response missing')
-  console.log('浏览器通过：真实 Studio 编译、上下游依赖、相关模型跳转和孤立模型空态。')
+  console.log('浏览器通过：真实 Studio 编译、依赖图与导航、孤立模型空态和未解析来源提示。')
 } finally {
   await browser.close()
 }

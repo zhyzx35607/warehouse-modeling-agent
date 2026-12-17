@@ -235,7 +235,7 @@
           <summary>字段 · {{ savedDependencyFields.length }}</summary>
           <ul class="saved-model-fields"><li v-for="field in savedDependencyFields" :key="field">{{ field }}</li></ul>
         </details>
-        <p v-if="!savedDependencyResult.upstream.length && !savedDependencyResult.downstream.length" class="note" role="status" data-testid="saved-model-dependencies-empty">
+        <p v-if="!savedDependencyResult.upstream.length && !savedDependencyResult.downstream.length && !savedDependencyResult.unresolved?.length" class="note" role="status" data-testid="saved-model-dependencies-empty">
           此模型没有上游或下游模型依赖，是一个孤立模型。
         </p>
         <div class="dependency-groups">
@@ -259,6 +259,12 @@
             </ul>
             <p v-else class="note">没有下游模型。</p>
           </section>
+        </div>
+        <div v-if="savedDependencyResult.unresolved?.length" class="note" role="status" data-testid="saved-model-dependencies-unresolved">
+          <p>以下来源未匹配到当前版本中的模型，可能是外部源表，也可能是模型引用缺失，因此无法继续展开：</p>
+          <ul>
+            <li v-for="item in savedDependencyResult.unresolved" :key="`${item.table}-${item.source}`">模型 {{ item.table }} 的来源：{{ item.source }}</li>
+          </ul>
         </div>
       </template>
       <p v-else-if="savedDependencyVersionId && savedDependencyBlueprint && !savedDependencyModel && !savedDependencyLoading && !savedDependencyError" role="status" class="note">请选择模型列表中的模型查看依赖详情。</p>
@@ -323,7 +329,7 @@
           <ModelDependencyMap :result="modelDependencyResult" heading-tag="h4" @select="selectModelDependency" />
           <template v-if="modelDependencyResult">
             <p class="note">{{ modelDependencyResult.table.name }} · {{ modelDependencyResult.table.layer || '未分层' }} · 来源：{{ modelDependencyResult.table.source || '—' }}</p>
-            <p v-if="!modelDependencyResult.upstream.length && !modelDependencyResult.downstream.length" class="note" role="status" data-testid="model-dependencies-empty">
+            <p v-if="!modelDependencyResult.upstream.length && !modelDependencyResult.downstream.length && !modelDependencyResult.unresolved?.length" class="note" role="status" data-testid="model-dependencies-empty">
               此模型没有上游或下游模型依赖，是一个孤立模型。
             </p>
             <div class="dependency-groups">
@@ -347,6 +353,12 @@
                 </ul>
                 <p v-else class="note">没有下游模型。</p>
               </section>
+            </div>
+            <div v-if="modelDependencyResult.unresolved?.length" class="note" role="status" data-testid="model-dependencies-unresolved">
+              <p>以下来源未匹配到当前蓝图中的模型，可能是外部源表，也可能是模型引用缺失，因此无法继续展开：</p>
+              <ul>
+                <li v-for="item in modelDependencyResult.unresolved" :key="`${item.table}-${item.source}`">模型 {{ item.table }} 的来源：{{ item.source }}</li>
+              </ul>
             </div>
           </template>
           <p v-else-if="!modelDependencyLoading && !modelDependencyError && !modelDependencyModels.length" class="note">当前蓝图没有可选模型。</p>
