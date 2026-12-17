@@ -103,6 +103,11 @@ def main() -> int:
             assert profile_tables["customers"]["row_count"] == 3
             assert profile_tables["products"]["row_count"] == 3
             assert profile_tables["sales"]["row_count"] == 6
+            print(
+                "本地示例：examples/retail/{customers,products,sales}.csv（3/3/6 行）；"
+                "模型：docs/ci-recovery/retail/model-blueprint.json",
+                flush=True,
+            )
 
             preview = request_json(base_url, "/api/demo/v2/preview", {
                 "blueprint": blueprint,
@@ -140,6 +145,7 @@ def main() -> int:
             )
             assert request_json(base_url, "/api/demo/v2/model-versions") == versions_before
             assert directory_state(data_path) == before_preview
+            print("副作用核对：预览前后模型版本均为空，数据目录逐项逐字节一致，SQLite 产物为 0。")
     finally:
         if httpd is not None:
             httpd.shutdown()
