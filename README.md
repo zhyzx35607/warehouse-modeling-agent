@@ -778,14 +778,14 @@ python3 scripts/smoke_upstream_field_explanation.py \
 
 该脚本通过 Chromium 和 Vite 运行真实 Studio 页面，使用临时合成 CSV 与临时看板数据目录；运行结束时核对 CSV 和仓库零售模型样例的 SHA-256 未改变，并打印截图目录。完整的依赖准备、生产构建与 HTTP 冒烟、复用现有 Chromium 的无下载步骤，以及本次 CI 失败的证据状态，见[恢复记录](docs/ci-recovery/upstream-field-explanation-recovery.md)。
 
-## Studio 模型依赖浏览器
+## Studio 模型详情与依赖影响
 
-在 `http://127.0.0.1:8000/studio` 编译模型后，打开“模型依赖浏览”面板并选择一个模型。面板分别列出该模型的上游（为它提供数据的模型）和下游（依赖它的模型）；点击任一相关模型即可切换当前选择，继续查看该模型的上下游。若模型没有任何依赖边，面板会提示该模型暂无上游或下游依赖；这表示它是孤立模型，并非模型缺失或加载失败。
+在 `http://127.0.0.1:8000/studio` 的模型列表中点击模型，即可打开该模型的详情并查看上游来源和下游影响。详情分别列出为当前模型提供数据的上游模型，以及依赖当前模型的下游模型；点击任一相关模型可打开其详情，继续沿依赖关系追踪。若模型没有上游或下游依赖，详情会明确提示该模型是孤立模型；这表示当前蓝图中没有相关依赖，并非模型缺失或加载失败。
 
 在仓库根目录运行以下浏览器冒烟，检查模型选择、上下游依赖、相关模型跳转和孤立模型提示：
 
 ```bash
-python scripts/smoke_model_lineage.py
+python scripts/smoke_model_dependency_impact.py
 ```
 
 ## 导出模型运行结果为 Excel

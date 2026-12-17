@@ -102,6 +102,9 @@
           {{ queryLoading ? '正在查询…' : '预览查询结果' }}
         </button>
         <button type="button" class="subtle" :disabled="!queryModel || queryVersionLoading" @click="resetQuerySql">重置为模型查询</button>
+        <button type="button" class="subtle" :disabled="queryVersionLoading || !queryVersionId || !queryModels.includes(queryModel)" @click="openSavedModelDependency">
+          查看所选模型依赖
+        </button>
       </div>
       <p v-if="modelVersionsLoading" role="status" class="note">正在加载已保存版本…</p>
       <p v-else-if="!modelVersions.length && !modelVersionsError" role="status" class="note">暂无已保存模型版本。编译并保存模型后即可查询。</p>
@@ -132,6 +135,73 @@
       </template>
       <p v-else-if="!queryVersionId && !modelVersionsLoading && modelVersions.length" role="status" class="note">请选择已保存版本以开始查询。</p>
       <p v-else-if="queryVersionId && !queryVersionLoading && !queryVersionError && !queryModels.length" role="status" class="note">所选版本中没有可查询的模型。</p>
+    </section>
+
+    <section ref="savedModelDependenciesPanel" class="model-dependencies saved-model-dependencies" aria-labelledby="saved-model-dependencies-title" data-testid="saved-model-dependencies-panel">
+      <h2 id="saved-model-dependencies-title">已保存模型依赖详情</h2>
+      <p class="note">选择已保存版本，再从模型列表打开该版本中的模型详情；点击上下游模型可继续追踪。</p>
+      <div class="controls">
+        <label>模型版本
+          <select v-model="savedDependencyVersionId" :disabled="modelVersionsLoading || !modelVersions.length || savedDependencyBlueprintLoading">
+            <option value="">请选择已保存版本</option>
+            <option v-for="version in modelVersions" :key="'saved-dependency-' + version.id" :value="String(version.id)">{{ versionLabel(version) }}</option>
+          </select>
+        </label>
+        <button type="button" class="subtle" :disabled="modelVersionsLoading" @click="loadModelVersions">刷新版本列表</button>
+      </div>
+      <p v-if="modelVersionsLoading" role="status" class="note">正在加载已保存版本…</p>
+      <p v-else-if="!modelVersions.length && !modelVersionsError" role="status" class="note">暂无已保存模型版本。编译并保存模型后即可查看依赖。</p>
+      <p v-if="modelVersionsError" role="alert" class="error">{{ modelVersionsError }}</p>
+      <p v-if="savedDependencyBlueprintLoading" role="status" class="note">正在读取所选版本的模型列表…</p>
+      <p v-if="savedDependencyBlueprintError" role="alert" class="error">{{ savedDependencyBlueprintError }}</p>
+      <p v-else-if="savedDependencyVersionId && !savedDependencyBlueprintLoading && savedDependencyBlueprint && !savedDependencyModels.length" role="status" class="note">所选版本中没有可用模型。</p>
+      <div v-if="savedDependencyModels.length" class="saved-dependency-model-list" aria-label="已保存模型列表">
+        <h3>模型列表</h3>
+        <ul>
+          <li v-for="name in savedDependencyModels" :key="'saved-dependency-model-' + name">
+            <button type="button" class="subtle dependency-link" data-testid="saved-model-dependency-model" :aria-pressed="savedDependencyModel === name" @click="selectSavedModelDependency(name)">{{ name }}</button>
+          </li>
+        </ul>
+      </div>
+      <p v-if="savedDependencyLoading" role="status" class="note">正在读取所选模型的依赖详情…</p>
+      <p v-if="savedDependencyError" class="error" role="alert">
+        {{ savedDependencyError }}
+        <button type="button" class="subtle" :disabled="savedDependencyLoading || !savedDependencyModel" @click="loadSavedModelDependencies">重试</button>
+      </p>
+      <template v-if="savedDependencyResult">
+        <p class="note">版本 {{ savedDependencyVersionId }} · {{ savedDependencyResult.table.name }} · {{ savedDependencyResult.table.layer || '未分层' }} · 来源：{{ savedDependencyResult.table.source || '—' }}</p>
+        <details v-if="savedDependencyFields.length">
+          <summary>字段 · {{ savedDependencyFields.length }}</summary>
+          <ul class="saved-model-fields"><li v-for="field in savedDependencyFields" :key="field">{{ field }}</li></ul>
+        </details>
+        <p v-if="!savedDependencyResult.upstream.length && !savedDependencyResult.downstream.length" class="note" role="status" data-testid="saved-model-dependencies-empty">
+          此模型没有上游或下游模型依赖，是一个孤立模型。
+        </p>
+        <div class="dependency-groups">
+          <section aria-labelledby="saved-model-dependencies-upstream-title" data-testid="saved-model-dependencies-upstream">
+            <h3 id="saved-model-dependencies-upstream-title">上游模型</h3>
+            <ul v-if="savedDependencyResult.upstream.length">
+              <li v-for="item in savedDependencyResult.upstream" :key="item.name">
+                <button type="button" class="subtle dependency-link" data-testid="saved-model-dependency-link" @click="selectSavedModelDependency(item.name)">{{ item.name }}</button>
+                <span class="note">{{ item.layer || '未分层' }} · {{ item.distance === 1 ? '直接上游' : `间隔 ${item.distance} 层` }} · 来源：{{ item.source || '—' }}</span>
+              </li>
+            </ul>
+            <p v-else class="note">没有上游模型。</p>
+          </section>
+          <section aria-labelledby="saved-model-dependencies-downstream-title" data-testid="saved-model-dependencies-downstream">
+            <h3 id="saved-model-dependencies-downstream-title">下游模型</h3>
+            <ul v-if="savedDependencyResult.downstream.length">
+              <li v-for="item in savedDependencyResult.downstream" :key="item.name">
+                <button type="button" class="subtle dependency-link" data-testid="saved-model-dependency-link" @click="selectSavedModelDependency(item.name)">{{ item.name }}</button>
+                <span class="note">{{ item.layer || '未分层' }} · {{ item.distance === 1 ? '直接下游' : `间隔 ${item.distance} 层` }} · 来源：{{ item.source || '—' }}</span>
+              </li>
+            </ul>
+            <p v-else class="note">没有下游模型。</p>
+          </section>
+        </div>
+      </template>
+      <p v-else-if="savedDependencyVersionId && savedDependencyBlueprint && !savedDependencyModel && !savedDependencyLoading && !savedDependencyError" role="status" class="note">请选择模型列表中的模型查看依赖详情。</p>
+      <p v-else-if="!savedDependencyVersionId && !modelVersionsLoading && modelVersions.length" role="status" class="note">请选择已保存版本以查看模型依赖。</p>
     </section>
 
     <template v-if="profile">
@@ -525,6 +595,16 @@ const queryLimit = ref(100)
 const queryResult = ref(null)
 const queryLoading = ref(false)
 const queryError = ref('')
+const savedDependencyVersionId = ref('')
+const savedDependencyBlueprint = ref(null)
+const savedDependencyBlueprintLoading = ref(false)
+const savedDependencyBlueprintError = ref('')
+const savedDependencyModel = ref('')
+const savedDependencyOpenTarget = ref(null)
+const savedDependencyResult = ref(null)
+const savedDependencyLoading = ref(false)
+const savedDependencyError = ref('')
+const savedModelDependenciesPanel = ref(null)
 const modelDependencyModel = ref('')
 const modelDependencyResult = ref(null)
 const modelDependencyLoading = ref(false)
@@ -574,6 +654,8 @@ let previewSavedBlueprintRequest = 0
 let queryVersionRequest = 0
 let queryRequest = 0
 let modelDependencyRequest = 0
+let savedDependencyBlueprintRequest = 0
+let savedDependencyRequest = 0
 
 const erLayers = ['维度', '事实', '未分类']
 const erNodes = computed(() => (profile.value?.tables || []).map(table => ({
@@ -618,6 +700,15 @@ const previewModels = computed(() => Array.isArray(previewBlueprint.value?.table
 const queryModels = computed(() => Array.isArray(queryVersionBlueprint.value?.tables)
   ? queryVersionBlueprint.value.tables.map(table => table?.name).filter(name => typeof name === 'string' && name)
   : [])
+const savedDependencyModels = computed(() => Array.isArray(savedDependencyBlueprint.value?.tables)
+  ? savedDependencyBlueprint.value.tables.map(table => table?.name).filter(name => typeof name === 'string' && name)
+  : [])
+const savedDependencyFields = computed(() => {
+  const table = savedDependencyResult.value?.table
+  if (!Array.isArray(table?.columns)) return []
+  return table.columns.map(column => typeof column === 'string' ? column : column?.name)
+    .filter(name => typeof name === 'string' && name)
+})
 const lineageEdges = computed(() => exampleLineage.value || savedLineage.value?.lineage || compiled.value?.lineage || [])
 const lineageModelTables = computed(() => exampleLineage.value ? [] : savedLineage.value?.blueprint?.tables || compiledModel.value?.tables || [])
 const lineageNodes = computed(() => makeLineageNodes(lineageEdges.value, lineageModelTables.value))
@@ -742,6 +833,12 @@ watch(modelVersions, versions => {
   }
 }, {flush: 'sync'})
 
+watch(modelVersions, versions => {
+  if (savedDependencyVersionId.value && !versions.some(version => String(version.id) === savedDependencyVersionId.value)) {
+    savedDependencyVersionId.value = ''
+  }
+}, {flush: 'sync'})
+
 watch(queryVersionId, async versionId => {
   const request = ++queryVersionRequest
   queryVersionBlueprint.value = null
@@ -773,6 +870,53 @@ watch(queryVersionId, async versionId => {
   } finally {
     if (request === queryVersionRequest) queryVersionLoading.value = false
   }
+}, {flush: 'sync'})
+
+watch(savedDependencyVersionId, async versionId => {
+  const request = ++savedDependencyBlueprintRequest
+  savedDependencyRequest++
+  savedDependencyBlueprint.value = null
+  savedDependencyBlueprintLoading.value = false
+  savedDependencyBlueprintError.value = ''
+  savedDependencyModel.value = ''
+  savedDependencyResult.value = null
+  savedDependencyLoading.value = false
+  savedDependencyError.value = ''
+  if (!versionId) return
+  if (!modelVersions.value.some(version => String(version.id) === versionId)) {
+    savedDependencyBlueprintError.value = '所选模型版本已不存在，请刷新版本列表后重新选择。'
+    return
+  }
+
+  savedDependencyBlueprintLoading.value = true
+  try {
+    const detail = await responseValue(
+      await fetch(`/api/demo/v2/model-versions/${encodeURIComponent(versionId)}`),
+      '读取模型版本失败',
+    )
+    if (request !== savedDependencyBlueprintRequest) return
+    const storedBlueprint = detail.blueprint || detail.version?.blueprint
+    if (!storedBlueprint) throw new Error('模型版本没有可用的蓝图。')
+    const blueprint = parseBlueprint(JSON.stringify(storedBlueprint))
+    savedDependencyBlueprint.value = blueprint
+    const openTarget = savedDependencyOpenTarget.value
+    const preferredModel = openTarget?.versionId === versionId && savedDependencyModels.value.includes(openTarget.model)
+      ? openTarget.model
+      : ''
+    if (openTarget?.versionId === versionId) savedDependencyOpenTarget.value = null
+    if (preferredModel) savedDependencyModel.value = preferredModel
+    else if (!savedDependencyModels.value.includes(savedDependencyModel.value)) savedDependencyModel.value = blueprint.tables[0]?.name || ''
+  } catch (exception) {
+    if (request === savedDependencyBlueprintRequest) {
+      savedDependencyBlueprintError.value = exception.message || '读取模型版本失败。'
+    }
+  } finally {
+    if (request === savedDependencyBlueprintRequest) savedDependencyBlueprintLoading.value = false
+  }
+}, {flush: 'sync'})
+
+watch([savedDependencyBlueprint, savedDependencyModel], () => {
+  void loadSavedModelDependencies()
 }, {flush: 'sync'})
 
 watch([queryVersionId, queryModel, querySql, queryLimit], () => {
@@ -1293,6 +1437,55 @@ async function runQueryPreview() {
   }
 }
 
+async function openSavedModelDependency() {
+  if (!queryVersionId.value || !queryModels.value.includes(queryModel.value)) return
+  if (savedDependencyVersionId.value === queryVersionId.value && savedDependencyBlueprint.value) {
+    savedDependencyOpenTarget.value = null
+    savedDependencyModel.value = queryModel.value
+  } else {
+    savedDependencyOpenTarget.value = {versionId: queryVersionId.value, model: queryModel.value}
+    savedDependencyVersionId.value = queryVersionId.value
+  }
+  await nextTick()
+  savedModelDependenciesPanel.value?.scrollIntoView({behavior: 'smooth', block: 'start'})
+}
+
+async function loadSavedModelDependencies() {
+  const request = ++savedDependencyRequest
+  const table = savedDependencyModel.value
+  const blueprint = savedDependencyBlueprint.value
+  savedDependencyResult.value = null
+  savedDependencyError.value = ''
+  if (!savedDependencyVersionId.value || !blueprint || !table || !savedDependencyModels.value.includes(table)) {
+    savedDependencyLoading.value = false
+    return
+  }
+
+  savedDependencyLoading.value = true
+  try {
+    const result = await responseValue(await fetch('/api/demo/v2/model-dependencies', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({blueprint, table}),
+    }), '查询模型依赖失败')
+    if (request !== savedDependencyRequest) return
+    savedDependencyResult.value = result
+  } catch (exception) {
+    if (request === savedDependencyRequest) savedDependencyError.value = exception.message || '查询模型依赖失败。'
+  } finally {
+    if (request === savedDependencyRequest) savedDependencyLoading.value = false
+  }
+}
+
+function selectSavedModelDependency(table) {
+  if (!savedDependencyModels.value.includes(table)) return
+  if (table === savedDependencyModel.value) {
+    void loadSavedModelDependencies()
+    return
+  }
+  savedDependencyModel.value = table
+}
+
 async function loadModelDependencies() {
   const request = ++modelDependencyRequest
   const table = modelDependencyModel.value
@@ -1536,6 +1729,10 @@ th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid #8596a0; 
 .model-dependencies h4 { margin: 4px 0 8px; }
 .model-dependencies > .controls { margin-bottom: 8px; }
 .model-dependencies .error button { margin-left: 8px; }
+.saved-dependency-model-list { margin: 12px 0; }
+.saved-dependency-model-list h3 { margin: 0 0 8px; }
+.saved-dependency-model-list ul { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.saved-dependency-model-list button[aria-pressed="true"] { border-color: #355b75; background: #e6f0f6; }
 .dependency-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .dependency-groups > section { min-width: 0; padding: 12px; border: 1px solid #8596a0; border-radius: 8px; }
 .dependency-groups ul { padding-left: 20px; margin: 0; }

@@ -1,4 +1,45 @@
+import json
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+import threading
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+import pytest
+
+from warehouse_demo import server
 from warehouse_demo.studio import blueprint_lineage, blueprint_lineage_details
+
+
+@pytest.fixture
+def studio_lineage_api(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "ROOT", tmp_path)
+    monkeypatch.setenv("WAREHOUSE_STUDIO_DATA", str(tmp_path / ".demo-data"))
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{httpd.server_port}"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=2)
+
+
+def _studio_request(base_url, path, payload=None):
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
+    request = Request(
+        base_url + path,
+        data=body,
+        headers={"Content-Type": "application/json"} if body is not None else {},
+        method="POST" if body is not None else "GET",
+    )
+    try:
+        response = urlopen(request, timeout=5)
+    except HTTPError as error:
+        response = error
+    with response:
+        return response.status, json.loads(response.read())
 
 
 def test_blueprint_lineage_tracks_direct_and_aggregate_source_fields():
@@ -546,3 +587,87 @@ def test_blueprint_lineage_does_not_invent_unconfirmed_group_edges():
         "reason": "unknown_group_by_column",
         "group_by_column": "unlisted_date",
     }]
+
+
+def test_model_dependencies_use_a_saved_version_over_http(studio_lineage_api):
+    retail_directory = Path(__file__).resolve().parents[1] / "examples" / "retail"
+    source_tables = {
+        path.stem: path.read_text(encoding="utf-8")
+        for path in sorted(retail_directory.glob("*.csv"))
+    }
+    status, profiled = _studio_request(
+        studio_lineage_api,
+        "/api/demo/v2/profile",
+        {"tables": source_tables},
+    )
+    assert status == 200
+    blueprint = profiled["blueprint"]
+    ods_sales = next(table for table in blueprint["tables"] if table["name"] == "ods_sales")
+    blueprint["tables"].append({**ods_sales, "name": "isolated_sales"})
+
+    status, compiled = _studio_request(
+        studio_lineage_api,
+        "/api/demo/v2/compile",
+        {"tables": source_tables, "blueprint": blueprint},
+    )
+    assert status == 200
+    version_id = compiled["model_version"]["id"]
+
+    status, saved_version = _studio_request(
+        studio_lineage_api,
+        f"/api/demo/v2/model-versions/{version_id}",
+    )
+    assert status == 200
+    saved_blueprint = saved_version["blueprint"]
+
+    status, result = _studio_request(
+        studio_lineage_api,
+        "/api/demo/v2/model-dependencies",
+        {"blueprint": saved_blueprint, "table": "dwd_sales"},
+    )
+    assert status == 200
+    assert result["table"]["name"] == "dwd_sales"
+    assert [(item["name"], item["distance"]) for item in result["upstream"]] == [
+        ("ods_sales", 1),
+    ]
+    assert [(item["name"], item["distance"]) for item in result["downstream"]] == [
+        ("dws_sales", 1),
+        ("ads_sales", 2),
+    ]
+
+    status, isolated = _studio_request(
+        studio_lineage_api,
+        "/api/demo/v2/model-dependencies",
+        {"blueprint": saved_blueprint, "table": "isolated_sales"},
+    )
+    assert status == 200
+    assert isolated == {
+        "table": {"name": "isolated_sales", "layer": "ODS", "source": "sales"},
+        "upstream": [],
+        "downstream": [],
+    }
+
+    for payload in (
+        {},
+        {"blueprint": saved_blueprint},
+        {"table": "dwd_sales"},
+        {"blueprint": [], "table": "dwd_sales"},
+        {"blueprint": saved_blueprint, "table": " "},
+    ):
+        status, error = _studio_request(
+            studio_lineage_api,
+            "/api/demo/v2/model-dependencies",
+            payload,
+        )
+        assert status == 400
+        assert "detail" in error
+
+    missing_version = "f" * 32
+    if missing_version == version_id:
+        missing_version = "e" * 32
+    status, error = _studio_request(
+        studio_lineage_api,
+        f"/api/demo/v2/model-versions/{missing_version}",
+    )
+    assert status == 404
+    assert "detail" in error
