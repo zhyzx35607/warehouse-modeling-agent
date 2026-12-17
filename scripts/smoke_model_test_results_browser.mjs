@@ -31,7 +31,7 @@ try {
   await versionSelect.selectOption(versionId)
 
   async function selectModel(model) {
-    const button = panel.getByRole('button', { name: model, exact: true })
+    const button = panel.getByLabel('已保存模型列表').getByRole('button', { name: model, exact: true })
     await button.waitFor()
     const responsePromise = page.waitForResponse(response => (
       response.url().endsWith(
@@ -44,6 +44,12 @@ try {
     return response.json()
   }
 
+  const empty = await selectModel(emptyModel)
+  assert.deepEqual(empty.test_results, [])
+  await panel.getByTestId('saved-model-test-results-empty').getByText(
+    '此模型暂无测试结果。', { exact: true },
+  ).waitFor()
+
   const failed = await selectModel(failedModel)
   assert.equal(failed.test_results[0].status, 'failed')
   const result = panel.getByTestId('saved-model-test-results')
@@ -51,12 +57,6 @@ try {
   await result.getByText('状态：失败', { exact: true }).waitFor()
   await result.getByText(`失败说明：${failed.test_results[0].failure_reason}`, { exact: true }).waitFor()
   await result.getByText(`执行时间：${failed.test_results[0].executed_at}`, { exact: true }).waitFor()
-
-  const empty = await selectModel(emptyModel)
-  assert.deepEqual(empty.test_results, [])
-  await panel.getByTestId('saved-model-test-results-empty').getByText(
-    '此模型暂无测试结果。', { exact: true },
-  ).waitFor()
 
   assert.deepEqual(pageErrors, [], `页面脚本错误：${pageErrors.join('；')}`)
   assert.deepEqual(consoleErrors, [], `console.error：${consoleErrors.join('；')}`)
