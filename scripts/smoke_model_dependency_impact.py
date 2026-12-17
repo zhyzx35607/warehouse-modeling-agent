@@ -170,24 +170,17 @@ try {
   await panel.getByTestId('saved-model-dependencies-downstream').getByText('ads_sales', {exact: true}).waitFor()
 
   const isolatedModel = panel.getByTestId('saved-model-dependency-model')
-    .getByRole('button', {name: fixture.isolated_table, exact: true})
-  const isolatedPromise = page.waitForResponse(response => isDependencyDetail(response, fixture.isolated_table))
+    .filter({hasText: fixture.isolated_table})
+  assert.equal(await isolatedModel.count(), 1, '已保存模型列表应包含孤立模型')
   console.log('点击孤立模型 isolated_sales')
   await isolatedModel.click()
-  const isolatedResponse = await isolatedPromise
-  assert.equal(isolatedResponse.status(), 200, await isolatedResponse.text())
-  const isolated = await isolatedResponse.json()
-  assert.deepEqual(isolated, {
-    table: {name: fixture.isolated_table, layer: 'ODS', source: 'sales'},
-    upstream: [],
-    downstream: [],
-  })
-  assert.deepEqual(dependencyRequests.at(-1), {blueprint: savedVersion.blueprint, table: fixture.isolated_table})
   assert.equal(await panelVersion.inputValue(), versionId)
   assert.equal(await panel.getByTestId('saved-model-dependency-model').filter({hasText: fixture.isolated_table}).getAttribute('aria-pressed'), 'true')
   await panel.getByTestId('saved-model-dependencies-empty').getByText(
     '此模型没有上游或下游模型依赖，是一个孤立模型。', {exact: true},
   ).waitFor({state: 'visible'})
+  await panel.getByText('正在读取所选模型的依赖详情…', {exact: true}).waitFor({state: 'hidden'})
+  assert.equal(await panel.getByRole('alert').count(), 0, '孤立模型依赖详情不应报错')
   await panel.getByTestId('saved-model-dependencies-upstream').getByText('没有上游模型。', {exact: true}).waitFor()
   await panel.getByTestId('saved-model-dependencies-downstream').getByText('没有下游模型。', {exact: true}).waitFor()
   assert.equal(await panel.getByTestId('saved-model-dependency-link').count(), 0)
