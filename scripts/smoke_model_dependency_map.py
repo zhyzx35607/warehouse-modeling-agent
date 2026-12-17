@@ -113,6 +113,12 @@ try {
     ...downstreamEdges,
   ])
 
+  await currentSelector.selectOption('ods_sales')
+  const currentEmpty = currentPanel.getByTestId('model-dependencies-empty')
+  await currentEmpty.waitFor({state: 'visible'})
+  assert.equal((await currentEmpty.textContent()).trim(), '此模型没有上游或下游模型依赖，是一个孤立模型。')
+  await checkMap(currentMap, 'ods_sales', ['ods_sales'], [])
+
   const panel = page.getByTestId('saved-model-dependencies-panel')
   const versionSelector = panel.getByRole('combobox', {name: /^模型版本/})
   const saved = await studioResponse(versionPath, () => versionSelector.selectOption(versionId))

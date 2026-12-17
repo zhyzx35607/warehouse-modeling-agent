@@ -944,7 +944,11 @@ watch(queryVersionId, async versionId => {
   }
 }, {flush: 'sync'})
 
-watch(savedDependencyVersionId, async versionId => {
+watch(savedDependencyVersionId, versionId => {
+  void loadSavedModelDependencyBlueprint(versionId)
+}, {flush: 'sync'})
+
+async function loadSavedModelDependencyBlueprint(versionId) {
   const request = ++savedDependencyBlueprintRequest
   savedDependencyRequest++
   savedDependencyBlueprint.value = null
@@ -985,7 +989,7 @@ watch(savedDependencyVersionId, async versionId => {
   } finally {
     if (request === savedDependencyBlueprintRequest) savedDependencyBlueprintLoading.value = false
   }
-}, {flush: 'sync'})
+}
 
 watch([savedDependencyBlueprint, savedDependencyModel], () => {
   void loadSavedModelDependencies()
@@ -1544,12 +1548,19 @@ async function runQueryPreview() {
 
 async function openSavedModelDependency() {
   if (!queryVersionId.value || !queryModels.value.includes(queryModel.value)) return
-  if (savedDependencyVersionId.value === queryVersionId.value && savedDependencyBlueprint.value) {
+  const sameVersion = savedDependencyVersionId.value === queryVersionId.value
+  if (sameVersion && savedDependencyBlueprint.value) {
     savedDependencyOpenTarget.value = null
     savedDependencyModel.value = queryModel.value
   } else {
     savedDependencyOpenTarget.value = {versionId: queryVersionId.value, model: queryModel.value}
-    savedDependencyVersionId.value = queryVersionId.value
+    if (sameVersion) {
+      if (!savedDependencyBlueprintLoading.value) {
+        void loadSavedModelDependencyBlueprint(queryVersionId.value)
+      }
+    } else {
+      savedDependencyVersionId.value = queryVersionId.value
+    }
   }
   await nextTick()
   savedModelDependenciesPanel.value?.scrollIntoView({behavior: 'smooth', block: 'start'})
