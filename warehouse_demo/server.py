@@ -16,6 +16,7 @@ from . import history, studio
 from . import join_workbench
 from . import pivot_explorer
 from .column_lineage import ecommerce_lineage, trace_impact
+from .model_dependencies import model_dependencies
 from .sources import COLUMNS, MAX_SOURCE_BYTES, parse_sources
 from .serialization import browser_safe
 from warehouse_modeling_agent.revenue_drivers import analyze_csv, export_csv, export_html, preview_csv
@@ -123,6 +124,12 @@ class Handler(SimpleHTTPRequestHandler):
             if path == '/api/demo/v2/model-diff':
                 return self.send_json(
                     {'detail': 'Model diff requests must use POST'},
+                    405,
+                    headers={'Allow': 'POST'},
+                )
+            if path == '/api/demo/v2/model-dependencies':
+                return self.send_json(
+                    {'detail': 'Model dependency requests must use POST'},
                     405,
                     headers={'Allow': 'POST'},
                 )
@@ -390,6 +397,7 @@ class Handler(SimpleHTTPRequestHandler):
                 '/api/demo/v2/preview',
                 '/api/demo/v2/scd2', '/api/demo/v2/sql-lineage',
                 '/api/demo/v2/model-lineage-export',
+                '/api/demo/v2/model-dependencies',
             }
             column_impact_request = path == '/api/demo/v2/column-impact'
             model_diff_request = path == '/api/demo/v2/model-diff'
@@ -437,6 +445,14 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(_model_diff_response(
                     studio.data_directory(ROOT), payload['left_id'], payload['right_id']
                 ))
+            if path == '/api/demo/v2/model-dependencies':
+                if set(payload) != {'blueprint', 'table'}:
+                    raise ValueError('Provide blueprint and table')
+                if not isinstance(payload['blueprint'], dict):
+                    raise ValueError('blueprint must be a JSON object')
+                if not isinstance(payload['table'], str) or not payload['table'].strip():
+                    raise ValueError('table must be non-empty text')
+                return self.send_json(model_dependencies(payload['blueprint'], payload['table']))
             if column_impact_request:
                 change = payload.get('change')
                 if change not in {'added', 'removed', 'renamed', 'type_incompatible'}:
