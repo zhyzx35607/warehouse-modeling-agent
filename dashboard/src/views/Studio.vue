@@ -212,6 +212,25 @@
       <ModelDependencyMap :result="savedDependencyResult" @select="selectSavedModelDependency" />
       <template v-if="savedDependencyResult">
         <p class="note">版本 {{ savedDependencyVersionId }} · {{ savedDependencyResult.table.name }} · {{ savedDependencyResult.table.layer || '未分层' }} · 来源：{{ savedDependencyResult.table.source || '—' }}</p>
+        <section class="saved-model-sql-preview" aria-labelledby="saved-model-sql-preview-title" data-testid="saved-model-sql-preview">
+          <h3 id="saved-model-sql-preview-title">{{ savedDependencyResult.table.name }} · SQL 预览</h3>
+          <p class="note">只编译此已保存模型，不执行 SQL、不落表，也不会修改模型。</p>
+          <div class="controls">
+            <label>SQL 方言<select v-model="savedDependencySqlDialect">
+              <option v-for="(label, key) in DIALECTS" :key="key" :value="key">{{ label }}</option>
+            </select></label>
+            <button type="button" :disabled="savedDependencySqlLoading || !savedDependencyResult.table?.name" @click="previewSavedModelSql">
+              {{ savedDependencySqlLoading ? '正在生成预览…' : '预览 SQL（不执行）' }}
+            </button>
+            <button type="button" class="subtle" :disabled="!savedDependencySql" @click="copySavedModelSql">复制 SQL</button>
+          </div>
+          <p v-if="savedDependencySqlLoading" role="status" class="note">正在生成 {{ savedDependencyResult.table.name }} 的 SQL 预览…</p>
+          <p v-else-if="savedDependencySqlUnavailable" role="status" class="note">服务器没有为此模型返回 SQL。</p>
+          <p v-else-if="!savedDependencySql && !savedDependencySqlError" role="status" class="note">尚未生成 SQL 预览。选择方言后点击“预览 SQL（不执行）”。</p>
+          <p v-if="savedDependencySqlError" role="alert" class="error">{{ savedDependencySqlError }}</p>
+          <p v-if="savedDependencySqlMessage" role="status" class="note">{{ savedDependencySqlMessage }}</p>
+          <pre v-if="savedDependencySql" tabindex="0"><code>{{ savedDependencySql }}</code></pre>
+        </section>
         <details v-if="savedDependencyFields.length">
           <summary>字段 · {{ savedDependencyFields.length }}</summary>
           <ul class="saved-model-fields"><li v-for="field in savedDependencyFields" :key="field">{{ field }}</li></ul>
@@ -648,6 +667,12 @@ const savedDependencyOpenTarget = ref(null)
 const savedDependencyResult = ref(null)
 const savedDependencyLoading = ref(false)
 const savedDependencyError = ref('')
+const savedDependencySqlDialect = ref('sqlite')
+const savedDependencySql = ref('')
+const savedDependencySqlLoading = ref(false)
+const savedDependencySqlError = ref('')
+const savedDependencySqlMessage = ref('')
+const savedDependencySqlUnavailable = ref(false)
 const savedDependencyTestResult = ref(null)
 const savedDependencyTestResultsLoading = ref(false)
 const savedDependencyTestResultsError = ref('')
@@ -703,6 +728,7 @@ let queryRequest = 0
 let modelDependencyRequest = 0
 let savedDependencyBlueprintRequest = 0
 let savedDependencyRequest = 0
+let savedDependencySqlRequest = 0
 let savedDependencyTestResultsRequest = 0
 
 const erLayers = ['维度', '事实', '未分类']
@@ -948,6 +974,20 @@ watch(savedDependencyVersionId, versionId => {
   void loadSavedModelDependencyBlueprint(versionId)
 }, {flush: 'sync'})
 
+watch(() => [route.query.version, route.query.model, modelVersions.value], ([versionValue, modelValue, versions]) => {
+  if (typeof versionValue !== 'string' || !versions.some(version => String(version.id) === versionValue)) return
+  const model = typeof modelValue === 'string' ? modelValue : ''
+  savedDependencyOpenTarget.value = model ? {versionId: versionValue, model} : null
+  if (savedDependencyVersionId.value !== versionValue) {
+    savedDependencyVersionId.value = versionValue
+    return
+  }
+  if (model && savedDependencyBlueprint.value && savedDependencyModels.value.includes(model)) {
+    savedDependencyOpenTarget.value = null
+    savedDependencyModel.value = model
+  }
+}, {immediate: true})
+
 async function loadSavedModelDependencyBlueprint(versionId) {
   const request = ++savedDependencyBlueprintRequest
   savedDependencyRequest++
@@ -993,6 +1033,15 @@ async function loadSavedModelDependencyBlueprint(versionId) {
 
 watch([savedDependencyBlueprint, savedDependencyModel], () => {
   void loadSavedModelDependencies()
+}, {flush: 'sync'})
+
+watch([savedDependencyVersionId, savedDependencyBlueprint, savedDependencyModel, savedDependencyResult, savedDependencySqlDialect], () => {
+  savedDependencySqlRequest++
+  savedDependencySql.value = ''
+  savedDependencySqlLoading.value = false
+  savedDependencySqlError.value = ''
+  savedDependencySqlMessage.value = ''
+  savedDependencySqlUnavailable.value = false
 }, {flush: 'sync'})
 
 watch([savedDependencyVersionId, savedDependencyModel], () => {
@@ -1590,6 +1639,49 @@ async function loadSavedModelDependencies() {
     if (request === savedDependencyRequest) savedDependencyError.value = exception.message || '查询模型依赖失败。'
   } finally {
     if (request === savedDependencyRequest) savedDependencyLoading.value = false
+  }
+}
+
+async function previewSavedModelSql() {
+  if (savedDependencySqlLoading.value) return
+  const blueprint = savedDependencyBlueprint.value
+  const modelName = savedDependencyResult.value?.table?.name
+  const dialect = savedDependencySqlDialect.value
+  if (!blueprint || !modelName || !savedDependencyModels.value.includes(modelName)) {
+    savedDependencySqlError.value = '所选模型蓝图当前不可用。'
+    return
+  }
+
+  const request = ++savedDependencySqlRequest
+  savedDependencySqlLoading.value = true
+  savedDependencySqlError.value = ''
+  savedDependencySqlMessage.value = ''
+  savedDependencySqlUnavailable.value = false
+  savedDependencySql.value = ''
+  try {
+    const result = await studioRequest('preview', {blueprint, model_name: modelName, dialect})
+    if (request !== savedDependencySqlRequest) return
+    const sql = typeof result.sql === 'string' ? result.sql : result.sql?.[modelName]
+    if (typeof sql !== 'string' || !sql.trim()) {
+      savedDependencySqlUnavailable.value = true
+      return
+    }
+    savedDependencySql.value = sql
+  } catch (exception) {
+    if (request === savedDependencySqlRequest) savedDependencySqlError.value = exception.message || '生成 SQL 预览失败。'
+  } finally {
+    if (request === savedDependencySqlRequest) savedDependencySqlLoading.value = false
+  }
+}
+
+async function copySavedModelSql() {
+  if (!savedDependencySql.value) return
+  try {
+    await navigator.clipboard.writeText(savedDependencySql.value)
+    savedDependencySqlMessage.value = 'SQL 已复制。'
+    savedDependencySqlError.value = ''
+  } catch {
+    savedDependencySqlError.value = '复制失败，请手动选择并复制 SQL。'
   }
 }
 
