@@ -645,6 +645,7 @@ def test_model_dependencies_use_a_saved_version_over_http(studio_lineage_api):
         "table": {"name": "isolated_sales", "layer": "ODS", "source": "sales"},
         "upstream": [],
         "downstream": [],
+        "unresolved": [],
     }
 
     for payload in (

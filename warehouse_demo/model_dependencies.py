@@ -26,13 +26,21 @@ def model_dependencies(blueprint, table_name):
 
     downstream_edges = {name: set() for name in tables}
     upstream_edges = {name: set() for name in tables}
+    unresolved_sources = {}
     for name, table in tables.items():
         source = table.get("source")
         if source is None:
             continue
         if not isinstance(source, str) or not source.strip():
             raise ValueError("来源表名必须是非空文本")
-        if table.get("layer") == "ODS" or source not in tables:
+        if table.get("layer") == "ODS":
+            continue
+        if source not in tables:
+            unresolved_sources[name] = {
+                "table": name,
+                "source": source,
+                "reason": "unknown_source_table",
+            }
             continue
         downstream_edges[source].add(name)
         upstream_edges[name].add(source)
@@ -59,12 +67,21 @@ def model_dependencies(blueprint, table_name):
         ]
 
     selected = tables[table_name]
+    upstream = reachable(upstream_edges)
+    downstream = reachable(downstream_edges)
+    related_tables = {table_name}
+    related_tables.update(item["name"] for item in upstream)
+    related_tables.update(item["name"] for item in downstream)
     return {
         "table": {
             "name": table_name,
             "layer": selected.get("layer"),
             "source": selected.get("source"),
         },
-        "upstream": reachable(upstream_edges),
-        "downstream": reachable(downstream_edges),
+        "upstream": upstream,
+        "downstream": downstream,
+        "unresolved": [
+            unresolved_sources[name]
+            for name in sorted(related_tables & unresolved_sources.keys())
+        ],
     }
