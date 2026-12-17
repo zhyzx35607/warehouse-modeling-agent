@@ -333,6 +333,10 @@ curl -o model-diff.json \
 
 Studio 可针对审核后的模型蓝图预览单一 SQL 方言的编译结果，无需上传源数据。该操作只校验并生成 SQL，不会执行脚本、在 SQLite 落表或保存模型版本；需要实际编译并落表时，仍使用原有的“编译并执行 SQLite”流程。此功能生成的是数仓模型 DDL/DML，不是[dbt 模型查询结果预览](#编辑模型时预览-sql-结果)：后者会在当前工作区导入的 CSV 上执行只读查询。
 
+打开 `http://127.0.0.1:8000/studio`，如需预览当前蓝图，先导入 CSV 或 SQLite 数据并点击“探查源数据”；也可以从已保存版本预览。页面顶部的“单模型 SQL 预览”区域中选择蓝图来源、模型和 SQL 方言，再点击“预览 SQL（不执行）”。生成的脚本可复制或下载。预览不会执行 SQL，也不会创建模型版本。
+
+若没有当前蓝图且没有已保存版本，预览区域会提示“当前没有可预览的蓝图。请先导入并探查数据。”；选择当前蓝图或已保存版本后，模型下拉框列出可预览模型。页面预览只请求 SQL 预览接口，不会调用“编译并执行 SQLite”流程。
+
 保持本地看板运行，向 `POST /api/demo/v2/preview` 提交 `blueprint` 和 `dialect`。支持 `sqlite`、`postgresql`、`doris` 和 `duckdb`；响应中的 `sql` 是对应方言的脚本。
 
 ```bash
@@ -343,6 +347,8 @@ curl --fail --silent --show-error \
 ```
 
 需要探查数据、编译所有方言并在 SQLite 落表时，继续使用 `POST /api/demo/v2/compile` 或 Studio 的“编译并执行 SQLite”操作。
+
+在仓库根目录运行 `python scripts/smoke_model_sql_preview.py`，可验证 Studio 页面和预览接口只生成所选模型的 SQL，并确认预览不会落表或保存模型版本。
 
 ## 导出模型血缘
 

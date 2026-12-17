@@ -21,6 +21,60 @@
       <p v-if="error" role="alert" class="error">{{ error }}</p>
     </section>
 
+    <section class="model-preview" aria-labelledby="model-preview-title">
+      <h2 id="model-preview-title">单模型 SQL 预览</h2>
+      <p class="note">只编译所选模型的 SQL，不读取源数据、不执行 SQL、不落表，也不会保存模型版本。</p>
+      <div class="controls">
+        <label>蓝图来源<select v-model="previewSource" :disabled="modelVersionsLoading && !modelVersions.length">
+          <option value="current">当前审核中的蓝图</option>
+          <option v-for="version in modelVersions" :key="'preview-' + version.id" :value="'saved:' + version.id">{{ versionLabel(version) }}</option>
+        </select></label>
+        <label>模型<select v-model="previewModel" :disabled="!previewModels.length">
+          <option v-if="!previewModels.length" value="">暂无可选模型</option>
+          <option v-for="name in previewModels" :key="name" :value="name">{{ name }}</option>
+        </select></label>
+        <label>SQL 方言<select v-model="previewDialect">
+          <option v-for="(label, key) in DIALECTS" :key="key" :value="key">{{ label }}</option>
+        </select></label>
+        <button type="button" :disabled="previewLoading || !previewModels.includes(previewModel)" @click="previewInput">
+          {{ previewLoading ? '正在生成预览…' : '预览 SQL（不执行）' }}
+        </button>
+        <button type="button" class="subtle" :disabled="!previewSql" @click="copyPreviewSql">复制 SQL</button>
+        <button type="button" class="subtle" :disabled="!previewSql" @click="downloadPreviewSql">下载 SQL</button>
+        <button type="button" class="subtle" :disabled="modelVersionsLoading" @click="loadModelVersions">刷新版本列表</button>
+      </div>
+      <p v-if="modelVersionsLoading" role="status" class="note">正在加载已保存版本…</p>
+      <p v-if="previewSavedBlueprintLoading" role="status" class="note">正在读取所选版本的蓝图…</p>
+      <p v-if="previewSourceError" role="alert" class="error">{{ previewSourceError }}</p>
+      <p v-if="modelVersionsError" role="alert" class="error">{{ modelVersionsError }}</p>
+      <p v-if="previewSource === 'current' && !blueprintText.trim() && modelVersionsLoading" role="status" class="note">
+        当前没有审核中的蓝图，正在检查已保存版本…
+      </p>
+      <p v-else-if="previewSource === 'current' && !blueprintText.trim() && !modelVersionsLoading && modelVersions.length" role="status" class="note">
+        当前没有可预览的蓝图。请先导入并探查数据，或选择一个已保存版本。
+      </p>
+      <p v-else-if="previewSource === 'current' && !blueprintText.trim() && !modelVersionsLoading && !modelVersions.length && modelVersionsError" role="status" class="note">
+        当前没有审核中的蓝图，且暂时无法读取已保存版本。
+      </p>
+      <p v-else-if="previewSource === 'current' && !blueprintText.trim() && !modelVersionsLoading && !modelVersions.length && !modelVersionsError" role="status" class="note">
+        当前没有可预览的蓝图。请先导入并探查数据。
+      </p>
+      <p v-if="previewSource === 'current' && previewBlueprintError" role="alert" class="error">{{ previewBlueprintError }}</p>
+      <p v-if="previewBlueprint && !previewModels.length" role="status" class="note">所选蓝图中没有可选模型。</p>
+      <p v-if="previewError" role="alert" class="error">{{ previewError }}</p>
+      <p v-if="previewMessage" role="status" class="note">{{ previewMessage }}</p>
+      <p v-if="previewLoading" role="status" class="note">正在生成所选模型的 SQL 预览…</p>
+      <p v-else-if="previewModels.length && !previewSql && !previewError" role="status" class="note">
+        尚未生成 SQL 预览。选择模型和方言后点击“预览 SQL（不执行）”。
+      </p>
+      <div v-if="previewSql" class="sql-grid">
+        <article>
+          <h3>{{ previewModel }} · {{ DIALECTS[previewDialect] }}</h3>
+          <pre tabindex="0"><code>{{ previewSql }}</code></pre>
+        </article>
+      </div>
+    </section>
+
     <template v-if="profile">
       <section class="panel" aria-labelledby="review-title">
         <h2 id="review-title">2. 审核 ER 关系与建模蓝图</h2>
@@ -61,31 +115,6 @@
           <label>模型定义<textarea v-model="blueprintText" spellcheck="false" rows="14" aria-describedby="blueprint-help"></textarea></label>
           <p id="blueprint-help" class="note">可审核和调整表、主键、列映射及聚合分组。重命名时请同步修改引用。</p>
         </details>
-        <section class="model-preview" aria-labelledby="model-preview-title">
-          <h3 id="model-preview-title">单模型 SQL 预览</h3>
-          <p class="note">只编译所选模型的 SQL，不读取源数据、不执行 SQL、不落表，也不会保存模型版本。</p>
-          <div class="controls">
-            <label>模型<select v-model="previewModel" :disabled="!previewModels.length">
-              <option v-for="name in previewModels" :key="name" :value="name">{{ name }}</option>
-            </select></label>
-            <label>SQL 方言<select v-model="previewDialect">
-              <option v-for="(label, key) in DIALECTS" :key="key" :value="key">{{ label }}</option>
-            </select></label>
-            <button type="button" :disabled="previewLoading || !previewModels.includes(previewModel)" @click="previewInput">
-              {{ previewLoading ? '正在生成预览…' : '预览 SQL（不执行）' }}
-            </button>
-            <button type="button" class="subtle" :disabled="!previewSql" @click="copyPreviewSql">复制 SQL</button>
-            <button type="button" class="subtle" :disabled="!previewSql" @click="downloadPreviewSql">下载 SQL</button>
-          </div>
-          <p v-if="previewError" role="alert" class="error">{{ previewError }}</p>
-          <p v-if="previewMessage" role="status" class="note">{{ previewMessage }}</p>
-          <div v-if="previewSql" class="sql-grid">
-            <article>
-              <h3>{{ previewModel }} · {{ DIALECTS[previewDialect] }}</h3>
-              <pre tabindex="0"><code>{{ previewSql }}</code></pre>
-            </article>
-          </div>
-        </section>
         <section class="model-dependencies" aria-labelledby="model-dependencies-title" data-testid="model-dependencies-panel">
           <h3 id="model-dependencies-title">模型依赖关系</h3>
           <p class="note">按当前审核中的蓝图，查看所选模型的上游来源和下游影响；点击相关模型可继续追踪。</p>
@@ -417,12 +446,16 @@ const joinBusy = ref(false)
 const joinError = ref('')
 const error = ref('')
 const compileError = ref('')
+const previewSource = ref('current')
 const previewModel = ref('')
 const previewDialect = ref('sqlite')
 const previewSql = ref('')
 const previewLoading = ref(false)
 const previewError = ref('')
 const previewMessage = ref('')
+const previewSavedBlueprint = ref(null)
+const previewSavedBlueprintLoading = ref(false)
+const previewSavedBlueprintError = ref('')
 const modelDependencyModel = ref('')
 const modelDependencyResult = ref(null)
 const modelDependencyLoading = ref(false)
@@ -468,6 +501,7 @@ const modelDiffImpactRequests = new Map()
 let columnImpactBlueprintRequest = 0
 let columnImpactRequest = 0
 let previewRequest = 0
+let previewSavedBlueprintRequest = 0
 let modelDependencyRequest = 0
 
 const erLayers = ['维度', '事实', '未分类']
@@ -488,16 +522,28 @@ const modelTables = computed(() => {
   if (compiledModel.value) return compiledModel.value.tables
   try { return JSON.parse(originalBlueprint.value).tables || [] } catch { return [] }
 })
-const previewModels = computed(() => {
+const previewBlueprint = computed(() => {
+  if (previewSource.value === 'current') {
+    if (!blueprintText.value.trim()) return null
+    try { return parseBlueprint(blueprintText.value) } catch { return null }
+  }
+  return previewSavedBlueprint.value?.source === previewSource.value
+    ? previewSavedBlueprint.value.blueprint : null
+})
+const previewBlueprintError = computed(() => {
+  if (previewSource.value !== 'current') return ''
+  if (!blueprintText.value.trim()) return ''
   try {
-    const blueprint = JSON.parse(blueprintText.value)
-    return Array.isArray(blueprint?.tables)
-      ? blueprint.tables.map(table => table?.name).filter(name => typeof name === 'string' && name)
-      : []
-  } catch {
-    return []
+    parseBlueprint(blueprintText.value)
+    return ''
+  } catch (exception) {
+    return exception.message || '当前蓝图无法解析。'
   }
 })
+const previewSourceError = computed(() => previewSource.value === 'current' ? '' : previewSavedBlueprintError.value)
+const previewModels = computed(() => Array.isArray(previewBlueprint.value?.tables)
+  ? previewBlueprint.value.tables.map(table => table?.name).filter(name => typeof name === 'string' && name)
+  : [])
 const lineageEdges = computed(() => exampleLineage.value || savedLineage.value?.lineage || compiled.value?.lineage || [])
 const lineageModelTables = computed(() => exampleLineage.value ? [] : savedLineage.value?.blueprint?.tables || compiledModel.value?.tables || [])
 const lineageNodes = computed(() => makeLineageNodes(lineageEdges.value, lineageModelTables.value))
@@ -577,6 +623,45 @@ watch(previewModels, models => {
   if (!models.includes(previewModel.value)) previewModel.value = models[0] || ''
 }, {flush: 'sync'})
 
+watch(previewSource, async source => {
+  const request = ++previewSavedBlueprintRequest
+  previewSavedBlueprint.value = null
+  previewSavedBlueprintError.value = ''
+  previewSavedBlueprintLoading.value = false
+  if (source === 'current') return
+
+  const versionId = source.slice('saved:'.length)
+  if (!versionId || !modelVersions.value.some(version => String(version.id) === versionId)) {
+    previewSavedBlueprintError.value = '所选模型版本已不存在，请刷新版本列表后重新选择。'
+    return
+  }
+
+  previewSavedBlueprintLoading.value = true
+  try {
+    const detail = await responseValue(
+      await fetch(`/api/demo/v2/model-versions/${encodeURIComponent(versionId)}`),
+      '读取模型版本失败',
+    )
+    if (request !== previewSavedBlueprintRequest) return
+    const storedBlueprint = detail.blueprint || detail.version?.blueprint
+    if (!storedBlueprint) throw new Error('模型版本没有可用的蓝图。')
+    const blueprint = parseBlueprint(JSON.stringify(storedBlueprint))
+    previewSavedBlueprint.value = {source, blueprint}
+  } catch (exception) {
+    if (request === previewSavedBlueprintRequest) {
+      previewSavedBlueprintError.value = exception.message || '读取模型版本失败。'
+    }
+  } finally {
+    if (request === previewSavedBlueprintRequest) previewSavedBlueprintLoading.value = false
+  }
+}, {flush: 'sync'})
+
+watch(modelVersions, versions => {
+  if (!previewSource.value.startsWith('saved:')) return
+  const versionId = previewSource.value.slice('saved:'.length)
+  if (!versions.some(version => String(version.id) === versionId)) previewSource.value = 'current'
+}, {flush: 'sync'})
+
 watch(previewModels, models => {
   if (!models.includes(modelDependencyModel.value)) modelDependencyModel.value = models[0] || ''
 }, {flush: 'sync'})
@@ -585,7 +670,7 @@ watch([blueprintText, modelDependencyModel], () => {
   void loadModelDependencies()
 }, {flush: 'sync'})
 
-watch([blueprintText, previewModel, previewDialect], () => {
+watch([blueprintText, previewSource, previewSavedBlueprint, previewModel, previewDialect], () => {
   previewRequest++
   previewSql.value = ''
   previewLoading.value = false
@@ -1004,13 +1089,21 @@ async function compileInput() {
 }
 
 async function previewInput() {
-  if (!previewModels.value.includes(previewModel.value) || previewLoading.value) return
+  if (previewLoading.value) return
+  const blueprint = previewBlueprint.value
+  if (!blueprint) {
+    previewError.value = previewSourceError.value || previewBlueprintError.value || '所选蓝图当前不可用。'
+    return
+  }
+  if (!previewModels.value.includes(previewModel.value)) {
+    previewError.value = '所选蓝图中没有此模型。'
+    return
+  }
   const request = ++previewRequest
   previewLoading.value = true
   previewError.value = ''
   previewMessage.value = ''
   try {
-    const blueprint = parseBlueprint(blueprintText.value)
     const result = await studioRequest('preview', {
       blueprint,
       model_name: previewModel.value,
