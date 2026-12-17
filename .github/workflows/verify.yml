@@ -89,6 +89,10 @@ jobs:
         working-directory: .
         env:
           TMPDIR: ${{ runner.temp }}
+      - run: python scripts/smoke_model_data_dictionary.py
+        working-directory: .
+        env:
+          TMPDIR: ${{ runner.temp }}
       - run: python scripts/smoke_model_version_compare.py --screenshots-dir "${TMPDIR}/model-version-compare-screenshots"
         working-directory: .
         env:
