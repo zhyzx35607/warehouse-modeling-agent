@@ -211,6 +211,7 @@
       </p>
       <ModelDependencyMap :result="savedDependencyResult" @select="selectSavedModelDependency" />
       <template v-if="savedDependencyResult">
+        <ModelDependencyMermaid :result="savedDependencyResult" />
         <p class="note">版本 {{ savedDependencyVersionId }} · {{ savedDependencyResult.table.name }} · {{ savedDependencyResult.table.layer || '未分层' }} · 来源：{{ savedDependencyResult.table.source || '—' }}</p>
         <section class="saved-model-sql-preview" aria-labelledby="saved-model-sql-preview-title" data-testid="saved-model-sql-preview">
           <h3 id="saved-model-sql-preview-title">{{ savedDependencyResult.table.name }} · SQL 预览</h3>
@@ -328,6 +329,7 @@
           </p>
           <ModelDependencyMap :result="modelDependencyResult" heading-tag="h4" @select="selectModelDependency" />
           <template v-if="modelDependencyResult">
+            <ModelDependencyMermaid :result="modelDependencyResult" />
             <p class="note">{{ modelDependencyResult.table.name }} · {{ modelDependencyResult.table.layer || '未分层' }} · 来源：{{ modelDependencyResult.table.source || '—' }}</p>
             <p v-if="!modelDependencyResult.upstream.length && !modelDependencyResult.downstream.length && !modelDependencyResult.unresolved?.length" class="note" role="status" data-testid="model-dependencies-empty">
               此模型没有上游或下游模型依赖，是一个孤立模型。
@@ -631,6 +633,7 @@ import { useRoute, useRouter } from 'vue-router'
 import StudioGraph from '../components/StudioGraph.vue'
 import StudioRows from '../components/StudioRows.vue'
 import ModelDependencyMap from '../components/ModelDependencyMap.vue'
+import ModelDependencyMermaid from '../components/ModelDependencyMermaid.vue'
 import ModelLineagePanel from '../components/ModelLineagePanel.vue'
 import { DIALECTS, LAYERS, MAX_UPLOAD_BYTES, importPayload, parseBlueprint, traceField, studioRequest, makeLineageNodes, findUniqueSavedLineageMatch } from '../utils/studio.js'
 
