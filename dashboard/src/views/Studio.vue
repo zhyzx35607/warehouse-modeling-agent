@@ -163,6 +163,25 @@
           </li>
         </ul>
       </div>
+      <section v-if="savedDependencyVersionId && savedDependencyModel" class="saved-model-test-results" aria-labelledby="saved-model-test-results-title" data-testid="saved-model-test-results">
+        <h3 id="saved-model-test-results-title">模型测试结果</h3>
+        <p v-if="savedDependencyTestResultsLoading" role="status" class="note">正在读取所选模型的测试结果…</p>
+        <p v-if="savedDependencyTestResultsError" class="error" role="alert">
+          {{ savedDependencyTestResultsError }}
+          <button type="button" class="subtle" :disabled="savedDependencyTestResultsLoading" @click="loadSavedModelTestResults">重试</button>
+        </p>
+        <ul v-if="savedDependencyTestResult?.test_results?.length" class="saved-model-test-result-list">
+          <li v-for="(item, index) in savedDependencyTestResult.test_results" :key="`${item.name || 'test'}-${index}`">
+            <p>名称：{{ item.name || '未命名测试' }}</p>
+            <p>状态：{{ item.status === 'passed' ? '通过' : item.status === 'failed' ? '失败' : '未知' }}</p>
+            <p>失败说明：{{ item.failure_reason || '—' }}</p>
+            <p>执行时间：{{ item.executed_at || '—' }}</p>
+          </li>
+        </ul>
+        <p v-else-if="savedDependencyTestResult && !savedDependencyTestResult.test_results.length" role="status" class="note" data-testid="saved-model-test-results-empty">
+          此模型暂无测试结果。
+        </p>
+      </section>
       <p v-if="savedDependencyLoading" role="status" class="note">正在读取所选模型的依赖详情…</p>
       <p v-if="savedDependencyError" class="error" role="alert">
         {{ savedDependencyError }}
@@ -604,6 +623,9 @@ const savedDependencyOpenTarget = ref(null)
 const savedDependencyResult = ref(null)
 const savedDependencyLoading = ref(false)
 const savedDependencyError = ref('')
+const savedDependencyTestResult = ref(null)
+const savedDependencyTestResultsLoading = ref(false)
+const savedDependencyTestResultsError = ref('')
 const savedModelDependenciesPanel = ref(null)
 const modelDependencyModel = ref('')
 const modelDependencyResult = ref(null)
@@ -656,6 +678,7 @@ let queryRequest = 0
 let modelDependencyRequest = 0
 let savedDependencyBlueprintRequest = 0
 let savedDependencyRequest = 0
+let savedDependencyTestResultsRequest = 0
 
 const erLayers = ['维度', '事实', '未分类']
 const erNodes = computed(() => (profile.value?.tables || []).map(table => ({
@@ -917,6 +940,10 @@ watch(savedDependencyVersionId, async versionId => {
 
 watch([savedDependencyBlueprint, savedDependencyModel], () => {
   void loadSavedModelDependencies()
+}, {flush: 'sync'})
+
+watch([savedDependencyVersionId, savedDependencyModel], () => {
+  void loadSavedModelTestResults()
 }, {flush: 'sync'})
 
 watch([queryVersionId, queryModel, querySql, queryLimit], () => {
@@ -1474,6 +1501,35 @@ async function loadSavedModelDependencies() {
     if (request === savedDependencyRequest) savedDependencyError.value = exception.message || '查询模型依赖失败。'
   } finally {
     if (request === savedDependencyRequest) savedDependencyLoading.value = false
+  }
+}
+
+async function loadSavedModelTestResults() {
+  const request = ++savedDependencyTestResultsRequest
+  const versionId = savedDependencyVersionId.value
+  const model = savedDependencyModel.value
+  savedDependencyTestResult.value = null
+  savedDependencyTestResultsError.value = ''
+  if (!versionId || !model || !savedDependencyModels.value.includes(model)) {
+    savedDependencyTestResultsLoading.value = false
+    return
+  }
+
+  savedDependencyTestResultsLoading.value = true
+  try {
+    const result = await responseValue(
+      await fetch(`/api/demo/v2/model-versions/${encodeURIComponent(versionId)}/models/${encodeURIComponent(model)}/test-results`),
+      '读取模型测试结果失败',
+    )
+    if (request !== savedDependencyTestResultsRequest) return
+    if (!Array.isArray(result.test_results)) throw new Error('服务器返回的测试结果格式无效。')
+    savedDependencyTestResult.value = result
+  } catch (exception) {
+    if (request === savedDependencyTestResultsRequest) {
+      savedDependencyTestResultsError.value = exception.message || '读取模型测试结果失败。'
+    }
+  } finally {
+    if (request === savedDependencyTestResultsRequest) savedDependencyTestResultsLoading.value = false
   }
 }
 

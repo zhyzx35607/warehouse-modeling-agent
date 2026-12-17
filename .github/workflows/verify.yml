@@ -101,6 +101,8 @@ jobs:
         working-directory: .
         env:
           TMPDIR: ${{ runner.temp }}
+      - run: python scripts/smoke_model_test_results.py
+        working-directory: .
       - uses: actions/upload-artifact@v4
         if: always()
         with:
