@@ -224,6 +224,7 @@
               {{ savedDependencySqlLoading ? '正在生成预览…' : '预览 SQL（不执行）' }}
             </button>
             <button type="button" class="subtle" :disabled="!savedDependencySql" @click="copySavedModelSql">复制 SQL</button>
+            <button type="button" class="subtle" data-testid="saved-model-sql-download" :disabled="!savedDependencySql" @click="downloadSavedModelSql">下载 SQL</button>
           </div>
           <p v-if="savedDependencySqlLoading" role="status" class="note">正在生成 {{ savedDependencyResult.table.name }} 的 SQL 预览…</p>
           <p v-else-if="savedDependencySqlUnavailable" role="status" class="note">服务器没有为此模型返回 SQL。</p>
@@ -1698,6 +1699,22 @@ async function copySavedModelSql() {
   } catch {
     savedDependencySqlError.value = '复制失败，请手动选择并复制 SQL。'
   }
+}
+
+function downloadSavedModelSql() {
+  const sql = savedDependencySql.value
+  const modelName = savedDependencyResult.value?.table?.name
+  if (!sql || !modelName) return
+  const safeModelName = modelName.replace(/[^A-Za-z0-9_-]/g, '_') || 'model'
+  const safeVersionId = String(savedDependencyVersionId.value).replace(/[^A-Za-z0-9_-]/g, '_')
+  const url = URL.createObjectURL(new Blob([sql], {type: 'text/sql;charset=utf-8'}))
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = `${safeModelName}-v${safeVersionId}-${savedDependencySqlDialect.value}.sql`
+  document.body.append(anchor)
+  anchor.click()
+  anchor.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 async function loadSavedModelTestResults() {
