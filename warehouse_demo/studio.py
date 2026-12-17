@@ -18,6 +18,10 @@ DIALECTS = ('sqlite', 'postgresql', 'doris', 'duckdb')
 MAX_REQUEST = 16 * 1024 * 1024
 _VERSION_ID = re.compile(r'^[0-9a-f]{32}$')
 _VERSION_FILE_LIMIT = 16 * 1024 * 1024
+_MODEL_TEST_RESULTS_FILE_LIMIT = 2 * 1024 * 1024
+_MODEL_TEST_RESULTS_REQUEST_LIMIT = _MODEL_TEST_RESULTS_FILE_LIMIT * 2 + 65536
+_MODEL_TEST_RESULTS_LIMIT = 1000
+_MODEL_TEST_STATUSES = {'passed', 'failed'}
 _QUERY_PREVIEW_LIMIT = 100
 _QUERY_PREVIEW_SQL_LIMIT = 48 * 1024
 _QUERY_PREVIEW_REQUEST_LIMIT = 256 * 1024
@@ -184,6 +188,149 @@ def get_model_version(data_directory, version_id):
     """Return the public metadata and blueprint for one model version."""
     path = _version_path(data_directory, version_id)
     return _read_version_record(path, version_id)
+
+
+def _model_test_results_path(data_directory, version_id):
+    if not isinstance(version_id, str) or not _VERSION_ID.fullmatch(version_id):
+        raise ValueError('Invalid model version ID')
+    directory = Path(data_directory) / 'studio' / 'model-test-results'
+    if directory.is_symlink() or directory.parent.is_symlink():
+        raise ValueError('Invalid model test results path')
+    path = directory / f'{version_id}.json'
+    if path.resolve().parent != directory.resolve():
+        raise ValueError('Invalid model test results path')
+    return path
+
+
+def _validated_model_test_results(results):
+    if not isinstance(results, list) or len(results) > _MODEL_TEST_RESULTS_LIMIT:
+        raise ValueError('Model test results must be a bounded list')
+    validated = []
+    for result in results:
+        if not isinstance(result, dict):
+            raise ValueError('Model test result must be an object')
+        name = result.get('name')
+        status = result.get('status')
+        failure_reason = result.get('failure_reason')
+        executed_at = result.get('executed_at')
+        if not isinstance(name, str) or not name.strip() or len(name) > 256:
+            raise ValueError('Model test result name must be 1 to 256 characters')
+        if status not in _MODEL_TEST_STATUSES:
+            raise ValueError('Model test result status must be passed or failed')
+        if failure_reason is not None and (
+            not isinstance(failure_reason, str) or len(failure_reason) > 4096
+        ):
+            raise ValueError('Model test failure reason is invalid')
+        if executed_at is not None and (
+            not isinstance(executed_at, str) or len(executed_at) > 128
+        ):
+            raise ValueError('Model test execution time is invalid')
+        validated.append({
+            'name': name,
+            'status': status,
+            'failure_reason': failure_reason,
+            'executed_at': executed_at,
+        })
+    return validated
+
+
+def _model_names(blueprint):
+    tables = blueprint.get('tables', []) if isinstance(blueprint, dict) else []
+    return {
+        table.get('name')
+        for table in tables
+        if isinstance(table, dict) and isinstance(table.get('name'), str)
+    } if isinstance(tables, list) else set()
+
+
+def _read_model_test_results_record(path, version_id):
+    if path.is_symlink():
+        raise ValueError('Model test results are not available')
+    if not path.exists():
+        return {'version_id': version_id, 'models': {}}
+    directory = path.parent
+    if (
+        directory.is_symlink()
+        or directory.parent.is_symlink()
+        or not path.is_file()
+        or path.resolve().parent != directory.resolve()
+    ):
+        raise ValueError('Model test results are not available')
+    if path.stat().st_size > _MODEL_TEST_RESULTS_FILE_LIMIT:
+        raise ValueError('Model test results exceed the read limit')
+    try:
+        record = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError('Model test results are not valid JSON') from exc
+    if (
+        not isinstance(record, dict)
+        or record.get('version_id') != version_id
+        or not isinstance(record.get('models'), dict)
+    ):
+        raise ValueError('Model test results do not match this model version')
+    return record
+
+
+def model_test_results(data_directory, version_id, model_name):
+    """Read saved test records for one model without running tests."""
+    if not isinstance(version_id, str) or not _VERSION_ID.fullmatch(version_id):
+        raise ValueError('Invalid model version ID')
+    if not isinstance(model_name, str) or not model_name:
+        raise ValueError('Invalid model name')
+
+    _, blueprint = get_model_version(data_directory, version_id)
+    if model_name not in _model_names(blueprint):
+        raise FileNotFoundError('Model not found')
+
+    path = _model_test_results_path(data_directory, version_id)
+    record = _read_model_test_results_record(path, version_id)
+    results = record['models'].get(model_name, [])
+    return _validated_model_test_results(results)
+
+
+def save_model_test_results(data_directory, version_id, model_name, results):
+    """Save the latest caller-provided test snapshot for one versioned model."""
+    if not isinstance(version_id, str) or not _VERSION_ID.fullmatch(version_id):
+        raise ValueError('Invalid model version ID')
+    if not isinstance(model_name, str) or not model_name:
+        raise ValueError('Invalid model name')
+    validated_results = _validated_model_test_results(results)
+    _, blueprint = get_model_version(data_directory, version_id)
+    model_names = _model_names(blueprint)
+    if model_name not in model_names:
+        raise FileNotFoundError('Model not found')
+
+    path = _model_test_results_path(data_directory, version_id)
+    record = _read_model_test_results_record(path, version_id)
+    saved_models = record['models']
+    if any(name not in model_names for name in saved_models):
+        raise ValueError('Model test results include an unknown model')
+    saved_models = {
+        name: _validated_model_test_results(model_results)
+        for name, model_results in saved_models.items()
+    }
+    saved_models[model_name] = validated_results
+    content = json.dumps(
+        {'version_id': version_id, 'models': saved_models},
+        ensure_ascii=False,
+        separators=(',', ':'),
+    ).encode('utf-8')
+    if len(content) > _MODEL_TEST_RESULTS_FILE_LIMIT:
+        raise ValueError('Model test results exceed the write limit')
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.parent.is_symlink() or path.parent.parent.is_symlink():
+        raise ValueError('Invalid model test results path')
+    temporary_path = path.with_name(f'.{version_id}.{uuid4().hex}.tmp')
+    try:
+        with temporary_path.open('xb') as output:
+            output.write(content)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary_path, path)
+    finally:
+        temporary_path.unlink(missing_ok=True)
+    return validated_results
 
 
 def _query_tokens(sql):

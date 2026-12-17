@@ -144,7 +144,25 @@ class Handler(SimpleHTTPRequestHandler):
                     'versions': studio.list_model_versions(studio.data_directory(ROOT)),
                 })
             if path.startswith('/api/demo/v2/model-versions/'):
-                version_id = unquote(path[len('/api/demo/v2/model-versions/'):])
+                suffix = path[len('/api/demo/v2/model-versions/'):]
+                parts = suffix.split('/')
+                if (
+                    len(parts) == 4
+                    and parts[1] == 'models'
+                    and parts[3] == 'test-results'
+                ):
+                    version_id = unquote(parts[0])
+                    if not re.fullmatch(r'[0-9a-f]{32}', version_id):
+                        return self.send_json({'detail': 'Invalid model version ID'}, 400)
+                    model_name = unquote(parts[2])
+                    return self.send_json({
+                        'version_id': version_id,
+                        'model_name': model_name,
+                        'test_results': studio.model_test_results(
+                            studio.data_directory(ROOT), version_id, model_name
+                        ),
+                    })
+                version_id = unquote(suffix)
                 if not re.fullmatch(r'[0-9a-f]{32}', version_id):
                     return self.send_json({'detail': 'Invalid model version ID'}, 400)
                 return self.send_json(
@@ -387,9 +405,19 @@ class Handler(SimpleHTTPRequestHandler):
             origin = self.headers.get('Origin')
             if origin and urlparse(origin).netloc != self.headers.get('Host'):
                 return self.send_json({'detail': 'Same-origin requests only'}, 403)
+            model_test_results_parts = None
+            model_versions_prefix = '/api/demo/v2/model-versions/'
+            if path.startswith(model_versions_prefix):
+                parts = path[len(model_versions_prefix):].split('/')
+                if (
+                    len(parts) == 4
+                    and parts[1] == 'models'
+                    and parts[3] == 'test-results'
+                ):
+                    model_test_results_parts = parts
             if (
                 path == '/api/demo/v2/model-versions'
-                or path.startswith('/api/demo/v2/model-versions/')
+                or (path.startswith(model_versions_prefix) and model_test_results_parts is None)
                 or path.startswith('/api/demo/v2/model-diff/')
             ):
                 return self.send_json(
@@ -423,6 +451,8 @@ class Handler(SimpleHTTPRequestHandler):
             maximum = (
                 studio._QUERY_PREVIEW_REQUEST_LIMIT
                 if query_preview_request
+                else studio._MODEL_TEST_RESULTS_REQUEST_LIMIT
+                if model_test_results_parts
                 else studio.MAX_REQUEST
                 if version_two or model_diff_request or inventory_analysis or customer_segments or conversion_funnels or cohort_analysis or retention_analysis or revenue_analysis
                 else 65536 if column_impact_request
@@ -436,6 +466,24 @@ class Handler(SimpleHTTPRequestHandler):
             payload = json.loads(self.rfile.read(size) or '{}')
             if not isinstance(payload, dict):
                 raise ValueError('Request body must be a JSON object')
+            if model_test_results_parts:
+                version_id = unquote(model_test_results_parts[0])
+                if not re.fullmatch(r'[0-9a-f]{32}', version_id):
+                    raise ValueError('Invalid model version ID')
+                model_name = unquote(model_test_results_parts[2])
+                if set(payload) != {'test_results'}:
+                    raise ValueError('Provide test_results')
+                results = studio.save_model_test_results(
+                    studio.data_directory(ROOT),
+                    version_id,
+                    model_name,
+                    payload['test_results'],
+                )
+                return self.send_json({
+                    'version_id': version_id,
+                    'model_name': model_name,
+                    'test_results': results,
+                })
             if query_preview_request:
                 try:
                     result = studio.preview_query(studio.data_directory(ROOT), payload)
