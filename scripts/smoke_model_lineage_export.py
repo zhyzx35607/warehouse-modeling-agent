@@ -141,11 +141,16 @@ try {
 
   console.log('真实工作台通过：CSV 上传、编译、SVG、复制和下载；继续验证孤表。')
   const { createServer } = await import('vite')
+  const { default: vue } = await import('@vitejs/plugin-vue')
   const harnessConfig = {
-    root: join(root, 'dashboard'), logLevel: 'error',
+    configFile: false, root: join(root, 'dashboard'), logLevel: 'error',
     cacheDir: join(artifacts, 'vite-cache'),
-    optimizeDeps: {include: ['vue']},
-    plugins: [{
+    resolve: {alias: [
+      {find: /^vue$/, replacement: require.resolve('vue/dist/vue.runtime.esm-browser.js')},
+      {find: /^mermaid$/, replacement: require.resolve('mermaid/dist/mermaid.esm.min.mjs')},
+    ]},
+    optimizeDeps: {noDiscovery: true},
+    plugins: [vue(), {
       name: 'model-lineage-empty-smoke', enforce: 'pre',
       load(id) {
         if (id !== '/src/main.js' && id !== join(root, 'dashboard/src/main.js')) return
