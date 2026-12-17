@@ -75,6 +75,65 @@
       </div>
     </section>
 
+    <section class="model-query-preview" aria-labelledby="model-query-preview-title">
+      <h2 id="model-query-preview-title">已保存模型查询结果预览</h2>
+      <p class="note">选择一个已保存版本并执行只读查询。仅支持单条 SELECT 查询，结果最多返回 100 行。</p>
+      <div class="controls">
+        <label>模型版本
+          <select v-model="queryVersionId" :disabled="modelVersionsLoading || !modelVersions.length || queryVersionLoading">
+            <option value="">请选择已保存版本</option>
+            <option v-for="version in modelVersions" :key="'query-' + version.id" :value="String(version.id)">{{ versionLabel(version) }}</option>
+          </select>
+        </label>
+        <label>模型
+          <select v-model="queryModel" :disabled="!queryModels.length || queryVersionLoading" @change="updateQueryModelSql">
+            <option v-if="!queryModels.length" value="">暂无可选模型</option>
+            <option v-for="name in queryModels" :key="'query-model-' + name" :value="name">{{ name }}</option>
+          </select>
+        </label>
+        <label>最多返回行数
+          <select v-model.number="queryLimit">
+            <option :value="20">20 行</option>
+            <option :value="50">50 行</option>
+            <option :value="100">100 行</option>
+          </select>
+        </label>
+        <button type="button" :disabled="queryLoading || queryVersionLoading || !queryVersionId || !queryModel || !querySql.trim()" @click="runQueryPreview">
+          {{ queryLoading ? '正在查询…' : '预览查询结果' }}
+        </button>
+        <button type="button" class="subtle" :disabled="!queryModel || queryVersionLoading" @click="resetQuerySql">重置为模型查询</button>
+      </div>
+      <p v-if="modelVersionsLoading" role="status" class="note">正在加载已保存版本…</p>
+      <p v-else-if="!modelVersions.length && !modelVersionsError" role="status" class="note">暂无已保存模型版本。编译并保存模型后即可查询。</p>
+      <p v-if="modelVersionsError" role="alert" class="error">{{ modelVersionsError }}</p>
+      <p v-if="queryVersionLoading" role="status" class="note">正在读取所选版本的模型…</p>
+      <p v-if="queryVersionError" role="alert" class="error">{{ queryVersionError }}</p>
+      <label class="query-sql-label">SQL 查询
+        <textarea v-model="querySql" spellcheck="false" rows="5" :disabled="queryVersionLoading || !queryVersionId" placeholder="选择已保存版本和模型后会填入示例查询"></textarea>
+      </label>
+      <p v-if="queryError" role="alert" class="error">{{ queryError }}</p>
+      <p v-if="queryLoading" role="status" class="note">正在查询已保存版本…</p>
+      <template v-if="queryResult">
+        <p role="status" class="query-result-summary">
+          <template v-if="queryResult.rows.length">查询完成，共 {{ queryResult.total_count }} 行，当前显示 {{ queryResult.returned_count }} 行。</template>
+          <template v-else>查询完成，没有匹配的行。</template>
+          <span v-if="queryResult.truncated">结果已截断，仅显示前 {{ queryResult.returned_count }} 行。</span>
+        </p>
+        <div v-if="queryResult.columns.length" class="table-wrap query-result-table">
+          <table>
+            <thead><tr><th v-for="(column, columnIndex) in queryResult.columns" :key="`${column}-${columnIndex}`">{{ column }}</th></tr></thead>
+            <tbody>
+              <tr v-for="(row, rowIndex) in queryResult.rows" :key="rowIndex">
+                <td v-for="(column, columnIndex) in queryResult.columns" :key="`${column}-${columnIndex}`">{{ queryCellValue(row[columnIndex]) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </template>
+      <p v-else-if="!queryVersionId && !modelVersionsLoading && modelVersions.length" role="status" class="note">请选择已保存版本以开始查询。</p>
+      <p v-else-if="queryVersionId && !queryVersionLoading && !queryVersionError && !queryModels.length" role="status" class="note">所选版本中没有可查询的模型。</p>
+    </section>
+
     <template v-if="profile">
       <section class="panel" aria-labelledby="review-title">
         <h2 id="review-title">2. 审核 ER 关系与建模蓝图</h2>
@@ -456,6 +515,16 @@ const previewMessage = ref('')
 const previewSavedBlueprint = ref(null)
 const previewSavedBlueprintLoading = ref(false)
 const previewSavedBlueprintError = ref('')
+const queryVersionId = ref('')
+const queryVersionBlueprint = ref(null)
+const queryVersionLoading = ref(false)
+const queryVersionError = ref('')
+const queryModel = ref('')
+const querySql = ref('')
+const queryLimit = ref(100)
+const queryResult = ref(null)
+const queryLoading = ref(false)
+const queryError = ref('')
 const modelDependencyModel = ref('')
 const modelDependencyResult = ref(null)
 const modelDependencyLoading = ref(false)
@@ -502,6 +571,8 @@ let columnImpactBlueprintRequest = 0
 let columnImpactRequest = 0
 let previewRequest = 0
 let previewSavedBlueprintRequest = 0
+let queryVersionRequest = 0
+let queryRequest = 0
 let modelDependencyRequest = 0
 
 const erLayers = ['维度', '事实', '未分类']
@@ -543,6 +614,9 @@ const previewBlueprintError = computed(() => {
 const previewSourceError = computed(() => previewSource.value === 'current' ? '' : previewSavedBlueprintError.value)
 const previewModels = computed(() => Array.isArray(previewBlueprint.value?.tables)
   ? previewBlueprint.value.tables.map(table => table?.name).filter(name => typeof name === 'string' && name)
+  : [])
+const queryModels = computed(() => Array.isArray(queryVersionBlueprint.value?.tables)
+  ? queryVersionBlueprint.value.tables.map(table => table?.name).filter(name => typeof name === 'string' && name)
   : [])
 const lineageEdges = computed(() => exampleLineage.value || savedLineage.value?.lineage || compiled.value?.lineage || [])
 const lineageModelTables = computed(() => exampleLineage.value ? [] : savedLineage.value?.blueprint?.tables || compiledModel.value?.tables || [])
@@ -660,6 +734,52 @@ watch(modelVersions, versions => {
   if (!previewSource.value.startsWith('saved:')) return
   const versionId = previewSource.value.slice('saved:'.length)
   if (!versions.some(version => String(version.id) === versionId)) previewSource.value = 'current'
+}, {flush: 'sync'})
+
+watch(modelVersions, versions => {
+  if (queryVersionId.value && !versions.some(version => String(version.id) === queryVersionId.value)) {
+    queryVersionId.value = ''
+  }
+}, {flush: 'sync'})
+
+watch(queryVersionId, async versionId => {
+  const request = ++queryVersionRequest
+  queryVersionBlueprint.value = null
+  queryVersionError.value = ''
+  queryVersionLoading.value = false
+  queryModel.value = ''
+  querySql.value = ''
+  if (!versionId) return
+  if (!modelVersions.value.some(version => String(version.id) === versionId)) {
+    queryVersionError.value = '所选模型版本已不存在，请刷新版本列表后重新选择。'
+    return
+  }
+
+  queryVersionLoading.value = true
+  try {
+    const detail = await responseValue(
+      await fetch(`/api/demo/v2/model-versions/${encodeURIComponent(versionId)}`),
+      '读取模型版本失败',
+    )
+    if (request !== queryVersionRequest) return
+    const storedBlueprint = detail.blueprint || detail.version?.blueprint
+    if (!storedBlueprint) throw new Error('模型版本没有可用的蓝图。')
+    const blueprint = parseBlueprint(JSON.stringify(storedBlueprint))
+    queryVersionBlueprint.value = blueprint
+    queryModel.value = blueprint.tables[0]?.name || ''
+    querySql.value = queryModel.value ? queryForModel(queryModel.value) : ''
+  } catch (exception) {
+    if (request === queryVersionRequest) queryVersionError.value = exception.message || '读取模型版本失败。'
+  } finally {
+    if (request === queryVersionRequest) queryVersionLoading.value = false
+  }
+}, {flush: 'sync'})
+
+watch([queryVersionId, queryModel, querySql, queryLimit], () => {
+  queryRequest++
+  queryResult.value = null
+  queryError.value = ''
+  queryLoading.value = false
 }, {flush: 'sync'})
 
 watch(previewModels, models => {
@@ -1120,6 +1240,59 @@ async function previewInput() {
   }
 }
 
+function queryForModel(modelName) {
+  const quotedName = modelName.replace(/"/g, '""')
+  return `SELECT * FROM "${quotedName}"`
+}
+
+function updateQueryModelSql() {
+  if (queryModel.value) querySql.value = queryForModel(queryModel.value)
+}
+
+function resetQuerySql() {
+  updateQueryModelSql()
+}
+
+function queryCellValue(value) {
+  if (value === null || value === undefined) return 'NULL'
+  if (typeof value === 'object') {
+    try { return JSON.stringify(value) } catch { return String(value) }
+  }
+  return String(value)
+}
+
+async function runQueryPreview() {
+  if (queryLoading.value || !queryVersionId.value || !queryModel.value || !querySql.value.trim()) return
+  const request = ++queryRequest
+  queryLoading.value = true
+  queryError.value = ''
+  queryResult.value = null
+  try {
+    const result = await studioRequest('query-preview', {
+      version_id: queryVersionId.value,
+      sql: querySql.value,
+      limit: queryLimit.value,
+    })
+    if (request !== queryRequest) return
+    if (!Array.isArray(result.columns) || !result.columns.every(column => typeof column === 'string')
+      || !Array.isArray(result.rows) || result.rows.some(row => !Array.isArray(row))) {
+      throw new Error('服务器返回的查询结果格式无效。')
+    }
+    const rowCount = result.rows.length
+    queryResult.value = {
+      columns: result.columns,
+      rows: result.rows,
+      total_count: Number.isFinite(result.total_count) ? result.total_count : rowCount,
+      returned_count: Number.isFinite(result.returned_count) ? result.returned_count : rowCount,
+      truncated: result.truncated === true,
+    }
+  } catch (exception) {
+    if (request === queryRequest) queryError.value = exception.message || '查询已保存模型失败。'
+  } finally {
+    if (request === queryRequest) queryLoading.value = false
+  }
+}
+
 async function loadModelDependencies() {
   const request = ++modelDependencyRequest
   const table = modelDependencyModel.value
@@ -1350,6 +1523,14 @@ th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid #8596a0; 
 .impact-model-group h4 small { font-size: 12px; font-weight: normal; color: var(--color-text-secondary, #546374); }
 .model-preview { padding: 16px; margin: 18px 0; border: 1px solid #8596a0; border-radius: 10px; }
 .model-preview h3 { margin-top: 0; }
+.model-query-preview { padding: 18px; margin: 18px 0; border: 1px solid #8596a0; border-radius: 10px; }
+.model-query-preview h2 { margin-bottom: 8px; }
+.query-sql-label { margin: 12px 0 16px; }
+.query-sql-label textarea { min-height: 110px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.query-result-summary { margin: 16px 0 8px; }
+.query-result-summary span { margin-left: 8px; }
+.query-result-table { max-height: 420px; }
+.query-result-table th { position: sticky; top: 0; background: var(--color-bg-elevated, #f7fafb); }
 .model-dependencies { padding: 16px; margin: 18px 0; border: 1px solid #8596a0; border-radius: 10px; }
 .model-dependencies h3 { margin-top: 0; }
 .model-dependencies h4 { margin: 4px 0 8px; }
