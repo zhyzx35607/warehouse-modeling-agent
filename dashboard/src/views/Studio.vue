@@ -163,6 +163,28 @@
           </li>
         </ul>
       </div>
+      <section v-if="savedModelDictionaryTable" class="saved-model-dictionary" aria-labelledby="saved-model-dictionary-title" data-testid="saved-model-field-dictionary">
+        <div class="saved-model-dictionary-heading">
+          <div>
+            <h3 id="saved-model-dictionary-title">字段说明书</h3>
+            <p class="note">{{ savedModelDictionaryTable.name }} · 版本 {{ savedDependencyVersionId }} · {{ savedModelDictionaryFields.length }} 个字段</p>
+          </div>
+          <button type="button" class="subtle" data-testid="saved-model-field-dictionary-download" :disabled="!savedModelDictionaryFields.length" @click="downloadSavedModelDictionary">下载 Markdown</button>
+        </div>
+        <div v-if="savedModelDictionaryFields.length" class="table-wrap">
+          <table data-testid="saved-model-field-dictionary-table">
+            <thead><tr><th scope="col">字段名</th><th scope="col">类型</th><th scope="col">字段说明</th></tr></thead>
+            <tbody>
+              <tr v-for="field in savedModelDictionaryFields" :key="field.name" data-testid="saved-model-dictionary-field">
+                <th scope="row"><code>{{ field.name }}</code></th>
+                <td>{{ field.type }}</td>
+                <td><span v-if="field.description">{{ field.description }}</span><span v-else class="note" data-testid="saved-model-field-description-missing">暂无字段说明（请补充）</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-else class="note" role="status" data-testid="saved-model-field-dictionary-empty">此模型没有可展示的字段。</p>
+      </section>
       <section v-if="savedDependencyVersionId && savedDependencyModel" class="saved-model-test-results" aria-labelledby="saved-model-test-results-title" data-testid="saved-model-test-results">
         <h3 id="saved-model-test-results-title">模型测试结果</h3>
         <p v-if="savedDependencyTestResultsLoading" role="status" class="note">正在读取所选模型的测试结果…</p>
@@ -732,6 +754,27 @@ const savedDependencyFields = computed(() => {
   return table.columns.map(column => typeof column === 'string' ? column : column?.name)
     .filter(name => typeof name === 'string' && name)
 })
+const savedModelDictionaryTable = computed(() => savedDependencyBlueprint.value?.tables
+  ?.find(table => table?.name === savedDependencyModel.value) || null)
+const savedModelDictionaryFields = computed(() => {
+  const columns = savedModelDictionaryTable.value?.columns
+  if (!Array.isArray(columns)) return []
+  return columns.map(column => {
+    const field = typeof column === 'string' ? column : column?.name
+    if (typeof field !== 'string' || !field) return null
+    const type = typeof column === 'object' && column !== null
+      ? column.type ?? column.data_type ?? column.inferred_type
+      : null
+    const description = typeof column === 'object' && column !== null
+      ? column.description ?? column.business_description ?? column.comment
+      : null
+    return {
+      name: field,
+      type: typeof type === 'string' && type.trim() ? type.trim() : '未标注',
+      description: typeof description === 'string' ? description.trim() : '',
+    }
+  }).filter(Boolean)
+})
 const lineageEdges = computed(() => exampleLineage.value || savedLineage.value?.lineage || compiled.value?.lineage || [])
 const lineageModelTables = computed(() => exampleLineage.value ? [] : savedLineage.value?.blueprint?.tables || compiledModel.value?.tables || [])
 const lineageNodes = computed(() => makeLineageNodes(lineageEdges.value, lineageModelTables.value))
@@ -998,6 +1041,35 @@ function versionLabel(version) {
   const tables = Number.isFinite(version.table_count) ? version.table_count : 0
   const fields = Number.isFinite(version.field_count) ? version.field_count : 0
   return `版本 ${version.id} · ${created} · ${tables} 表 / ${fields} 字段`
+}
+
+function downloadSavedModelDictionary() {
+  const table = savedModelDictionaryTable.value
+  const fields = savedModelDictionaryFields.value
+  const versionId = savedDependencyVersionId.value
+  if (!table || !fields.length || !versionId) return
+  const escapeCell = value => String(value).replace(/\|/g, '\\|').replace(/\r?\n/g, '<br>')
+  const rows = fields.map(field => `| ${escapeCell(field.name)} | ${escapeCell(field.type)} | ${escapeCell(field.description || '暂无字段说明（请补充）')} |`)
+  const markdown = [
+    `# ${table.name} 字段说明书`,
+    '',
+    `- 模型版本：${versionId}`,
+    `- 模型层级：${table.layer || '未分层'}`,
+    `- 来源：${table.source || '—'}`,
+    '',
+    '| 字段名 | 类型 | 字段说明 |',
+    '| --- | --- | --- |',
+    ...rows,
+    '',
+  ].join('\n')
+  const blobUrl = URL.createObjectURL(new Blob([markdown], {type: 'text/markdown;charset=utf-8'}))
+  const anchor = document.createElement('a')
+  anchor.href = blobUrl
+  anchor.download = `${table.name}-v${versionId}-字段说明书.md`.replace(/[\\/:*?"<>|]/g, '_')
+  document.body.append(anchor)
+  anchor.click()
+  anchor.remove()
+  window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000)
 }
 
 function changeLabel(change) {
@@ -1789,6 +1861,10 @@ th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid #8596a0; 
 .saved-dependency-model-list h3 { margin: 0 0 8px; }
 .saved-dependency-model-list ul { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .saved-dependency-model-list button[aria-pressed="true"] { border-color: #355b75; background: #e6f0f6; }
+.saved-model-dictionary { padding: 14px; margin: 16px 0; border: 1px solid #8596a0; border-radius: 8px; }
+.saved-model-dictionary-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.saved-model-dictionary-heading h3, .saved-model-dictionary-heading p { margin: 0; }
+.saved-model-dictionary .table-wrap { margin-top: 12px; }
 .dependency-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .dependency-groups > section { min-width: 0; padding: 12px; border: 1px solid #8596a0; border-radius: 8px; }
 .dependency-groups ul { padding-left: 20px; margin: 0; }
