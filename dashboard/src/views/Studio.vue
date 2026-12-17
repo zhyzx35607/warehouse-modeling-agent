@@ -86,6 +86,51 @@
             </article>
           </div>
         </section>
+        <section class="model-dependencies" aria-labelledby="model-dependencies-title" data-testid="model-dependencies-panel">
+          <h3 id="model-dependencies-title">模型依赖关系</h3>
+          <p class="note">按当前审核中的蓝图，查看所选模型的上游来源和下游影响；点击相关模型可继续追踪。</p>
+          <div class="controls">
+            <label>模型
+              <select v-model="modelDependencyModel" :disabled="!previewModels.length">
+                <option v-for="name in previewModels" :key="name" :value="name">{{ name }}</option>
+              </select>
+            </label>
+            <span v-if="modelDependencyLoading" class="note" role="status">正在查询模型依赖…</span>
+          </div>
+          <p v-if="modelDependencyError" class="error" role="alert">
+            {{ modelDependencyError }}
+            <button type="button" class="subtle" :disabled="modelDependencyLoading || !modelDependencyModel" @click="loadModelDependencies">重试</button>
+          </p>
+          <template v-if="modelDependencyResult">
+            <p class="note">{{ modelDependencyResult.table.name }} · {{ modelDependencyResult.table.layer || '未分层' }} · 来源：{{ modelDependencyResult.table.source || '—' }}</p>
+            <p v-if="!modelDependencyResult.upstream.length && !modelDependencyResult.downstream.length" class="note" role="status" data-testid="model-dependencies-empty">
+              此模型没有上游或下游模型依赖，是一个孤立模型。
+            </p>
+            <div class="dependency-groups">
+              <section aria-labelledby="model-dependencies-upstream-title" data-testid="model-dependencies-upstream">
+                <h4 id="model-dependencies-upstream-title">上游模型</h4>
+                <ul v-if="modelDependencyResult.upstream.length">
+                  <li v-for="item in modelDependencyResult.upstream" :key="item.name">
+                    <button type="button" class="subtle dependency-link" data-testid="model-dependency-link" @click="selectModelDependency(item.name)">{{ item.name }}</button>
+                    <span class="note">{{ item.layer || '未分层' }} · {{ item.distance === 1 ? '直接上游' : `间隔 ${item.distance} 层` }} · 来源：{{ item.source || '—' }}</span>
+                  </li>
+                </ul>
+                <p v-else class="note">没有上游模型。</p>
+              </section>
+              <section aria-labelledby="model-dependencies-downstream-title" data-testid="model-dependencies-downstream">
+                <h4 id="model-dependencies-downstream-title">下游模型</h4>
+                <ul v-if="modelDependencyResult.downstream.length">
+                  <li v-for="item in modelDependencyResult.downstream" :key="item.name">
+                    <button type="button" class="subtle dependency-link" data-testid="model-dependency-link" @click="selectModelDependency(item.name)">{{ item.name }}</button>
+                    <span class="note">{{ item.layer || '未分层' }} · {{ item.distance === 1 ? '直接下游' : `间隔 ${item.distance} 层` }} · 来源：{{ item.source || '—' }}</span>
+                  </li>
+                </ul>
+                <p v-else class="note">没有下游模型。</p>
+              </section>
+            </div>
+          </template>
+          <p v-else-if="!modelDependencyLoading && !modelDependencyError && !previewModels.length" class="note">当前蓝图没有可选模型。</p>
+        </section>
         <div class="controls">
           <a v-if="compiled?.download" :href="compiled.download">下载已落表 SQLite 数据库 ↗</a>
           <button type="button" :disabled="!!loading" @click="compileInput">{{ loading === 'compile' ? '正在编译…' : '编译并执行 SQLite' }}</button>
@@ -378,6 +423,10 @@ const previewSql = ref('')
 const previewLoading = ref(false)
 const previewError = ref('')
 const previewMessage = ref('')
+const modelDependencyModel = ref('')
+const modelDependencyResult = ref(null)
+const modelDependencyLoading = ref(false)
+const modelDependencyError = ref('')
 const selectedTable = ref('')
 const selectedField = ref('')
 const lineageGraph = ref(null)
@@ -419,6 +468,7 @@ const modelDiffImpactRequests = new Map()
 let columnImpactBlueprintRequest = 0
 let columnImpactRequest = 0
 let previewRequest = 0
+let modelDependencyRequest = 0
 
 const erLayers = ['维度', '事实', '未分类']
 const erNodes = computed(() => (profile.value?.tables || []).map(table => ({
@@ -525,6 +575,14 @@ const modelDiffDownloadHref = computed(() => modelDiffResult.value && canCompare
 
 watch(previewModels, models => {
   if (!models.includes(previewModel.value)) previewModel.value = models[0] || ''
+}, {flush: 'sync'})
+
+watch(previewModels, models => {
+  if (!models.includes(modelDependencyModel.value)) modelDependencyModel.value = models[0] || ''
+}, {flush: 'sync'})
+
+watch([blueprintText, modelDependencyModel], () => {
+  void loadModelDependencies()
 }, {flush: 'sync'})
 
 watch([blueprintText, previewModel, previewDialect], () => {
@@ -969,6 +1027,47 @@ async function previewInput() {
   }
 }
 
+async function loadModelDependencies() {
+  const request = ++modelDependencyRequest
+  const table = modelDependencyModel.value
+  modelDependencyResult.value = null
+  modelDependencyError.value = ''
+  if (!table) {
+    modelDependencyLoading.value = false
+    if (blueprintText.value.trim()) {
+      try {
+        parseBlueprint(blueprintText.value)
+      } catch (exception) {
+        modelDependencyError.value = exception.message || '无法读取当前模型蓝图。'
+      }
+    }
+    return
+  }
+  modelDependencyLoading.value = true
+  try {
+    const blueprint = parseBlueprint(blueprintText.value)
+    const result = await responseValue(await fetch('/api/demo/v2/model-dependencies', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({blueprint, table}),
+    }), '查询模型依赖失败')
+    if (request !== modelDependencyRequest) return
+    modelDependencyResult.value = result
+  } catch (exception) {
+    if (request === modelDependencyRequest) modelDependencyError.value = exception.message || '查询模型依赖失败。'
+  } finally {
+    if (request === modelDependencyRequest) modelDependencyLoading.value = false
+  }
+}
+
+function selectModelDependency(table) {
+  if (table === modelDependencyModel.value) {
+    void loadModelDependencies()
+    return
+  }
+  modelDependencyModel.value = table
+}
+
 async function copyPreviewSql() {
   if (!previewSql.value) return
   try {
@@ -1158,6 +1257,15 @@ th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid #8596a0; 
 .impact-model-group h4 small { font-size: 12px; font-weight: normal; color: var(--color-text-secondary, #546374); }
 .model-preview { padding: 16px; margin: 18px 0; border: 1px solid #8596a0; border-radius: 10px; }
 .model-preview h3 { margin-top: 0; }
+.model-dependencies { padding: 16px; margin: 18px 0; border: 1px solid #8596a0; border-radius: 10px; }
+.model-dependencies h3 { margin-top: 0; }
+.model-dependencies h4 { margin: 4px 0 8px; }
+.model-dependencies > .controls { margin-bottom: 8px; }
+.model-dependencies .error button { margin-left: 8px; }
+.dependency-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.dependency-groups > section { min-width: 0; padding: 12px; border: 1px solid #8596a0; border-radius: 8px; }
+.dependency-groups ul { padding-left: 20px; margin: 0; }
+.dependency-link { margin-right: 8px; }
 li { padding: 4px 0; overflow-wrap: anywhere; }
 details { margin: 16px 0 0; }
 summary { cursor: pointer; color: var(--color-accent, #087f8c); margin-bottom: 10px; }
@@ -1203,6 +1311,7 @@ fieldset { padding: 12px; border: 1px solid #8596a0; border-radius: 8px; display
   .sql-grid.split, .batch-grid { grid-template-columns: minmax(0, 1fr); }
   .diff-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .diff-groups { grid-template-columns: minmax(0, 1fr); }
+  .dependency-groups { grid-template-columns: minmax(0, 1fr); }
   .diff-values { grid-template-columns: minmax(0, 1fr); }
 }
 </style>
