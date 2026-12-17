@@ -89,6 +89,11 @@ jobs:
         working-directory: .
         env:
           TMPDIR: ${{ runner.temp }}
+      - name: 验证模型依赖地图
+        run: python scripts/smoke_model_dependency_map.py
+        working-directory: .
+        env:
+          TMPDIR: ${{ runner.temp }}
       - run: python scripts/smoke_model_data_dictionary.py
         working-directory: .
         env:

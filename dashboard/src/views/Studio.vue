@@ -209,6 +209,7 @@
         {{ savedDependencyError }}
         <button type="button" class="subtle" :disabled="savedDependencyLoading || !savedDependencyModel" @click="loadSavedModelDependencies">重试</button>
       </p>
+      <ModelDependencyMap :result="savedDependencyResult" @select="selectSavedModelDependency" />
       <template v-if="savedDependencyResult">
         <p class="note">版本 {{ savedDependencyVersionId }} · {{ savedDependencyResult.table.name }} · {{ savedDependencyResult.table.layer || '未分层' }} · 来源：{{ savedDependencyResult.table.source || '—' }}</p>
         <details v-if="savedDependencyFields.length">
@@ -290,8 +291,8 @@
           <p class="note">按当前审核中的蓝图，查看所选模型的上游来源和下游影响；点击相关模型可继续追踪。</p>
           <div class="controls">
             <label>模型
-              <select v-model="modelDependencyModel" :disabled="!previewModels.length">
-                <option v-for="name in previewModels" :key="name" :value="name">{{ name }}</option>
+              <select v-model="modelDependencyModel" :disabled="!modelDependencyModels.length">
+                <option v-for="name in modelDependencyModels" :key="name" :value="name">{{ name }}</option>
               </select>
             </label>
             <span v-if="modelDependencyLoading" class="note" role="status">正在查询模型依赖…</span>
@@ -300,6 +301,7 @@
             {{ modelDependencyError }}
             <button type="button" class="subtle" :disabled="modelDependencyLoading || !modelDependencyModel" @click="loadModelDependencies">重试</button>
           </p>
+          <ModelDependencyMap :result="modelDependencyResult" heading-tag="h4" @select="selectModelDependency" />
           <template v-if="modelDependencyResult">
             <p class="note">{{ modelDependencyResult.table.name }} · {{ modelDependencyResult.table.layer || '未分层' }} · 来源：{{ modelDependencyResult.table.source || '—' }}</p>
             <p v-if="!modelDependencyResult.upstream.length && !modelDependencyResult.downstream.length" class="note" role="status" data-testid="model-dependencies-empty">
@@ -328,7 +330,7 @@
               </section>
             </div>
           </template>
-          <p v-else-if="!modelDependencyLoading && !modelDependencyError && !previewModels.length" class="note">当前蓝图没有可选模型。</p>
+          <p v-else-if="!modelDependencyLoading && !modelDependencyError && !modelDependencyModels.length" class="note">当前蓝图没有可选模型。</p>
         </section>
         <div class="controls">
           <a v-if="compiled?.download" :href="compiled.download">下载已落表 SQLite 数据库 ↗</a>
@@ -597,6 +599,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import StudioGraph from '../components/StudioGraph.vue'
 import StudioRows from '../components/StudioRows.vue'
+import ModelDependencyMap from '../components/ModelDependencyMap.vue'
 import ModelLineagePanel from '../components/ModelLineagePanel.vue'
 import { DIALECTS, LAYERS, MAX_UPLOAD_BYTES, importPayload, parseBlueprint, traceField, studioRequest, makeLineageNodes, findUniqueSavedLineageMatch } from '../utils/studio.js'
 
@@ -720,11 +723,12 @@ const modelTables = computed(() => {
   if (compiledModel.value) return compiledModel.value.tables
   try { return JSON.parse(originalBlueprint.value).tables || [] } catch { return [] }
 })
+const currentBlueprint = computed(() => {
+  if (!blueprintText.value.trim()) return null
+  try { return parseBlueprint(blueprintText.value) } catch { return null }
+})
 const previewBlueprint = computed(() => {
-  if (previewSource.value === 'current') {
-    if (!blueprintText.value.trim()) return null
-    try { return parseBlueprint(blueprintText.value) } catch { return null }
-  }
+  if (previewSource.value === 'current') return currentBlueprint.value
   return previewSavedBlueprint.value?.source === previewSource.value
     ? previewSavedBlueprint.value.blueprint : null
 })
@@ -742,6 +746,8 @@ const previewSourceError = computed(() => previewSource.value === 'current' ? ''
 const previewModels = computed(() => Array.isArray(previewBlueprint.value?.tables)
   ? previewBlueprint.value.tables.map(table => table?.name).filter(name => typeof name === 'string' && name)
   : [])
+const modelDependencyModels = computed(() => currentBlueprint.value?.tables
+  .map(table => table?.name).filter(name => typeof name === 'string' && name) || [])
 const queryModels = computed(() => Array.isArray(queryVersionBlueprint.value?.tables)
   ? queryVersionBlueprint.value.tables.map(table => table?.name).filter(name => typeof name === 'string' && name)
   : [])
@@ -996,7 +1002,7 @@ watch([queryVersionId, queryModel, querySql, queryLimit], () => {
   queryLoading.value = false
 }, {flush: 'sync'})
 
-watch(previewModels, models => {
+watch(modelDependencyModels, models => {
   if (!models.includes(modelDependencyModel.value)) modelDependencyModel.value = models[0] || ''
 }, {flush: 'sync'})
 
