@@ -1,53 +1,35 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { readFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
 
 const require = createRequire(new URL('../dashboard/package.json', import.meta.url))
 const { chromium } = require('playwright')
+const root = dirname(dirname(fileURLToPath(import.meta.url)))
 
 const [baseUrl] = process.argv.slice(2)
 assert.ok(baseUrl, '用法：node scripts/smoke_model_sql_preview_browser.mjs <看板地址>')
 
-const blueprint = {
-  tables: [
-    {
-      name: 'ods_orders',
-      layer: 'ODS',
-      source: 'orders.csv',
-      columns: [{ name: 'order_id', type: 'integer' }],
-    },
-    {
-      name: 'dwd_orders',
-      layer: 'DWD',
-      source: 'ods_orders',
-      columns: [{ name: 'order_id', type: 'integer' }],
-    },
-    {
-      name: 'ods_customers',
-      layer: 'ODS',
-      source: 'customers.csv',
-      columns: [{ name: 'customer_id', type: 'integer' }],
-    },
-  ],
-  relationships: [],
-}
+const retailDirectory = join(root, 'examples', 'retail')
+const csvPaths = ['customers.csv', 'products.csv', 'sales.csv']
+  .map(name => join(retailDirectory, name))
+const blueprint = JSON.parse(await readFile(
+  join(root, 'docs', 'ci-recovery', 'retail', 'model-blueprint.json'),
+  'utf8',
+))
+const selectedModel = 'ads_sales'
 const expectedSql =
-  'CREATE TABLE "dwd_orders" (\n' +
-  '  "order_id" INTEGER\n' +
+  'CREATE TABLE "ads_sales" (\n' +
+  '  "sold_at" TEXT,\n' +
+  '  "sum_quantity" INTEGER,\n' +
+  '  "sum_unit_price" DECIMAL(5,2),\n' +
+  '  "sum_sales_amount" DECIMAL(5,2),\n' +
+  '  "row_count" INTEGER\n' +
   ");\n\n" +
-  'INSERT INTO "dwd_orders" ("order_id")\n' +
-  'SELECT "order_id" AS "order_id"\n' +
-  'FROM "ods_orders";\n'
-
-const fixtureDirectory = await mkdtemp(join(tmpdir(), 'model-sql-preview-browser-'))
-const ordersCsv = join(fixtureDirectory, 'orders.csv')
-const customersCsv = join(fixtureDirectory, 'customers.csv')
-await Promise.all([
-  writeFile(ordersCsv, 'order_id\n1\n', 'utf8'),
-  writeFile(customersCsv, 'customer_id\n10\n', 'utf8'),
-])
+  'INSERT INTO "ads_sales" ("sold_at", "sum_quantity", "sum_unit_price", "sum_sales_amount", "row_count")\n' +
+  'SELECT "sold_at" AS "sold_at", "sum_quantity" AS "sum_quantity", "sum_unit_price" AS "sum_unit_price", "sum_sales_amount" AS "sum_sales_amount", "row_count" AS "row_count"\n' +
+  'FROM "dws_sales";\n'
 
 const browser = await chromium.launch({ headless: true })
 let page
@@ -73,7 +55,7 @@ try {
 
   await page.goto(`${baseUrl}/studio`, { waitUntil: 'networkidle' })
   await page.locator('section[aria-labelledby="import-title"] input[type="file"]')
-    .setInputFiles([ordersCsv, customersCsv])
+    .setInputFiles(csvPaths)
   await page.getByRole('button', { name: '探查源数据' }).click()
   const previewPanel = page.locator('section[aria-labelledby="model-preview-title"]')
   await previewPanel.waitFor()
@@ -81,7 +63,7 @@ try {
   await page.getByLabel('模型定义').fill(JSON.stringify(blueprint, null, 2))
 
   const modelSelect = previewPanel.getByLabel('模型')
-  await modelSelect.selectOption('dwd_orders')
+  await modelSelect.selectOption(selectedModel)
   await previewPanel.getByLabel('SQL 方言').selectOption('sqlite')
   assert.equal(await previewPanel.getByRole('button', { name: '复制 SQL' }).isDisabled(), true)
   assert.equal(await previewPanel.getByRole('button', { name: '下载 SQL' }).isDisabled(), true)
@@ -95,13 +77,13 @@ try {
   const posted = previewResponse.request().postDataJSON()
   assert.deepEqual(posted, {
     blueprint,
-    model_name: 'dwd_orders',
+    model_name: selectedModel,
     dialect: 'sqlite',
   })
   const result = await previewResponse.json()
-  assert.deepEqual(result, { dialect: 'sqlite', model_name: 'dwd_orders', sql: expectedSql })
+  assert.deepEqual(result, { dialect: 'sqlite', model_name: selectedModel, sql: expectedSql })
   assert.equal(await previewPanel.locator('pre code').textContent(), expectedSql)
-  assert.equal(await previewPanel.getByRole('heading', { name: 'dwd_orders · SQLite' }).count(), 1)
+  assert.equal(await previewPanel.getByRole('heading', { name: 'ads_sales · SQLite' }).count(), 1)
   assert.equal(await previewPanel.getByRole('button', { name: '复制 SQL' }).isEnabled(), true)
   assert.equal(await previewPanel.getByRole('button', { name: '下载 SQL' }).isEnabled(), true)
 
@@ -112,18 +94,21 @@ try {
   const downloadPromise = page.waitForEvent('download')
   await previewPanel.getByRole('button', { name: '下载 SQL' }).click()
   const download = await downloadPromise
-  assert.equal(download.suggestedFilename(), 'dwd_orders-sqlite.sql')
+  assert.equal(download.suggestedFilename(), 'ads_sales-sqlite.sql')
   assert.equal(await readFile(await download.path(), 'utf8'), expectedSql)
 
-  assert.deepEqual(
-    requests.filter(request => request.includes('/api/demo/v2/')),
-    ['POST /api/demo/v2/profile', 'POST /api/demo/v2/preview'],
-  )
+  const apiRequests = requests.filter(request => request.includes('/api/demo/v2/'))
+  assert.ok(apiRequests.every(request => [
+    'POST /api/demo/v2/profile',
+    'POST /api/demo/v2/model-dependencies',
+    'POST /api/demo/v2/preview',
+  ].includes(request)), apiRequests)
+  assert.equal(apiRequests.filter(request => request === 'POST /api/demo/v2/profile').length, 1)
+  assert.equal(apiRequests.filter(request => request === 'POST /api/demo/v2/preview').length, 1)
   assert.deepEqual(pageErrors, [], `页面发生脚本错误：${pageErrors.join('；')}`)
   assert.deepEqual(consoleErrors, [], `页面发生 console.error：${consoleErrors.join('；')}`)
   assert.deepEqual(failedResponses, [], `看板请求发生 HTTP 5xx：${failedResponses.join('；')}`)
   console.log('浏览器实跑通过：选择模型、展示对应 SQL、复制和下载成功；预览未调用执行接口，页面错误、console.error 和 HTTP 5xx 均为 0。')
 } finally {
   await browser.close()
-  await rm(fixtureDirectory, { recursive: true, force: true })
 }

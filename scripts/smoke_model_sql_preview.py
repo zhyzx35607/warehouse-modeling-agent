@@ -17,6 +17,22 @@ from urllib.request import Request, urlopen
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+RETAIL_DATA = ROOT / "examples" / "retail"
+MODEL_BLUEPRINT = ROOT / "docs" / "ci-recovery" / "retail" / "model-blueprint.json"
+SELECTED_MODEL = "ads_sales"
+EXPECTED_SQL = (
+    'CREATE TABLE "ads_sales" (\n'
+    '  "sold_at" TEXT,\n'
+    '  "sum_quantity" INTEGER,\n'
+    '  "sum_unit_price" DECIMAL(5,2),\n'
+    '  "sum_sales_amount" DECIMAL(5,2),\n'
+    '  "row_count" INTEGER\n'
+    ");\n\n"
+    'INSERT INTO "ads_sales" ("sold_at", "sum_quantity", "sum_unit_price", "sum_sales_amount", "row_count")\n'
+    'SELECT "sold_at" AS "sold_at", "sum_quantity" AS "sum_quantity", "sum_unit_price" AS "sum_unit_price", "sum_sales_amount" AS "sum_sales_amount", "row_count" AS "row_count"\n'
+    'FROM "dws_sales";\n'
+)
+
 
 def request_json(base_url: str, path: str, payload: dict | None = None) -> dict:
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
@@ -56,6 +72,13 @@ def directory_state(directory: Path) -> tuple[tuple[str, str, bytes | None], ...
 
 
 def main() -> int:
+    retail_tables = {
+        path.stem: path.read_text(encoding="utf-8")
+        for path in sorted(RETAIL_DATA.glob("*.csv"))
+    }
+    assert set(retail_tables) == {"customers", "products", "sales"}, retail_tables.keys()
+    blueprint = json.loads(MODEL_BLUEPRINT.read_text(encoding="utf-8"))
+
     previous_data_directory = os.environ.get("WAREHOUSE_STUDIO_DATA")
     httpd = None
     worker = None
@@ -69,45 +92,33 @@ def main() -> int:
             worker.start()
             base_url = f"http://127.0.0.1:{httpd.server_port}"
 
-            blueprint = {
-                "tables": [
-                    {
-                        "name": "ods_orders",
-                        "layer": "ODS",
-                        "source": "orders.csv",
-                        "columns": [{"name": "order_id", "type": "integer"}],
-                    },
-                    {
-                        "name": "ods_customers",
-                        "layer": "ODS",
-                        "source": "customers.csv",
-                        "columns": [{"name": "customer_id", "type": "integer"}],
-                    },
-                ],
-                "relationships": [],
-            }
-            selected_model = "ods_orders"
             versions_before = request_json(base_url, "/api/demo/v2/model-versions")
             assert versions_before == {"versions": []}
             data_path = Path(data_directory)
             before_preview = directory_state(data_path)
 
+            profile = request_json(base_url, "/api/demo/v2/profile", {"tables": retail_tables})
+            profile_tables = {table["name"]: table for table in profile["profile"]["tables"]}
+            assert {"customers", "products", "sales"} <= profile_tables.keys(), profile_tables.keys()
+            assert profile_tables["customers"]["row_count"] == 3
+            assert profile_tables["products"]["row_count"] == 3
+            assert profile_tables["sales"]["row_count"] == 6
+
             preview = request_json(base_url, "/api/demo/v2/preview", {
                 "blueprint": blueprint,
                 "dialect": "sqlite",
-                "model_name": selected_model,
+                "model_name": SELECTED_MODEL,
             })
 
-            expected_sql = (
-                "-- Load the source data into this ODS table before running the INSERT statements.\n"
-                'CREATE TABLE "ods_orders" (\n  "order_id" INTEGER\n);\n'
-            )
             assert preview == {
                 "dialect": "sqlite",
-                "model_name": selected_model,
-                "sql": expected_sql,
+                "model_name": SELECTED_MODEL,
+                "sql": EXPECTED_SQL,
             }, preview
-            assert "ods_customers" not in preview["sql"]
+            assert preview["sql"].count("CREATE TABLE") == 1
+            assert 'INSERT INTO "ads_sales"' in preview["sql"]
+            assert 'FROM "dws_sales";' in preview["sql"]
+            assert 'CREATE TABLE "dws_sales"' not in preview["sql"]
 
             versions_after = request_json(base_url, "/api/demo/v2/model-versions")
             assert versions_after == versions_before, versions_after
@@ -141,8 +152,9 @@ def main() -> int:
             os.environ["WAREHOUSE_STUDIO_DATA"] = previous_data_directory
 
     print(
-        "PASS: local Studio HTTP preview returns only the selected model SQL and "
-        "leaves data files, SQLite artifacts, and model versions unchanged."
+        "PASS: local Studio HTTP preview uses the repository retail CSVs and model, "
+        "returns only ads_sales SQL, and leaves data files, SQLite artifacts, and "
+        "model versions unchanged."
     )
     return 0
 
