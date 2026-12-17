@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import subprocess
 import tempfile
@@ -83,7 +84,10 @@ def main() -> int:
     httpd = None
     worker = None
     try:
-        with tempfile.TemporaryDirectory(prefix="model-sql-preview-smoke-") as data_directory:
+        with tempfile.TemporaryDirectory(
+            prefix="model-sql-preview-smoke-",
+            dir=os.environ.get("TMPDIR"),
+        ) as data_directory:
             os.environ["WAREHOUSE_STUDIO_DATA"] = data_directory
             from warehouse_demo import server
 
@@ -146,6 +150,47 @@ def main() -> int:
             assert request_json(base_url, "/api/demo/v2/model-versions") == versions_before
             assert directory_state(data_path) == before_preview
             print("副作用核对：预览前后模型版本均为空，数据目录逐项逐字节一致，SQLite 产物为 0。")
+
+            compiled = request_json(base_url, "/api/demo/v2/compile", {
+                "tables": retail_tables,
+                "blueprint": blueprint,
+            })
+            model_version = compiled.get("model_version")
+            assert isinstance(model_version, dict), compiled
+            version_id = model_version.get("id")
+            assert isinstance(version_id, str) and re.fullmatch(r"[0-9a-f]{32}", version_id), model_version
+
+            saved_version_detail = request_json(
+                base_url,
+                f"/api/demo/v2/model-versions/{version_id}",
+            )
+            assert saved_version_detail["version"] == model_version, saved_version_detail
+            assert saved_version_detail["blueprint"] == blueprint, saved_version_detail
+            versions_after_compile = request_json(base_url, "/api/demo/v2/model-versions")
+            assert versions_after_compile == {"versions": [model_version]}, versions_after_compile
+
+            data_after_compile = directory_state(data_path)
+            saved_databases = [
+                path for path in data_path.rglob("*")
+                if path.is_file() and path.suffix.lower() in {".db", ".sqlite", ".sqlite3"}
+            ]
+            assert len(saved_databases) == 1, saved_databases
+            subprocess.run(
+                [
+                    "node",
+                    str(ROOT / "scripts" / "smoke_model_sql_preview_browser.mjs"),
+                    base_url,
+                    version_id,
+                    SELECTED_MODEL,
+                ],
+                cwd=ROOT,
+                check=True,
+            )
+            assert request_json(base_url, "/api/demo/v2/model-versions") == versions_after_compile
+            assert directory_state(data_path) == data_after_compile
+            print(
+                "已保存详情副作用核对：浏览器预览前后模型版本、SQLite 产物和数据目录均保持不变。"
+            )
     finally:
         if httpd is not None:
             httpd.shutdown()
@@ -159,8 +204,8 @@ def main() -> int:
 
     print(
         "PASS: local Studio HTTP preview uses the repository retail CSVs and model, "
-        "returns only ads_sales SQL, and leaves data files, SQLite artifacts, and "
-        "model versions unchanged."
+        "returns only ads_sales SQL, leaves the draft preview side-effect free, "
+        "and keeps saved model details unchanged after browser preview."
     )
     return 0
 
