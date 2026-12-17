@@ -18,6 +18,12 @@ DIALECTS = ('sqlite', 'postgresql', 'doris', 'duckdb')
 MAX_REQUEST = 16 * 1024 * 1024
 _VERSION_ID = re.compile(r'^[0-9a-f]{32}$')
 _VERSION_FILE_LIMIT = 16 * 1024 * 1024
+_QUERY_PREVIEW_LIMIT = 100
+_QUERY_PREVIEW_SQL_LIMIT = 48 * 1024
+_QUERY_PREVIEW_REQUEST_LIMIT = 256 * 1024
+_QUERY_PREVIEW_VALUE_LIMIT = 64 * 1024
+_QUERY_PREVIEW_VM_STEPS = 2_000_000
+_QUERY_IDENTIFIER = re.compile(r'(?:[^\W\d]|_)[\w$]*', re.UNICODE)
 _EXPRESSION_TOKEN = re.compile(
     r'(?:[^\W\d]|_)[\w$]*|(?:\d+(?:\.\d*)?|\.\d+)|[()+\-*/%,.]',
     re.UNICODE,
@@ -178,6 +184,240 @@ def get_model_version(data_directory, version_id):
     """Return the public metadata and blueprint for one model version."""
     path = _version_path(data_directory, version_id)
     return _read_version_record(path, version_id)
+
+
+def _query_tokens(sql):
+    """Tokenize enough SQLite syntax to identify the outer SELECT statement."""
+    tokens = []
+    position = 0
+    while position < len(sql):
+        character = sql[position]
+        if character.isspace():
+            position += 1
+            continue
+        if sql.startswith('--', position):
+            newline = sql.find('\n', position + 2)
+            position = len(sql) if newline == -1 else newline + 1
+            continue
+        if sql.startswith('/*', position):
+            closing = sql.find('*/', position + 2)
+            if closing == -1:
+                return None
+            position = closing + 2
+            continue
+
+        if character in {"'", '"', '`', '['}:
+            closing = ']' if character == '[' else character
+            kind = 'string' if character == "'" else 'identifier'
+            cursor = position + 1
+            while cursor < len(sql):
+                if sql[cursor] == closing:
+                    if cursor + 1 < len(sql) and sql[cursor + 1] == closing:
+                        cursor += 2
+                        continue
+                    break
+                cursor += 1
+            else:
+                return None
+            tokens.append((kind, None))
+            position = cursor + 1
+            continue
+
+        match = _QUERY_IDENTIFIER.match(sql, position)
+        if match:
+            tokens.append(('word', match.group().upper()))
+            position += len(match.group())
+            continue
+
+        tokens.append(('symbol', character))
+        position += 1
+    return tokens
+
+
+def _query_parentheses_end(tokens, position):
+    if position >= len(tokens) or tokens[position] != ('symbol', '('):
+        return None
+    depth = 0
+    for index in range(position, len(tokens)):
+        if tokens[index] == ('symbol', '('):
+            depth += 1
+        elif tokens[index] == ('symbol', ')'):
+            depth -= 1
+            if depth == 0:
+                return index + 1
+    return None
+
+
+def _is_select_query(sql):
+    tokens = _query_tokens(sql)
+    if not tokens or any(token == ('symbol', ';') for token in tokens):
+        return False
+
+    def is_word(position, word):
+        return (
+            position < len(tokens)
+            and tokens[position] == ('word', word)
+        )
+
+    def is_identifier(position):
+        return (
+            position < len(tokens)
+            and tokens[position][0] in {'word', 'identifier'}
+        )
+
+    if is_word(0, 'SELECT'):
+        return True
+    if not is_word(0, 'WITH'):
+        return False
+
+    position = 1
+    if is_word(position, 'RECURSIVE'):
+        position += 1
+    while True:
+        if not is_identifier(position):
+            return False
+        position += 1
+        if position < len(tokens) and tokens[position] == ('symbol', '('):
+            position = _query_parentheses_end(tokens, position)
+            if position is None:
+                return False
+        if not is_word(position, 'AS'):
+            return False
+        position += 1
+        if is_word(position, 'NOT'):
+            position += 1
+            if not is_word(position, 'MATERIALIZED'):
+                return False
+            position += 1
+        elif is_word(position, 'MATERIALIZED'):
+            position += 1
+
+        position = _query_parentheses_end(tokens, position)
+        if position is None:
+            return False
+        if position < len(tokens) and tokens[position] == ('symbol', ','):
+            position += 1
+            continue
+        return is_word(position, 'SELECT')
+
+
+def _materialized_database_path(data_directory, version_id):
+    directory = Path(data_directory) / 'studio'
+    path = directory / f'{version_id}.sqlite'
+    if (
+        directory.is_symlink()
+        or not directory.is_dir()
+        or path.is_symlink()
+        or not path.is_file()
+        or path.resolve().parent != directory.resolve()
+    ):
+        raise FileNotFoundError('Materialized Studio data for this model was not found')
+    return path
+
+
+def preview_query(data_directory, payload):
+    """Run a bounded, read-only SELECT against a saved model's local data."""
+    if set(payload) - {'version_id', 'sql', 'limit'} or not {'version_id', 'sql'} <= set(payload):
+        raise ValueError('Provide version_id and sql, with an optional limit')
+    version_id = payload['version_id']
+    sql = payload['sql']
+    limit = payload.get('limit', _QUERY_PREVIEW_LIMIT)
+    if not isinstance(version_id, str) or not _VERSION_ID.fullmatch(version_id):
+        raise ValueError('Invalid model version ID')
+    if not isinstance(sql, str) or not sql.strip():
+        raise ValueError('SQL must contain one SELECT query')
+    try:
+        sql_size = len(sql.encode('utf-8'))
+    except UnicodeEncodeError as exc:
+        raise ValueError('SQL must be valid UTF-8 text') from exc
+    if sql_size > _QUERY_PREVIEW_SQL_LIMIT:
+        raise ValueError('SQL exceeds the 48 KiB query limit')
+    if type(limit) is not int or not 1 <= limit <= _QUERY_PREVIEW_LIMIT:
+        raise ValueError('Query preview limit must be between 1 and 100')
+
+    _, blueprint = get_model_version(data_directory, version_id)
+    sql = sql.strip()
+    if sql.endswith(';'):
+        sql = sql[:-1].rstrip()
+    if not _is_select_query(sql):
+        raise ValueError('Only a single SELECT query is allowed')
+
+    model_tables = {
+        table['name'].casefold()
+        for table in blueprint.get('tables', [])
+        if isinstance(table, dict) and isinstance(table.get('name'), str)
+    }
+    path = _materialized_database_path(data_directory, version_id)
+    connection = None
+    try:
+        connection = sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)
+        connection.execute('PRAGMA query_only=ON')
+        connection.execute('PRAGMA trusted_schema=OFF')
+        if hasattr(connection, 'setlimit'):
+            connection.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, _QUERY_PREVIEW_VALUE_LIMIT)
+        connection.execute('BEGIN')
+
+        steps = 0
+
+        def limit_query_work():
+            nonlocal steps
+            steps += 1
+            return steps > _QUERY_PREVIEW_VM_STEPS // 1000
+
+        def authorize(action, first, second, database, trigger):
+            if action == sqlite3.SQLITE_READ:
+                return (
+                    sqlite3.SQLITE_OK
+                    if database in {None, 'main'}
+                    and isinstance(first, str)
+                    and first.casefold() in model_tables
+                    else sqlite3.SQLITE_DENY
+                )
+            if action == sqlite3.SQLITE_FUNCTION and (second or '').casefold() in {
+                'load_extension', 'readfile', 'writefile',
+            }:
+                return sqlite3.SQLITE_DENY
+            allowed = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION}
+            if hasattr(sqlite3, 'SQLITE_RECURSIVE'):
+                allowed.add(sqlite3.SQLITE_RECURSIVE)
+            return sqlite3.SQLITE_OK if action in allowed else sqlite3.SQLITE_DENY
+
+        connection.set_authorizer(authorize)
+        connection.set_progress_handler(limit_query_work, 1000)
+        query = f'SELECT * FROM ({sql}) AS _studio_query'
+        total_count = connection.execute(
+            f'SELECT COUNT(*) FROM ({sql}) AS _studio_query'
+        ).fetchone()[0]
+        steps = 0
+        cursor = connection.execute(f'{query} LIMIT ?', (limit,))
+        columns = [description[0] for description in cursor.description]
+        rows = [
+            [value.hex() if isinstance(value, bytes) else value for value in row]
+            for row in cursor.fetchall()
+        ]
+    except sqlite3.Error as exc:
+        error = str(exc)
+        if 'interrupted' in error.casefold():
+            detail = 'Query exceeded the local execution limit'
+        elif 'not authorized' in error.casefold():
+            detail = 'Query may read only tables in this saved model'
+        else:
+            detail = f'Query failed: {error}'
+        raise ValueError(detail) from exc
+    finally:
+        if connection is not None:
+            connection.close()
+
+    returned_count = len(rows)
+    return {
+        'version_id': version_id,
+        'columns': columns,
+        'rows': rows,
+        'total_count': total_count,
+        'returned_count': returned_count,
+        'truncated': total_count > returned_count,
+        'message': 'Query returned no rows' if total_count == 0 else '',
+    }
 
 
 def compare_model_versions(data_directory, before, after):

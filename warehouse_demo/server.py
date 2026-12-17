@@ -133,6 +133,12 @@ class Handler(SimpleHTTPRequestHandler):
                     405,
                     headers={'Allow': 'POST'},
                 )
+            if path == '/api/demo/v2/query-preview':
+                return self.send_json(
+                    {'detail': 'Query preview requests must use POST'},
+                    405,
+                    headers={'Allow': 'POST'},
+                )
             if path == '/api/demo/v2/model-versions':
                 return self.send_json({
                     'versions': studio.list_model_versions(studio.data_directory(ROOT)),
@@ -392,6 +398,7 @@ class Handler(SimpleHTTPRequestHandler):
                     headers={'Allow': 'GET'},
                 )
             size = int(self.headers.get('Content-Length', '0'))
+            query_preview_request = path == '/api/demo/v2/query-preview'
             version_two = path in {
                 '/api/demo/v2/profile', '/api/demo/v2/compile',
                 '/api/demo/v2/preview',
@@ -414,7 +421,9 @@ class Handler(SimpleHTTPRequestHandler):
             retention_analysis = path == '/api/demo/retention-cohorts/analyze'
             revenue_analysis = path.startswith('/api/demo/revenue-drivers/')
             maximum = (
-                studio.MAX_REQUEST
+                studio._QUERY_PREVIEW_REQUEST_LIMIT
+                if query_preview_request
+                else studio.MAX_REQUEST
                 if version_two or model_diff_request or inventory_analysis or customer_segments or conversion_funnels or cohort_analysis or retention_analysis or revenue_analysis
                 else 65536 if column_impact_request
                 else MAX_SOURCE_BYTES * 2 + 65536 if path == '/api/demo/join/datasets'
@@ -427,6 +436,12 @@ class Handler(SimpleHTTPRequestHandler):
             payload = json.loads(self.rfile.read(size) or '{}')
             if not isinstance(payload, dict):
                 raise ValueError('Request body must be a JSON object')
+            if query_preview_request:
+                try:
+                    result = studio.preview_query(studio.data_directory(ROOT), payload)
+                except FileNotFoundError as exc:
+                    return self.send_json({'detail': str(exc)}, 404)
+                return self.send_json(result)
             if model_diff_request:
                 if set(payload) == {'before', 'after'}:
                     payload = {'left_id': payload['before'], 'right_id': payload['after']}
