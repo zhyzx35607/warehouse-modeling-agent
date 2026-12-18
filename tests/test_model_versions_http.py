@@ -131,6 +131,35 @@ def test_model_versions_and_diffs_round_trip_over_http(model_versions_api):
     assert json.loads(body) == diff
 
 
+def test_oversized_version_snapshot_is_rejected_before_materialization(model_versions_api, tmp_path):
+    source = {"orders.csv": "id,amount,date\n1,10,2026-01-01\n"}
+    profiled, _ = post_json(model_versions_api, "/api/demo/v2/profile", {"tables": source})
+    blueprint = profiled["blueprint"] | {"compiler_ignored": ""}
+    payload = {"tables": source, "blueprint": blueprint}
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    blueprint["compiler_ignored"] = "x" * (studio.MAX_REQUEST - 1 - len(body))
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+
+    version_id = "a" * 32
+    metadata = studio._version_metadata(
+        version_id, "2026-12-18T00:00:00.000000Z", blueprint
+    )
+    record = metadata | {"blueprint": blueprint}
+    serialized_size = len((
+        json.dumps(record, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False) + "\n"
+    ).encode("utf-8"))
+    assert len(body) == studio.MAX_REQUEST - 1
+    assert serialized_size > studio._VERSION_FILE_LIMIT
+
+    status, response_body, _ = request(model_versions_api, "/api/demo/v2/compile", payload)
+
+    assert status == 400
+    assert "detail" in json.loads(response_body)
+    studio_directory = tmp_path / ".demo-data" / "studio"
+    assert not list(studio_directory.glob("*.sqlite"))
+    assert studio.list_model_versions(tmp_path / ".demo-data") == []
+
+
 def test_model_version_routes_validate_ids_and_missing_versions(model_versions_api):
     source = {"orders.csv": "id,amount,date\n1,10,2026-01-01\n"}
     profiled, _ = post_json(model_versions_api, "/api/demo/v2/profile", {"tables": source})

@@ -131,26 +131,37 @@ def _read_version_record(path, version_id):
     raise ValueError('Model version does not contain a blueprint')
 
 
-def _persist_model_version(data_directory, version_id, blueprint, created_at=None):
-    path = _version_path(data_directory, version_id)
-    directory = path.parent
-    directory.mkdir(parents=True, exist_ok=True)
+def _serialize_model_version(version_id, blueprint, created_at=None):
     created_at = created_at or datetime.now(timezone.utc).isoformat(
         timespec='microseconds'
     ).replace('+00:00', 'Z')
     metadata = _version_metadata(version_id, created_at, blueprint)
     record = metadata | {'blueprint': blueprint}
+    serialized = (
+        json.dumps(record, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False) + '\n'
+    ).encode('utf-8')
+    if len(serialized) > _VERSION_FILE_LIMIT:
+        raise ValueError('Model version exceeds the read limit')
+    return metadata, serialized
+
+
+def _write_model_version(data_directory, version_id, metadata, serialized):
+    path = _version_path(data_directory, version_id)
+    directory = path.parent
+    directory.mkdir(parents=True, exist_ok=True)
     temporary = directory / f'.{version_id}.{uuid4().hex}.tmp'
     try:
-        temporary.write_text(
-            json.dumps(record, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False) + '\n',
-            encoding='utf-8',
-        )
+        temporary.write_bytes(serialized)
         temporary.replace(path)
     finally:
         if temporary.exists():
             temporary.unlink()
     return metadata
+
+
+def _persist_model_version(data_directory, version_id, blueprint, created_at=None):
+    metadata, serialized = _serialize_model_version(version_id, blueprint, created_at)
+    return _write_model_version(data_directory, version_id, metadata, serialized)
 
 
 def list_model_versions(data_directory):
@@ -980,14 +991,15 @@ def operate(action, payload, output):
     sql = {dialect: compile_blueprint(blueprint, dialect) for dialect in DIALECTS}
     lineage, unresolved_lineage = blueprint_lineage_details(blueprint)
     data_root = Path(output)
+    identifier = uuid4().hex
+    model_version, serialized_version = _serialize_model_version(identifier, blueprint)
     output = data_root / 'studio'
     output.mkdir(parents=True, exist_ok=True)
-    identifier = uuid4().hex
     with TemporaryDirectory(dir=output) as temp:
         working = Path(temp) / 'warehouse.sqlite'
         counts = materialize_sqlite(dataset, blueprint, working)
         working.replace(output / (identifier + '.sqlite'))
-    model_version = _persist_model_version(data_root, identifier, blueprint)
+    _write_model_version(data_root, identifier, model_version, serialized_version)
     return dict(sql=sql, lineage=lineage, unresolved_lineage=unresolved_lineage,
                 materialized=counts,
                 download=f'/api/demo/v2/database/{identifier}',

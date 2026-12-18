@@ -6,20 +6,38 @@ import { join } from 'node:path'
 const require = createRequire(new URL('../dashboard/package.json', import.meta.url))
 const { chromium } = require('playwright')
 
-const [baseUrl, screenshotDirectory, firstId, changedId, sortedId] = process.argv.slice(2)
+const [baseUrl, screenshotDirectory, phase, ...phaseArguments] = process.argv.slice(2)
 assert.ok(
-  baseUrl && screenshotDirectory && firstId && changedId && sortedId,
-  '用法：node scripts/smoke_model_version_compare_browser.mjs <看板地址> <截图目录> <初始版本> <变更版本> <排序版本>',
+  baseUrl && screenshotDirectory && ['empty', 'single', 'compare'].includes(phase),
+  '用法：node scripts/smoke_model_version_compare_browser.mjs <看板地址> <截图目录> <empty|single|compare> [版本参数...]',
 )
+if (phase === 'empty') assert.equal(phaseArguments.length, 0)
+if (phase === 'single') assert.equal(phaseArguments.length, 1)
+if (phase === 'compare') assert.equal(phaseArguments.length, 3)
 
 const browser = await chromium.launch({ headless: true })
 let page
 const pageErrors = []
 const consoleErrors = []
 const failedResponses = []
+const apiRequests = []
+const forbiddenApiRequest = /\/api\/demo\/v2\/(?:compile|execute|query-preview)(?:\/|$)/
+
+function assertSafeApiRequests() {
+  assert.equal(
+    apiRequests.some(request => forbiddenApiRequest.test(request.path)),
+    false,
+    `不得编译、执行或查询：${JSON.stringify(apiRequests)}`,
+  )
+}
 
 try {
-  page = await browser.newPage({ viewport: { width: 1440, height: 1000 } })
+  const context = await browser.newContext({
+    acceptDownloads: true,
+    viewport: { width: 1440, height: 1000 },
+  })
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: baseUrl })
+  page = await context.newPage()
   page.on('pageerror', error => pageErrors.push(error.message))
   page.on('console', message => {
     if (message.type() === 'error') consoleErrors.push(message.text())
@@ -27,166 +45,275 @@ try {
   page.on('response', response => {
     if (response.status() >= 500) failedResponses.push(`${response.status()} ${response.url()}`)
   })
+  page.on('request', request => {
+    const pathname = new URL(request.url()).pathname
+    if (pathname.startsWith('/api/demo/v2/')) {
+      apiRequests.push({ method: request.method(), path: pathname })
+    }
+  })
 
-  await page.goto(`${baseUrl}/studio`, { waitUntil: 'networkidle' })
-  const beforeSelect = page.getByLabel('变更前版本（左侧）')
-  const afterSelect = page.getByLabel('变更后版本（右侧）')
-  await page.waitForFunction(ids => {
-    const selects = [...document.querySelectorAll('.model-diff-controls select')]
-    return selects.length === 2 && ids.every(id => selects[0].querySelector(`option[value="${id}"]`))
-  }, [firstId, changedId, sortedId])
-
-  const compare = page.getByRole('button', { name: '比较模型版本' })
   const diffPanel = page.locator('section[aria-labelledby="model-diff-title"]')
-  const summary = diffPanel.locator('.diff-summary strong')
-  const groups = diffPanel.locator('.diff-group')
-  const index = diffPanel.getByRole('navigation', { name: '差异项定位' })
-  const downloadLink = diffPanel.getByRole('link', { name: '下载 JSON 差异报告 ↗' })
-
-  async function compareVersions(leftId, rightId) {
-    await beforeSelect.selectOption(leftId)
-    await afterSelect.selectOption(rightId)
-    assert.equal(await summary.count(), 0, '切换版本后不得保留旧摘要')
-    assert.equal(await index.count(), 0, '切换版本后不得保留旧定位索引')
-    assert.equal(await downloadLink.count(), 0, '切换版本后不得下载旧结果')
-    assert.equal(await compare.isEnabled(), true, '选择两个不同版本后比较按钮应可用')
-    const responsePromise = page.waitForResponse(response =>
-      response.url().endsWith('/api/demo/v2/model-diff') && response.request().method() === 'POST',
+  if (phase === 'empty') {
+    const versionsPromise = page.waitForResponse(response =>
+      response.url().endsWith('/api/demo/v2/model-versions') && response.request().method() === 'GET',
     )
-    await compare.click()
-    const response = await responsePromise
-    assert.equal(response.status(), 200)
-    assert.deepEqual(response.request().postDataJSON(), { left_id: leftId, right_id: rightId })
-    await summary.first().waitFor()
-    await page.waitForFunction(() => !document.querySelector('.model-diff-controls button')?.textContent?.includes('正在比较'))
-    return response.json()
-  }
+    await page.goto(`${baseUrl}/studio`, { waitUntil: 'networkidle' })
+    const versionsResponse = await versionsPromise
+    assert.equal(versionsResponse.status(), 200)
+    assert.deepEqual(await versionsResponse.json(), { versions: [] })
+    await diffPanel.getByText('暂无模型版本。编译模型后会自动记录一个版本。', { exact: true }).waitFor()
+    assert.equal(await page.getByLabel('变更前版本（左侧）').isDisabled(), true)
+    assert.equal(await page.getByLabel('变更后版本（右侧）').isDisabled(), true)
+    assert.equal(await diffPanel.getByRole('button', { name: '比较模型版本' }).isDisabled(), true)
+    const screenshot = join(screenshotDirectory, 'model-version-compare-empty.png')
+    await diffPanel.screenshot({ path: screenshot })
+    console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_EMPTY=${screenshot}`)
+    assert.equal(apiRequests.some(request => request.path.includes('/model-diff')), false, apiRequests)
+  } else if (phase === 'single') {
+    const [versionId] = phaseArguments
+    const versionPath = `/api/demo/v2/model-versions/${versionId}`
+    const versionResponsePromise = page.waitForResponse(response =>
+      new URL(response.url()).pathname === versionPath && response.request().method() === 'GET',
+    )
+    await page.goto(
+      `${baseUrl}/studio?version=${encodeURIComponent(versionId)}&model=ods_records`,
+      { waitUntil: 'networkidle' },
+    )
+    const versionResponse = await versionResponsePromise
+    assert.equal(versionResponse.status(), 200)
+    const savedVersion = await versionResponse.json()
+    const blueprint = savedVersion.blueprint || savedVersion.version?.blueprint
+    assert.ok(blueprint && Array.isArray(blueprint.tables), '版本详情应包含已保存蓝图')
+    const modelName = 'ods_records'
+    assert.ok(blueprint.tables.some(table => table.name === modelName), `已保存蓝图应包含 ${modelName}`)
 
-  async function assertSummary(values) {
-    assert.deepEqual(await summary.allTextContents(), values.map(String))
-  }
+    const panel = page.getByTestId('saved-model-dependencies-panel')
+    const versionSelector = panel.getByRole('combobox', { name: /^模型版本/ })
+    await versionSelector.waitFor({ state: 'visible' })
+    assert.equal(await versionSelector.inputValue(), versionId, 'URL 应选中唯一已保存版本')
+    const modelButton = panel.getByTestId('saved-model-dependency-model')
+      .and(panel.getByRole('button', { name: modelName, exact: true }))
+    await modelButton.waitFor({ state: 'visible' })
+    assert.equal(await modelButton.getAttribute('aria-pressed'), 'true', 'URL 应打开指定模型详情')
 
-  async function assertDefinitions(report) {
-    assert.equal(await groups.count(), 3)
-    assert.equal(await index.getByRole('link').count(), report.diff.summary.total)
-    for (const [sectionIndex, section] of ['tables', 'fields', 'relationships'].entries()) {
-      const items = report.diff[section]
-      const group = groups.nth(sectionIndex)
-      assert.equal(await group.locator('.diff-item').count(), items.length)
-      for (const [itemIndex, item] of items.entries()) {
-        const identity = item.table ? `${item.table}.${item.name}` : item.name
-          || `${item.source_table}(${item.source_columns.join(', ')}) → ${item.target_table}(${item.target_columns.join(', ')})`
-        const change = { added: '新增', removed: '删除', modified: '修改' }[item.change]
-        const card = group.getByRole('group', { name: `${change} · ${identity}`, exact: true })
-        assert.equal(await card.count(), 1, `应精确定位 ${identity}，不能与名称前缀相同的表混淆`)
-        assert.equal(await card.locator('.diff-item-heading strong').textContent(), identity)
-        assert.equal(await card.locator('.change-badge').textContent(), change)
-        const cardId = `model-diff-${section}-${itemIndex}`
-        assert.equal(await card.getAttribute('id'), cardId)
-        assert.equal(await index.getByRole('link', { name: `${change} · ${identity}`, exact: true }).getAttribute('href'), `#${cardId}`)
-        const expected = item.change === 'added' ? [item.after]
-          : item.change === 'removed' ? [item.before] : [item.before, item.after]
-        const actual = await card.locator('.diff-values pre').allTextContents()
-        assert.deepEqual(actual.map(value => JSON.parse(value)), expected, `${identity} 的完整定义必须与实际 API 相等`)
-        const labels = item.change === 'added' ? ['变更后']
-          : item.change === 'removed' ? ['旧版定义'] : ['变更前', '变更后']
-        assert.deepEqual(await card.locator('.diff-value-label').allTextContents(), labels)
-        if (item.changed_properties?.length) {
-          assert.equal(await card.locator(':scope > .diff-item-heading + p.note').textContent(), `变更字段：${item.changed_properties.join('、')}`)
+    const sqlPreview = panel.getByTestId('saved-model-sql-preview')
+    await sqlPreview.waitFor({ state: 'visible' })
+    await sqlPreview.getByText('尚未生成 SQL 预览。选择方言后点击“预览 SQL（不执行）”。', { exact: true }).waitFor()
+    const previewButton = sqlPreview.getByRole('button', { name: '预览 SQL（不执行）' })
+    const copyButton = sqlPreview.getByRole('button', { name: '复制 SQL' })
+    assert.equal(await previewButton.isEnabled(), true)
+    assert.equal(await copyButton.isDisabled(), true)
+
+    const previewResponsePromise = page.waitForResponse(response =>
+      response.url().endsWith('/api/demo/v2/preview') && response.request().method() === 'POST',
+    )
+    await previewButton.click()
+    const previewResponse = await previewResponsePromise
+    assert.equal(previewResponse.status(), 200)
+    assert.deepEqual(previewResponse.request().postDataJSON(), {
+      blueprint,
+      model_name: modelName,
+      dialect: 'sqlite',
+    })
+    const previewResult = await previewResponse.json()
+    assert.deepEqual(Object.keys(previewResult).sort(), ['dialect', 'model_name', 'sql'])
+    assert.equal(previewResult.dialect, 'sqlite')
+    assert.equal(previewResult.model_name, modelName)
+    assert.equal(typeof previewResult.sql, 'string')
+    assert.ok(previewResult.sql.trim())
+    assert.equal(await sqlPreview.locator('pre code').textContent(), previewResult.sql)
+    assert.equal(await copyButton.isEnabled(), true)
+
+    await copyButton.click()
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), previewResult.sql)
+    assert.equal(await sqlPreview.getByRole('status').filter({ hasText: 'SQL 已复制。' }).textContent(), 'SQL 已复制。')
+
+    const downloadPromise = page.waitForEvent('download')
+    await sqlPreview.getByTestId('saved-model-sql-download').click()
+    const download = await downloadPromise
+    assert.equal(download.suggestedFilename(), `${modelName}-v${versionId}-sqlite.sql`)
+    assert.equal(await readFile(await download.path(), 'utf8'), previewResult.sql)
+
+    assert.equal(apiRequests.filter(request => request.method === 'POST' && request.path === '/api/demo/v2/preview').length, 1, apiRequests)
+    assert.ok(apiRequests.some(request => request.method === 'GET' && request.path === versionPath), apiRequests)
+    const screenshot = join(screenshotDirectory, 'model-version-compare-single-saved-model-sql.png')
+    await sqlPreview.screenshot({ path: screenshot })
+    console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_SINGLE_SAVED_MODEL_SQL=${screenshot}`)
+    console.log('单版本浏览器校验通过：SQL 预览、复制与下载均匹配已保存模型。')
+  } else {
+    const [firstId, changedId, sortedId] = phaseArguments
+    await page.goto(`${baseUrl}/studio`, { waitUntil: 'networkidle' })
+    const beforeSelect = page.getByLabel('变更前版本（左侧）')
+    const afterSelect = page.getByLabel('变更后版本（右侧）')
+    await page.waitForFunction(ids => {
+      const selects = [...document.querySelectorAll('.model-diff-controls select')]
+      return selects.length === 2 && ids.every(id => selects[0].querySelector(`option[value="${id}"]`))
+    }, [firstId, changedId, sortedId])
+
+    const compare = page.getByRole('button', { name: '比较模型版本' })
+    const summary = diffPanel.locator('.diff-summary strong')
+    const groups = diffPanel.locator('.diff-group')
+    const index = diffPanel.getByRole('navigation', { name: '差异项定位' })
+    const downloadLink = diffPanel.getByRole('link', { name: '下载 JSON 差异报告 ↗' })
+
+    async function compareVersions(leftId, rightId) {
+      await beforeSelect.selectOption(leftId)
+      await afterSelect.selectOption(rightId)
+      assert.equal(await summary.count(), 0, '切换版本后不得保留旧摘要')
+      assert.equal(await index.count(), 0, '切换版本后不得保留旧定位索引')
+      assert.equal(await downloadLink.count(), 0, '切换版本后不得下载旧结果')
+      assert.equal(await compare.isEnabled(), true, '选择两个不同版本后比较按钮应可用')
+      const responsePromise = page.waitForResponse(response =>
+        response.url().endsWith('/api/demo/v2/model-diff') && response.request().method() === 'POST',
+      )
+      await compare.click()
+      const response = await responsePromise
+      assert.equal(response.status(), 200)
+      assert.deepEqual(response.request().postDataJSON(), { left_id: leftId, right_id: rightId })
+      await summary.first().waitFor()
+      await page.waitForFunction(() => !document.querySelector('.model-diff-controls button')?.textContent?.includes('正在比较'))
+      return response.json()
+    }
+
+    async function assertSummary(values) {
+      assert.deepEqual(await summary.allTextContents(), values.map(String))
+    }
+
+    async function assertDefinitions(report) {
+      assert.equal(await groups.count(), 3)
+      assert.equal(await index.getByRole('link').count(), report.diff.summary.total)
+      for (const [sectionIndex, section] of ['tables', 'fields', 'relationships'].entries()) {
+        const items = report.diff[section]
+        const group = groups.nth(sectionIndex)
+        assert.equal(await group.locator('.diff-item').count(), items.length)
+        for (const [itemIndex, item] of items.entries()) {
+          const identity = item.table ? `${item.table}.${item.name}` : item.name
+            || `${item.source_table}(${item.source_columns.join(', ')}) → ${item.target_table}(${item.target_columns.join(', ')})`
+          const change = { added: '新增', removed: '删除', modified: '修改' }[item.change]
+          const card = group.getByRole('group', { name: `${change} · ${identity}`, exact: true })
+          assert.equal(await card.count(), 1, `应精确定位 ${identity}，不能与名称前缀相同的表混淆`)
+          assert.equal(await card.locator('.diff-item-heading strong').textContent(), identity)
+          assert.equal(await card.locator('.change-badge').textContent(), change)
+          const cardId = `model-diff-${section}-${itemIndex}`
+          assert.equal(await card.getAttribute('id'), cardId)
+          assert.equal(await index.getByRole('link', { name: `${change} · ${identity}`, exact: true }).getAttribute('href'), `#${cardId}`)
+          const expected = item.change === 'added' ? [item.after]
+            : item.change === 'removed' ? [item.before] : [item.before, item.after]
+          const actual = await card.locator('.diff-values pre').allTextContents()
+          assert.deepEqual(actual.map(value => JSON.parse(value)), expected, `${identity} 的完整定义必须与实际 API 相等`)
+          const labels = item.change === 'added' ? ['变更后']
+            : item.change === 'removed' ? ['旧版定义'] : ['变更前', '变更后']
+          assert.deepEqual(await card.locator('.diff-value-label').allTextContents(), labels)
+          if (item.changed_properties?.length) {
+            assert.equal(await card.locator(':scope > .diff-item-heading + p.note').textContent(), `变更字段：${item.changed_properties.join('、')}`)
+          }
         }
       }
     }
-  }
 
-  async function locate(name, keyboard = false) {
-    const originalUrl = page.url()
-    const link = index.getByRole('link', { name, exact: true })
-    const targetId = (await link.getAttribute('href')).slice(1)
-    if (keyboard) {
-      await link.focus()
-      await link.press('Enter')
-    } else {
-      await link.click()
+    async function locate(name, keyboard = false) {
+      const originalUrl = page.url()
+      const link = index.getByRole('link', { name, exact: true })
+      const targetId = (await link.getAttribute('href')).slice(1)
+      if (keyboard) {
+        await link.focus()
+        await link.press('Enter')
+      } else {
+        await link.click()
+      }
+      await page.waitForFunction(id => {
+        const target = document.getElementById(id)
+        if (document.activeElement !== target) return false
+        const bounds = target.getBoundingClientRect()
+        return bounds.top >= 0 && bounds.bottom <= window.innerHeight
+          && bounds.left >= 0 && bounds.right <= window.innerWidth
+      }, targetId)
+      assert.equal(page.url(), originalUrl, '定位不应改变路由')
     }
-    await page.waitForFunction(id => {
-      const target = document.getElementById(id)
-      if (document.activeElement !== target) return false
-      const bounds = target.getBoundingClientRect()
-      return bounds.top >= 0 && bounds.bottom <= window.innerHeight
-        && bounds.left >= 0 && bounds.right <= window.innerWidth
-    }, targetId)
-    assert.equal(page.url(), originalUrl, '定位不应改变路由')
+
+    const versionsResponsePromise = page.waitForResponse(response =>
+      response.url().endsWith('/api/demo/v2/model-versions') && response.request().method() === 'GET',
+    )
+    const versionsResponse = await versionsResponsePromise
+    assert.equal(versionsResponse.status(), 200)
+    const listedVersions = await versionsResponse.json()
+    assert.deepEqual(new Set(listedVersions.versions.map(version => version.id)), new Set([firstId, changedId, sortedId]))
+
+    const forward = await compareVersions(firstId, changedId)
+    await assertSummary([3, 6, 1, 10])
+    await assertDefinitions(forward)
+    const removedTable = forward.diff.tables.find(item => item.name === 'dim_records')
+    assert.deepEqual(removedTable.before.columns.map(column => column.name), ['id', 'amount', 'category'])
+    const amountChange = forward.diff.fields.find(item => item.table === 'ods_records' && item.name === 'amount')
+    assert.equal(amountChange.before.type, 'integer')
+    assert.equal(amountChange.after.type, 'text')
+    assert.equal(forward.diff.fields.find(item => item.table === 'ods_records' && item.name === 'category').change, 'removed')
+    assert.deepEqual(forward.diff.relationships[0].before, {
+      source_table: 'ods_records', source_columns: ['id'], target_table: 'dim_records', target_columns: ['id'],
+    })
+    const forwardScreenshot = join(screenshotDirectory, 'model-version-compare-forward.png')
+    await diffPanel.screenshot({ path: forwardScreenshot })
+    console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_FORWARD=${forwardScreenshot}`)
+
+    const downloadPromise = page.waitForEvent('download')
+    await downloadLink.click()
+    const download = await downloadPromise
+    assert.equal(download.suggestedFilename(), 'model-diff.json')
+    assert.deepEqual(JSON.parse(await readFile(await download.path(), 'utf8')), forward)
+
+    await locate('删除 · dim_records')
+    await locate('删除 · ods_records.category', true)
+    await locate('删除 · ods_records(id) → dim_records(id)')
+    const locatedScreenshot = join(screenshotDirectory, 'model-version-compare-located-removed-relationship.png')
+    await page.screenshot({ path: locatedScreenshot })
+    console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_LOCATED_REMOVED_RELATIONSHIP=${locatedScreenshot}`)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await locate('删除 · ods_records.category', true)
+    await page.setViewportSize({ width: 1440, height: 1000 })
+
+    const reverse = await compareVersions(changedId, firstId)
+    await assertSummary([6, 3, 1, 10])
+    await assertDefinitions(reverse)
+    const reverseAmountChange = reverse.diff.fields.find(item => item.table === 'ods_records' && item.name === 'amount')
+    assert.equal(reverseAmountChange.before.type, 'text')
+    assert.equal(reverseAmountChange.after.type, 'integer')
+    const reverseScreenshot = join(screenshotDirectory, 'model-version-compare-reverse.png')
+    await diffPanel.screenshot({ path: reverseScreenshot })
+    console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_REVERSE=${reverseScreenshot}`)
+
+    await compareVersions(changedId, sortedId)
+    await assertSummary([0, 0, 0, 0])
+    assert.equal(await index.count(), 0, '零差异时不显示空定位索引')
+    assert.equal(await groups.count(), 3)
+    for (const group of await groups.all()) {
+      assert.match(await group.innerText(), /没有差异。/)
+      assert.equal(await group.locator('.diff-item').count(), 0)
+    }
+    const sortedScreenshot = join(screenshotDirectory, 'model-version-compare-sorted-only.png')
+    await diffPanel.screenshot({ path: sortedScreenshot })
+    console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_SORTED_ONLY=${sortedScreenshot}`)
+
+    await beforeSelect.selectOption(firstId)
+    await afterSelect.selectOption(firstId)
+    assert.equal(await compare.isEnabled(), false)
+    assert.equal(await diffPanel.getByRole('alert').textContent(), '左右版本必须不同。')
+    assert.equal(await summary.count(), 0)
+    assert.equal(await downloadLink.count(), 0)
+
+    assert.equal(apiRequests.filter(request => request.method === 'POST' && request.path === '/api/demo/v2/model-diff').length, 3, apiRequests)
+    assert.ok(apiRequests.some(request => request.method === 'GET' && /\/model-diff\/[^/]+\/[^/]+\.json$/.test(request.path)), apiRequests)
   }
 
-  const forward = await compareVersions(firstId, changedId)
-  await assertSummary([3, 6, 1, 10])
-  await assertDefinitions(forward)
-  const removedTable = forward.diff.tables.find(item => item.name === 'dim_records')
-  assert.deepEqual(removedTable.before.columns.map(column => column.name), ['id', 'amount', 'category'])
-  const amountChange = forward.diff.fields.find(item => item.table === 'ods_records' && item.name === 'amount')
-  assert.equal(amountChange.before.type, 'integer')
-  assert.equal(amountChange.after.type, 'text')
-  assert.equal(forward.diff.fields.find(item => item.table === 'ods_records' && item.name === 'category').change, 'removed')
-  assert.deepEqual(forward.diff.relationships[0].before, {
-    source_table: 'ods_records', source_columns: ['id'], target_table: 'dim_records', target_columns: ['id'],
-  })
-  const forwardScreenshot = join(screenshotDirectory, 'model-version-compare-forward.png')
-  await diffPanel.screenshot({ path: forwardScreenshot })
-  console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_FORWARD=${forwardScreenshot}`)
-
-  const downloadPromise = page.waitForEvent('download')
-  await downloadLink.click()
-  const download = await downloadPromise
-  assert.equal(download.suggestedFilename(), 'model-diff.json')
-  assert.deepEqual(JSON.parse(await readFile(await download.path(), 'utf8')), forward)
-
-  await locate('删除 · dim_records')
-  await locate('删除 · ods_records.category', true)
-  await locate('删除 · ods_records(id) → dim_records(id)')
-  const locatedScreenshot = join(screenshotDirectory, 'model-version-compare-located-removed-relationship.png')
-  await page.screenshot({ path: locatedScreenshot })
-  console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_LOCATED_REMOVED_RELATIONSHIP=${locatedScreenshot}`)
-  await page.setViewportSize({ width: 390, height: 844 })
-  await locate('删除 · ods_records.category', true)
-  await page.setViewportSize({ width: 1440, height: 1000 })
-
-  const reverse = await compareVersions(changedId, firstId)
-  await assertSummary([6, 3, 1, 10])
-  await assertDefinitions(reverse)
-  const reverseAmountChange = reverse.diff.fields.find(item => item.table === 'ods_records' && item.name === 'amount')
-  assert.equal(reverseAmountChange.before.type, 'text')
-  assert.equal(reverseAmountChange.after.type, 'integer')
-  const reverseScreenshot = join(screenshotDirectory, 'model-version-compare-reverse.png')
-  await diffPanel.screenshot({ path: reverseScreenshot })
-  console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_REVERSE=${reverseScreenshot}`)
-
-  await compareVersions(changedId, sortedId)
-  await assertSummary([0, 0, 0, 0])
-  assert.equal(await index.count(), 0, '零差异时不显示空定位索引')
-  assert.equal(await groups.count(), 3)
-  for (const group of await groups.all()) {
-    assert.match(await group.innerText(), /没有差异。/)
-    assert.equal(await group.locator('.diff-item').count(), 0)
-  }
-  const sortedScreenshot = join(screenshotDirectory, 'model-version-compare-sorted-only.png')
-  await diffPanel.screenshot({ path: sortedScreenshot })
-  console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_SORTED_ONLY=${sortedScreenshot}`)
-
-  await beforeSelect.selectOption(firstId)
-  await afterSelect.selectOption(firstId)
-  assert.equal(await compare.isEnabled(), false)
-  assert.equal(await diffPanel.getByRole('alert').textContent(), '左右版本必须不同。')
-  assert.equal(await summary.count(), 0)
-  assert.equal(await downloadLink.count(), 0)
-
+  assertSafeApiRequests()
   assert.deepEqual(pageErrors, [], `看板页面发生脚本错误：${pageErrors.join('；')}`)
   assert.deepEqual(consoleErrors, [], `看板页面发生 console.error：${consoleErrors.join('；')}`)
   assert.deepEqual(failedResponses, [], `看板请求发生 HTTP 5xx：${failedResponses.join('；')}`)
   console.log(`CHROMIUM_VERSION=${browser.version()}`)
-  console.log('浏览器比较校验通过：表/字段/无名关系定位、完整旧版定义、真实 JSON 下载、正反向值、排序零差异、移动视口及同版本保护均正确；页面错误、console.error 和 HTTP 5xx 均为 0。')
+  console.log(`MODEL_VERSION_COMPARE_API_REQUESTS_${phase.toUpperCase()}=${JSON.stringify(apiRequests)}`)
+  console.log(`浏览器 ${phase} 阶段通过；编译/执行/查询请求、页面错误、console.error 和 HTTP 5xx 均为 0。`)
 } catch (error) {
   if (page) {
-    const failureScreenshot = join(screenshotDirectory, 'model-version-compare-failure.png')
+    const failureScreenshot = join(screenshotDirectory, `model-version-compare-${phase}-failure.png`)
     await page.locator('section[aria-labelledby="model-diff-title"]').screenshot({ path: failureScreenshot }).catch(() => {})
     console.error(`MODEL_VERSION_COMPARE_SCREENSHOT_FAILURE=${failureScreenshot}`)
   }
