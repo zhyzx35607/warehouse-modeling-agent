@@ -125,6 +125,148 @@ test('preserves unqualified upstream references as unresolved sources', () => {
     resolved: false, expression: undefined,
   }])
 })
+test('orders multihop upstream paths from origin to selected field', () => {
+  const result = traceField(edges, 'ads.daily.order_id')
+  assert.deepEqual(result.upstreamPaths, [{
+    fields: ['ods.orders.id', 'dwd.orders.id', 'ads.daily.order_id'],
+    edges: [edges[0], edges[1]],
+  }])
+  assert.deepEqual(result.downstreamPaths, [])
+})
+test('orders multihop downstream paths from selected field to terminal', () => {
+  const result = traceField(edges, 'ods.orders.id')
+  assert.deepEqual(result.downstreamPaths, [{
+    fields: ['ods.orders.id', 'dwd.orders.id', 'ads.daily.order_id'],
+    edges: [edges[0], edges[1]],
+  }])
+  assert.deepEqual(result.upstreamPaths, [])
+})
+test('chooses one deterministic shortest upstream path per origin', () => {
+  const branchEdges = [
+    {source: 'dwd.z_orders.id', target: 'ads.daily.order_id'},
+    {source: 'ods.a_orders.id', target: 'dwd.z_orders.id'},
+    {source: 'dwd.a_orders.id', target: 'ads.daily.order_id', formula: 'zeta'},
+    {source: 'dwd.a_orders.id', target: 'ads.daily.order_id', formula: 'alpha'},
+    {source: 'ods.a_orders.id', target: 'dwd.a_orders.id'},
+    {source: 'ods.z_orders.id', target: 'ads.daily.order_id'},
+    {source: 'ods.z_orders.id', target: 'dwd.a_orders.id'},
+  ]
+  const expectedPaths = [
+    {
+      fields: ['ods.a_orders.id', 'dwd.a_orders.id', 'ads.daily.order_id'],
+      edges: [branchEdges[4], branchEdges[3]],
+    },
+    {
+      fields: ['ods.z_orders.id', 'ads.daily.order_id'],
+      edges: [branchEdges[5]],
+    },
+  ]
+  for (const lineage of [branchEdges, [...branchEdges].reverse()]) {
+    const result = traceField(lineage, 'ads.daily.order_id')
+    assert.deepEqual(result.upstreamPaths, expectedPaths)
+    assert.deepEqual(result.edges, new Set(branchEdges))
+  }
+})
+test('sorts deterministic shortest downstream paths by complete field sequence', () => {
+  const branchEdges = [
+    {source: 'ods.orders.id', target: 'dwd.z_orders.id'},
+    {source: 'dwd.z_orders.id', target: 'ads.a_orders.id'},
+    {source: 'ods.orders.id', target: 'dwd.a_orders.id', formula: 'zeta'},
+    {source: 'ods.orders.id', target: 'dwd.a_orders.id', formula: 'alpha'},
+    {source: 'dwd.a_orders.id', target: 'ads.a_orders.id'},
+    {source: 'ods.orders.id', target: 'ads.z_orders.id'},
+    {source: 'dwd.a_orders.id', target: 'ads.z_orders.id'},
+  ]
+  const expectedPaths = [
+    {
+      fields: ['ods.orders.id', 'ads.z_orders.id'],
+      edges: [branchEdges[5]],
+    },
+    {
+      fields: ['ods.orders.id', 'dwd.a_orders.id', 'ads.a_orders.id'],
+      edges: [branchEdges[3], branchEdges[4]],
+    },
+  ]
+  for (const lineage of [branchEdges, [...branchEdges].reverse()]) {
+    const result = traceField(lineage, 'ods.orders.id')
+    assert.deepEqual(result.downstreamPaths, expectedPaths)
+    assert.deepEqual(result.edges, new Set(branchEdges))
+  }
+})
+test('returns no paths for an isolated field in empty or unrelated lineage', () => {
+  for (const lineage of [[], edges]) {
+    assert.deepEqual(traceField(lineage, 'unknown'), {
+      upstream: [], downstream: [], upstreamSources: [], upstreamPaths: [], downstreamPaths: [],
+      fields: new Set(['unknown']), edges: new Set(),
+    })
+  }
+})
+test('returns no fields or paths when no field is selected', () => {
+  for (const selected of ['', undefined]) {
+    assert.deepEqual(traceField(edges, selected), {
+      upstream: [], downstream: [], upstreamSources: [], upstreamPaths: [], downstreamPaths: [],
+      fields: new Set(), edges: new Set(),
+    })
+  }
+})
+test('terminates pure cycles and self-loops without inventing terminal paths', () => {
+  const cycles = [
+    [
+      {source: 'dwd.orders.id', target: 'dws.orders.id'},
+      {source: 'dws.orders.id', target: 'dwd.orders.id'},
+    ],
+    [{source: 'dwd.orders.id', target: 'dwd.orders.id'}],
+  ]
+  for (const lineage of cycles) {
+    const result = traceField(lineage, 'dwd.orders.id')
+    const expectedFields = new Set(lineage.flatMap(edge => [edge.source, edge.target]))
+    const relatedFields = new Set([...expectedFields].filter(field => field !== 'dwd.orders.id'))
+    assert.deepEqual(new Set(result.upstream), relatedFields)
+    assert.deepEqual(new Set(result.downstream), relatedFields)
+    assert.deepEqual(result.fields, expectedFields)
+    assert.deepEqual(result.edges, new Set(lineage))
+    assert.deepEqual(result.upstreamPaths, [])
+    assert.deepEqual(result.downstreamPaths, [])
+  }
+})
+test('finds non-repeating complete paths through cycles with an origin and exit', () => {
+  const cycleEdges = [
+    {source: 'ods.orders.id', target: 'dwd.orders.id'},
+    {source: 'dwd.orders.id', target: 'dws.orders.id'},
+    {source: 'dws.orders.id', target: 'dws.orders.copy_id'},
+    {source: 'dws.orders.copy_id', target: 'dwd.orders.id'},
+    {source: 'dws.orders.copy_id', target: 'ads.orders.id'},
+  ]
+  const result = traceField(cycleEdges, 'dws.orders.id')
+  assert.deepEqual(result.upstreamPaths, [{
+    fields: ['ods.orders.id', 'dwd.orders.id', 'dws.orders.id'],
+    edges: [cycleEdges[0], cycleEdges[1]],
+  }])
+  assert.deepEqual(result.downstreamPaths, [{
+    fields: ['dws.orders.id', 'dws.orders.copy_id', 'ads.orders.id'],
+    edges: [cycleEdges[2], cycleEdges[4]],
+  }])
+  assert.deepEqual(result.edges, new Set(cycleEdges))
+  for (const path of [...result.upstreamPaths, ...result.downstreamPaths]) {
+    assert.equal(new Set(path.fields).size, path.fields.length)
+  }
+})
+test('does not mutate frozen lineage inputs and retains original path edge objects', () => {
+  const lineage = Object.freeze([
+    {source: 'dwd.orders.id', target: 'ads.z_orders.id', formula: 'zeta'},
+    {source: 'ods.z_orders.id', target: 'dwd.orders.id', formula: 'identity'},
+    {source: 'dwd.orders.id', target: 'ads.a_orders.id', formula: 'alpha'},
+    {source: 'ods.a_orders.id', target: 'dwd.orders.id', formula: 'identity'},
+  ].map(edge => Object.freeze(edge)))
+  const snapshot = lineage.map(edge => ({...edge}))
+  const result = traceField(lineage, 'dwd.orders.id')
+  assert.deepEqual(lineage, snapshot)
+  assert.equal(result.upstreamPaths[0].edges[0], lineage[3])
+  assert.equal(result.upstreamPaths[1].edges[0], lineage[1])
+  assert.equal(result.downstreamPaths[0].edges[0], lineage[2])
+  assert.equal(result.downstreamPaths[1].edges[0], lineage[0])
+  for (const edge of lineage) assert.ok(result.edges.has(edge))
+})
 test('matches a saved graph by the complete source field ID', () => {
   const detail = {version: {id: 'v1'}, blueprint, lineage: [{source: 'ods.orders.id', target: 'dwd_orders.id'}]}
   assert.equal(findUniqueSavedLineageMatch('ods.orders.id', [detail]), detail)

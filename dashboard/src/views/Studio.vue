@@ -165,6 +165,7 @@
           </li>
         </ul>
       </div>
+      <p v-if="savedDependencyLineageError" class="error" role="alert" data-testid="saved-model-field-lineage-error">{{ savedDependencyLineageError }}</p>
       <section v-if="savedModelDictionaryTable" class="saved-model-dictionary" aria-labelledby="saved-model-dictionary-title" data-testid="saved-model-field-dictionary">
         <div class="saved-model-dictionary-heading">
           <div>
@@ -175,12 +176,13 @@
         </div>
         <div v-if="savedModelDictionaryFields.length" class="table-wrap">
           <table data-testid="saved-model-field-dictionary-table">
-            <thead><tr><th scope="col">字段名</th><th scope="col">类型</th><th scope="col">字段说明</th></tr></thead>
+            <thead><tr><th scope="col">字段名</th><th scope="col">类型</th><th scope="col">字段说明</th><th scope="col">字段血缘</th></tr></thead>
             <tbody>
               <tr v-for="field in savedModelDictionaryFields" :key="field.name" data-testid="saved-model-dictionary-field">
                 <th scope="row"><code>{{ field.name }}</code></th>
                 <td>{{ field.type }}</td>
                 <td><span v-if="field.description">{{ field.description }}</span><span v-else class="note" data-testid="saved-model-field-description-missing">暂无字段说明（请补充）</span></td>
+                <td><button type="button" class="subtle" data-testid="saved-model-field-lineage" :disabled="savedDependencyBlueprintLoading || !savedDependencyDetail" :aria-label="`${savedDependencyModel}.${field.name} 查看字段血缘`" @click="openSavedModelFieldLineage(field.name)">查看血缘</button></td>
               </tr>
             </tbody>
           </table>
@@ -576,7 +578,7 @@
       </template>
     </section>
 
-    <section class="panel" aria-labelledby="lineage-title">
+    <section ref="lineagePanel" class="panel" aria-labelledby="lineage-title" data-testid="lineage-panel">
       <h2 id="lineage-title">字段级血缘与变更影响</h2>
       <p>点击任一字段，查看所有上游来源、下游影响与计算公式。</p>
       <div class="controls">
@@ -585,10 +587,11 @@
         <button v-if="selectedField" class="subtle" @click="clearLineageSelection">清除高亮</button>
       </div>
       <p v-if="lineageError" class="error" role="alert">{{ lineageError }}</p>
-      <p v-if="lineageEdges.length" class="note">{{ lineageViewLabel }}</p>
+      <p v-if="lineageEdges.length || savedLineage" class="note" data-testid="lineage-context">{{ lineageViewLabel }}</p>
       <div v-if="lineageEdges.length" ref="lineageGraph">
         <StudioGraph :nodes="lineageNodes" :edges="lineageEdges" :layers="LAYERS" :selected="selectedField" label="分层字段级血缘图" @select="selectLineageField" />
       </div>
+      <p v-else-if="savedLineage" class="note">此保存版本没有可绘制的字段血缘边；可从字段说明书选择字段，查看未解析来源和空路径说明。</p>
       <p v-else class="note">导入编译后查看当前模型的血缘，或加载内置电商示例。</p>
       <div v-if="selectedField" class="impact" aria-live="polite">
         <h3>{{ selectedField }}</h3>
@@ -611,6 +614,31 @@
         <p v-else class="note">没有可展示的上游来源。</p>
         <p v-if="lineageNavigationLoading" class="note" role="status">正在查找来源字段所在的已保存版本…</p>
         <p v-if="lineageNavigationError" class="error" role="alert">{{ lineageNavigationError }}</p>
+        <p class="note">每个可达的上游起点和下游终点各展示一条最短完整路径，不枚举所有分支路径。</p>
+        <div class="lineage-paths" aria-label="字段完整血缘路径">
+          <section data-testid="lineage-upstream-paths" aria-labelledby="lineage-upstream-paths-title">
+            <h4 id="lineage-upstream-paths-title">完整上游路径</h4>
+            <ol v-if="trace.upstreamPaths.length">
+              <li v-for="(path, index) in trace.upstreamPaths" :key="`upstream-${index}`">
+                <code class="lineage-path-text">{{ path.fields.join(' → ') }}</code>
+                <button type="button" class="subtle" data-testid="lineage-copy-path" @click="copyLineagePath(path.fields, 'upstream')">复制路径</button>
+              </li>
+            </ol>
+            <p v-else class="note">没有可展开至上游起点的完整路径，请参考上方来源说明与下方关联。</p>
+          </section>
+          <section data-testid="lineage-downstream-paths" aria-labelledby="lineage-downstream-paths-title">
+            <h4 id="lineage-downstream-paths-title">完整下游路径</h4>
+            <ol v-if="trace.downstreamPaths.length">
+              <li v-for="(path, index) in trace.downstreamPaths" :key="`downstream-${index}`">
+                <code class="lineage-path-text">{{ path.fields.join(' → ') }}</code>
+                <button type="button" class="subtle" data-testid="lineage-copy-path" @click="copyLineagePath(path.fields, 'downstream')">复制路径</button>
+              </li>
+            </ol>
+            <p v-else class="note">没有可展开至下游终点的完整路径，请参考下方关联。</p>
+          </section>
+        </div>
+        <p v-if="lineageCopyMessage" class="note" role="status" data-testid="lineage-copy-status">{{ lineageCopyMessage }}</p>
+        <p v-if="lineageCopyError" class="error" role="alert" data-testid="lineage-copy-error">{{ lineageCopyError }}</p>
         <p>下游 {{ trace.downstream.length }} 个字段：{{ trace.downstream.join('、') || '无' }}</p>
         <ul><li v-for="(edge, i) in trace.edges" :key="i"><code>{{ edge.source }}</code> → <code>{{ edge.target }}</code><template v-if="edge.formula"> · <code>{{ edge.formula }}</code></template></li></ul>
       </div>
@@ -766,9 +794,11 @@ const queryLoading = ref(false)
 const queryError = ref('')
 const savedDependencyVersionId = ref('')
 const savedDependencyBlueprint = ref(null)
+const savedDependencyDetail = ref(null)
 const savedDependencyBlueprintLoading = ref(false)
 const savedDependencyBlueprintError = ref('')
 const savedDependencyModel = ref('')
+const savedDependencyLineageError = ref('')
 const savedDependencyOpenTarget = ref(null)
 const savedDependencyResult = ref(null)
 const savedDependencyLoading = ref(false)
@@ -791,12 +821,15 @@ const modelDependencyError = ref('')
 const selectedTable = ref('')
 const selectedField = ref('')
 const lineageGraph = ref(null)
+const lineagePanel = ref(null)
 const exampleLineage = ref(null)
 const savedLineage = ref(null)
 const lineageLoading = ref(false)
 const lineageError = ref('')
 const lineageNavigationLoading = ref(false)
 const lineageNavigationError = ref('')
+const lineageCopyMessage = ref('')
+const lineageCopyError = ref('')
 const modelVersions = ref([])
 const modelVersionsLoading = ref(false)
 const modelVersionsError = ref('')
@@ -831,6 +864,7 @@ const fieldContractFilter = ref('all')
 let importVersion = 0
 let exampleVersion = 0
 let lineageNavigationRequest = 0
+let lineageCopyRequest = 0
 let handoffVersion = 0
 let modelVersionsRequest = 0
 let modelDiffRequest = 0
@@ -1021,6 +1055,12 @@ const modelDiffDownloadHref = computed(() => modelDiffResult.value && canCompare
   ? `/api/demo/v2/model-diff/${encodeURIComponent(modelDiffLeftId.value)}/${encodeURIComponent(modelDiffRightId.value)}.json`
   : '')
 
+watch([selectedField, lineageEdges], () => {
+  lineageCopyRequest++
+  lineageCopyMessage.value = ''
+  lineageCopyError.value = ''
+}, {flush: 'sync'})
+
 watch(modelDiffModels, models => {
   if (!models.length) return
   if (!models.includes(modelDiffModelName.value)) modelDiffModelName.value = models[0] || ''
@@ -1183,8 +1223,10 @@ async function loadSavedModelDependencyBlueprint(versionId) {
   const request = ++savedDependencyBlueprintRequest
   savedDependencyRequest++
   savedDependencyBlueprint.value = null
+  savedDependencyDetail.value = null
   savedDependencyBlueprintLoading.value = false
   savedDependencyBlueprintError.value = ''
+  savedDependencyLineageError.value = ''
   savedDependencyModel.value = ''
   savedDependencyResult.value = null
   savedDependencyLoading.value = false
@@ -1202,10 +1244,20 @@ async function loadSavedModelDependencyBlueprint(versionId) {
       '读取模型版本失败',
     )
     if (request !== savedDependencyBlueprintRequest) return
+    if (String(detail.version?.id || '') !== String(versionId)) throw new Error('读取到的模型版本与所选版本不一致。')
     const storedBlueprint = detail.blueprint || detail.version?.blueprint
     if (!storedBlueprint) throw new Error('模型版本没有可用的蓝图。')
     const blueprint = parseBlueprint(JSON.stringify(storedBlueprint))
     savedDependencyBlueprint.value = blueprint
+    savedDependencyDetail.value = {
+      versionId: String(versionId),
+      detail: {
+        ...detail,
+        blueprint,
+        lineage: Array.isArray(detail.lineage) ? detail.lineage : [],
+        unresolved_lineage: Array.isArray(detail.unresolved_lineage) ? detail.unresolved_lineage : [],
+      },
+    }
     const openTarget = savedDependencyOpenTarget.value
     const preferredModel = openTarget?.versionId === versionId && savedDependencyModels.value.includes(openTarget.model)
       ? openTarget.model
@@ -1224,6 +1276,10 @@ async function loadSavedModelDependencyBlueprint(versionId) {
 
 watch([savedDependencyBlueprint, savedDependencyModel], () => {
   void loadSavedModelDependencies()
+}, {flush: 'sync'})
+
+watch([savedDependencyVersionId, savedDependencyModel], () => {
+  savedDependencyLineageError.value = ''
 }, {flush: 'sync'})
 
 watch([savedDependencyVersionId, savedDependencyBlueprint, savedDependencyModel, savedDependencyResult, savedDependencySqlDialect], () => {
@@ -2092,6 +2148,7 @@ async function loadSavedModelTestResults() {
 
 function selectSavedModelDependency(table) {
   if (!savedDependencyModels.value.includes(table)) return
+  savedDependencyLineageError.value = ''
   if (table === savedDependencyModel.value) {
     void loadSavedModelDependencies()
     return
@@ -2180,8 +2237,47 @@ function selectLineageField(field) {
   selectedField.value = field
 }
 
+async function copyLineagePath(fields, direction) {
+  const request = ++lineageCopyRequest
+  const copiedField = selectedField.value
+  const copiedEdges = lineageEdges.value
+  lineageCopyMessage.value = ''
+  lineageCopyError.value = ''
+  try {
+    await navigator.clipboard.writeText(fields.join(' → '))
+    if (request !== lineageCopyRequest || selectedField.value !== copiedField || lineageEdges.value !== copiedEdges) return
+    lineageCopyMessage.value = `${direction === 'upstream' ? '上游' : '下游'}路径已复制。`
+  } catch {
+    if (request !== lineageCopyRequest || selectedField.value !== copiedField || lineageEdges.value !== copiedEdges) return
+    lineageCopyError.value = '复制失败，请手动选择并复制路径。'
+  }
+}
+
 function clearLineageSelection() {
   selectLineageField('')
+}
+
+async function openSavedModelFieldLineage(fieldName) {
+  savedDependencyLineageError.value = ''
+  const modelName = savedDependencyModel.value
+  const versionId = String(savedDependencyVersionId.value)
+  const savedDetail = savedDependencyDetail.value
+  const model = savedModelDictionaryTable.value
+  const fieldExists = savedModelDictionaryFields.value.some(field => field.name === fieldName)
+  if (!versionId || !modelName || !savedDependencyModels.value.includes(modelName)
+    || !savedDetail || savedDetail.versionId !== versionId || !model || !fieldExists) {
+    savedDependencyLineageError.value = '所选保存版本、模型或字段已变化，请刷新后重试。'
+    return
+  }
+
+  lineageNavigationRequest++
+  lineageNavigationLoading.value = false
+  lineageNavigationError.value = ''
+  exampleLineage.value = null
+  savedLineage.value = savedDetail.detail
+  selectedField.value = `${modelName}.${fieldName}`
+  await nextTick()
+  lineagePanel.value?.scrollIntoView({behavior: 'smooth', block: 'start'})
 }
 
 async function selectLineageSource(field) {
@@ -2321,6 +2417,11 @@ button.subtle { border-color: #8596a0; background: transparent; color: var(--col
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid #8596a0; white-space: nowrap; }
 .relationships, .impact ul { padding-left: 22px; }
+.lineage-paths { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px; margin: 16px 0; }
+.lineage-paths h4 { margin: 0 0 8px; }
+.lineage-paths ol { padding-left: 22px; }
+.lineage-paths li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.lineage-path-text { overflow-wrap: anywhere; }
 .column-impact-query { padding: 14px; margin: 20px 0; border: 1px solid #8596a0; border-radius: 10px; }
 .column-impact-query h3 { margin-top: 0; }
 .column-impact-result > h3 { margin-top: 0; }
