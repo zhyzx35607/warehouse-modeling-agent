@@ -972,6 +972,7 @@ const modelDiffDownloadHref = computed(() => modelDiffResult.value && canCompare
   : '')
 
 watch(modelDiffModels, models => {
+  if (!models.length) return
   if (!models.includes(modelDiffModelName.value)) modelDiffModelName.value = models[0] || ''
 }, {flush: 'sync'})
 
@@ -1570,10 +1571,48 @@ async function loadModelDiff() {
   }
 }
 
+function stableModelDiffJson(value) {
+  if (Array.isArray(value)) return `[${value.map(stableModelDiffJson).join(',')}]`
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${stableModelDiffJson(value[key])}`).join(',')}}`
+  }
+  const serialized = JSON.stringify(value)
+  return serialized === undefined ? 'undefined' : serialized
+}
+
+function normalizeModelDiffBlueprint(blueprint) {
+  const normalized = JSON.parse(JSON.stringify(blueprint))
+  if (Array.isArray(normalized.tables)) {
+    normalized.tables = normalized.tables.map(table => {
+      if (!table || typeof table !== 'object') return table
+      const normalizedTable = {...table}
+      if (Array.isArray(normalizedTable.columns)) {
+        normalizedTable.columns = normalizedTable.columns.slice().sort((left, right) => {
+          const leftName = typeof left === 'string' ? left : left?.name || ''
+          const rightName = typeof right === 'string' ? right : right?.name || ''
+          return leftName < rightName ? -1 : leftName > rightName ? 1 : stableModelDiffJson(left).localeCompare(stableModelDiffJson(right))
+        })
+      }
+      return normalizedTable
+    }).sort((left, right) => {
+      const leftName = left?.name || ''
+      const rightName = right?.name || ''
+      return leftName < rightName ? -1 : leftName > rightName ? 1 : stableModelDiffJson(left).localeCompare(stableModelDiffJson(right))
+    })
+  }
+  if (Array.isArray(normalized.relationships)) {
+    normalized.relationships = normalized.relationships.slice().sort((left, right) =>
+      stableModelDiffJson(left).localeCompare(stableModelDiffJson(right)))
+  }
+  return normalized
+}
+
 async function previewVersionModelSql(blueprint, modelName, dialect) {
   if (!blueprint.tables.some(table => table?.name === modelName)) return {status: 'missing-model'}
   try {
-    const result = await studioRequest('preview', {blueprint, model_name: modelName, dialect})
+    const result = await studioRequest('preview', {
+      blueprint: normalizeModelDiffBlueprint(blueprint), model_name: modelName, dialect,
+    })
     const sql = typeof result.sql === 'string' ? result.sql : result.sql?.[modelName]
     if (typeof sql !== 'string') return {status: 'missing-sql'}
     if (!sql.trim()) return {status: 'blank'}

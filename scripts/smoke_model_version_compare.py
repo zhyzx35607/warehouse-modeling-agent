@@ -68,6 +68,72 @@ def assert_readable_screenshot(path: Path) -> None:
         )
 
 
+def run_browser_phase(
+    base_url: str,
+    screenshots: Path,
+    phase: str,
+    phase_arguments: list[str],
+    expected_screenshot_names: tuple[str, ...],
+) -> None:
+    stdout_path = screenshots / f"browser-{phase}.stdout.log"
+    stderr_path = screenshots / f"browser-{phase}.stderr.log"
+    command = [
+        "node",
+        str(ROOT / "scripts" / "smoke_model_version_compare_browser.mjs"),
+        base_url,
+        str(screenshots),
+        phase,
+        *phase_arguments,
+    ]
+    with stdout_path.open("w", encoding="utf-8") as stdout_file, stderr_path.open(
+        "w", encoding="utf-8"
+    ) as stderr_file:
+        browser = subprocess.run(
+            command,
+            cwd=ROOT,
+            text=True,
+            stdout=stdout_file,
+            stderr=stderr_file,
+            check=False,
+        )
+
+    stdout = stdout_path.read_text(encoding="utf-8")
+    stderr = stderr_path.read_text(encoding="utf-8")
+    if stdout:
+        print(stdout, end="")
+    if stderr:
+        print(stderr, end="", file=sys.stderr)
+    if browser.returncode:
+        raise RuntimeError(
+            f"模型版本比较浏览器 {phase} 阶段实跑失败，退出码 {browser.returncode}；"
+            f"详见 {stdout_path} 和 {stderr_path}"
+        )
+
+    assert f"浏览器 {phase} 阶段通过" in stdout, (phase, stdout)
+    assert f"MODEL_VERSION_COMPARE_API_REQUESTS_{phase.upper()}=" in stdout, (
+        phase,
+        stdout,
+    )
+    screenshot_paths = re.findall(
+        r"^MODEL_VERSION_COMPARE_SCREENSHOT_[A-Z_]+=(.+)$",
+        stdout,
+        re.MULTILINE,
+    )
+    expected_screenshots = {
+        (screenshots / f"model-version-compare-{name}.png").resolve()
+        for name in expected_screenshot_names
+    }
+    assert len(screenshot_paths) == len(expected_screenshots), (phase, stdout)
+    assert {Path(path).resolve() for path in screenshot_paths} == expected_screenshots, (
+        phase,
+        screenshot_paths,
+        expected_screenshots,
+    )
+    for screenshot in expected_screenshots:
+        assert screenshot.is_file() and screenshot.stat().st_size > 0, screenshot
+        assert_readable_screenshot(screenshot)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--screenshots-dir", type=Path, help="保留浏览器验收截图的目录")
@@ -85,6 +151,10 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="model-version-compare-smoke-") as data_directory:
         environment = os.environ.copy()
         environment["WAREHOUSE_STUDIO_DATA"] = str(Path(data_directory) / "studio-data")
+        server_stdout_path = screenshots / "studio-server.stdout.log"
+        server_stderr_path = screenshots / "studio-server.stderr.log"
+        server_stdout_file = server_stdout_path.open("w", encoding="utf-8")
+        server_stderr_file = server_stderr_path.open("w", encoding="utf-8")
         server = subprocess.Popen(
             [
                 sys.executable,
@@ -98,8 +168,8 @@ def main() -> int:
             ],
             cwd=ROOT,
             env=environment,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stdout=server_stdout_file,
+            stderr=server_stderr_file,
         )
         base_url = f"http://127.0.0.1:{port}"
         try:
@@ -113,6 +183,14 @@ def main() -> int:
                     time.sleep(0.1)
             else:
                 raise RuntimeError("看板服务未能启动")
+
+            run_browser_phase(
+                base_url,
+                screenshots,
+                "empty",
+                [],
+                ("empty",),
+            )
 
             tables = {"records": "id,amount,category\n1,10,alpha\n2,20,beta\n"}
             profiled = request_json(f"{base_url}/api/demo/v2/profile", {"tables": tables})
@@ -132,6 +210,21 @@ def main() -> int:
                 f"{base_url}/api/demo/v2/compile",
                 {"tables": tables, "blueprint": original_blueprint},
             )["model_version"]
+
+            run_browser_phase(
+                base_url,
+                screenshots,
+                "insufficient",
+                [first["id"]],
+                ("insufficient",),
+            )
+            run_browser_phase(
+                base_url,
+                screenshots,
+                "single",
+                [first["id"]],
+                ("single-saved-model-sql",),
+            )
 
             changed_blueprint = deepcopy(original_blueprint)
             changed_blueprint["tables"] = [
@@ -185,57 +278,26 @@ def main() -> int:
             assert first["field_count"] == 6
             assert second["field_count"] == 4 and third["field_count"] == 4
 
-            browser = subprocess.run(
-                [
-                    "node",
-                    str(ROOT / "scripts" / "smoke_model_version_compare_browser.mjs"),
-                    base_url,
-                    str(screenshots),
-                    *version_ids,
-                ],
-                cwd=ROOT,
-                text=True,
-                capture_output=True,
-                check=False,
-            )
-            if browser.stdout:
-                print(browser.stdout, end="")
-            if browser.stderr:
-                print(browser.stderr, end="", file=sys.stderr)
-            if browser.returncode:
-                raise RuntimeError(
-                    f"模型版本比较浏览器实跑失败，退出码 {browser.returncode}"
-                )
-
-            screenshot_names = (
-                "forward",
-                "located-removed-relationship",
-                "reverse",
-                "sorted-only",
-            )
-            expected_screenshots = {
-                (screenshots / f"model-version-compare-{name}.png").resolve()
-                for name in screenshot_names
-            }
-            for screenshot in expected_screenshots:
-                assert screenshot.is_file() and screenshot.stat().st_size > 0, screenshot
-                assert_readable_screenshot(screenshot)
-
-            screenshot_paths = re.findall(
-                r"^MODEL_VERSION_COMPARE_SCREENSHOT_[A-Z_]+=(.+)$",
-                browser.stdout,
-                re.MULTILINE,
-            )
-            assert len(screenshot_paths) == len(expected_screenshots), browser.stdout
-            assert {Path(path).resolve() for path in screenshot_paths} == expected_screenshots, (
-                screenshot_paths,
-                expected_screenshots,
+            run_browser_phase(
+                base_url,
+                screenshots,
+                "compare",
+                version_ids,
+                (
+                    "forward",
+                    "forward-sql",
+                    "located-removed-relationship",
+                    "reverse",
+                    "sorted-only",
+                ),
             )
             print(f"MODEL_VERSION_COMPARE_VERSIONS={','.join(version_ids)}")
             print(f"MODEL_VERSION_COMPARE_SCREENSHOT_DIR={screenshots}")
+            print(f"MODEL_VERSION_COMPARE_SERVER_STDOUT={server_stdout_path}")
+            print(f"MODEL_VERSION_COMPARE_SERVER_STDERR={server_stderr_path}")
             print(
-                "浏览器实跑通过：差异项定位、删除项完整旧版定义、JSON 下载、"
-                "正反向比较和仅调整排序的零差异比较均符合预期。"
+                "浏览器实跑通过：空版本、单版本提示、单版本 SQL 预览复制下载、"
+                "字段与关系差异、正反向 SQL 逐行比较、相同内容和定位截图均符合预期。"
             )
             return 0
         finally:
@@ -245,6 +307,8 @@ def main() -> int:
             except subprocess.TimeoutExpired:
                 server.kill()
                 server.wait(timeout=5)
+            server_stdout_file.close()
+            server_stderr_file.close()
 
 
 if __name__ == "__main__":

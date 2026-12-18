@@ -8,10 +8,11 @@ const { chromium } = require('playwright')
 
 const [baseUrl, screenshotDirectory, phase, ...phaseArguments] = process.argv.slice(2)
 assert.ok(
-  baseUrl && screenshotDirectory && ['empty', 'single', 'compare'].includes(phase),
-  '用法：node scripts/smoke_model_version_compare_browser.mjs <看板地址> <截图目录> <empty|single|compare> [版本参数...]',
+  baseUrl && screenshotDirectory && ['empty', 'insufficient', 'single', 'compare'].includes(phase),
+  '用法：node scripts/smoke_model_version_compare_browser.mjs <看板地址> <截图目录> <empty|insufficient|single|compare> [版本参数...]',
 )
 if (phase === 'empty') assert.equal(phaseArguments.length, 0)
+if (phase === 'insufficient') assert.equal(phaseArguments.length, 1)
 if (phase === 'single') assert.equal(phaseArguments.length, 1)
 if (phase === 'compare') assert.equal(phaseArguments.length, 3)
 
@@ -22,6 +23,7 @@ const consoleErrors = []
 const failedResponses = []
 const apiRequests = []
 const forbiddenApiRequest = /\/api\/demo\/v2\/(?:compile|execute|query-preview)(?:\/|$)/
+const normalizeSqlDiffLines = lines => new Set(lines.map(line => line.replace(/^[+-]\s*/, '')))
 
 function assertSafeApiRequests() {
   assert.equal(
@@ -69,6 +71,28 @@ try {
     await diffPanel.screenshot({ path: screenshot })
     console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_EMPTY=${screenshot}`)
     assert.equal(apiRequests.some(request => request.path.includes('/model-diff')), false, apiRequests)
+  } else if (phase === 'insufficient') {
+    const [versionId] = phaseArguments
+    const versionsPromise = page.waitForResponse(response =>
+      response.url().endsWith('/api/demo/v2/model-versions') && response.request().method() === 'GET',
+    )
+    await page.goto(`${baseUrl}/studio`, { waitUntil: 'networkidle' })
+    const versionsResponse = await versionsPromise
+    assert.equal(versionsResponse.status(), 200)
+    const versions = await versionsResponse.json()
+    assert.deepEqual(versions.versions.map(version => version.id), [versionId])
+    await diffPanel.getByText('目前只有一个已保存版本，请先保存另一版本再比较。', { exact: true }).waitFor()
+    const beforeSelect = page.getByLabel('变更前版本（左侧）')
+    const afterSelect = page.getByLabel('变更后版本（右侧）')
+    assert.equal(await beforeSelect.isEnabled(), true)
+    assert.equal(await afterSelect.isEnabled(), true)
+    assert.equal(await diffPanel.getByRole('button', { name: '比较模型版本' }).isDisabled(), true)
+    assert.equal(await diffPanel.getByRole('button', { name: '比较 SQL' }).isDisabled(), true)
+    assert.equal(apiRequests.some(request => request.path.includes('/model-diff')), false, apiRequests)
+    assert.equal(apiRequests.some(request => request.path.endsWith('/preview')), false, apiRequests)
+    const screenshot = join(screenshotDirectory, 'model-version-compare-insufficient.png')
+    await diffPanel.screenshot({ path: screenshot })
+    console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_INSUFFICIENT=${screenshot}`)
   } else if (phase === 'single') {
     const [versionId] = phaseArguments
     const versionPath = `/api/demo/v2/model-versions/${versionId}`
@@ -142,6 +166,9 @@ try {
     console.log('单版本浏览器校验通过：SQL 预览、复制与下载均匹配已保存模型。')
   } else {
     const [firstId, changedId, sortedId] = phaseArguments
+    const versionsResponsePromise = page.waitForResponse(response =>
+      response.url().endsWith('/api/demo/v2/model-versions') && response.request().method() === 'GET',
+    )
     await page.goto(`${baseUrl}/studio`, { waitUntil: 'networkidle' })
     const beforeSelect = page.getByLabel('变更前版本（左侧）')
     const afterSelect = page.getByLabel('变更后版本（右侧）')
@@ -231,9 +258,6 @@ try {
       assert.equal(page.url(), originalUrl, '定位不应改变路由')
     }
 
-    const versionsResponsePromise = page.waitForResponse(response =>
-      response.url().endsWith('/api/demo/v2/model-versions') && response.request().method() === 'GET',
-    )
     const versionsResponse = await versionsResponsePromise
     assert.equal(versionsResponse.status(), 200)
     const listedVersions = await versionsResponse.json()
@@ -248,6 +272,16 @@ try {
     assert.equal(amountChange.before.type, 'integer')
     assert.equal(amountChange.after.type, 'text')
     assert.equal(forward.diff.fields.find(item => item.table === 'ods_records' && item.name === 'category').change, 'removed')
+    const addedAuditFields = forward.diff.fields.filter(item => item.table === 'dim_records_audit')
+    assert.deepEqual(
+      new Set(addedAuditFields.map(item => item.name)),
+      new Set(['id', 'amount']),
+      '新增审计模型的字段应完整进入差异报告',
+    )
+    for (const field of addedAuditFields) {
+      assert.equal(field.change, 'added')
+      assert.equal(field.after.type, field.name === 'id' ? 'integer' : 'text')
+    }
     assert.deepEqual(forward.diff.relationships[0].before, {
       source_table: 'ods_records', source_columns: ['id'], target_table: 'dim_records', target_columns: ['id'],
     })
@@ -255,10 +289,39 @@ try {
     await diffPanel.screenshot({ path: forwardScreenshot })
     console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_FORWARD=${forwardScreenshot}`)
 
+    const sqlModel = diffPanel.getByLabel('SQL 模型')
+    await sqlModel.waitFor({ state: 'visible' })
+    await sqlModel.selectOption('ods_records')
+    const sqlCompare = diffPanel.getByRole('button', { name: '比较 SQL' })
+    assert.equal(await sqlCompare.isEnabled(), true)
+    const forwardSqlResponses = []
+    const forwardSqlResponsePromise = page.waitForResponse(response => {
+      if (!response.url().endsWith('/api/demo/v2/preview') || response.request().method() !== 'POST') return false
+      forwardSqlResponses.push(response)
+      return forwardSqlResponses.length === 2
+    })
+    await sqlCompare.click()
+    await forwardSqlResponsePromise
+    await diffPanel.getByRole('heading', { name: 'ods_records · SQLite SQL 差异' }).waitFor()
+    const sqlLineDiff = diffPanel.locator('[aria-label="SQL 按行差异"]')
+    await sqlLineDiff.waitFor()
+    const forwardAddedLines = await sqlLineDiff.locator('.sql-diff-line-added').allTextContents()
+    const forwardRemovedLines = await sqlLineDiff.locator('.sql-diff-line-removed').allTextContents()
+    assert.ok(forwardAddedLines.length > 0, '正向 SQL 差异应包含新增行')
+    assert.ok(forwardRemovedLines.length > 0, '正向 SQL 差异应包含删除行')
+    assert.ok(forwardAddedLines.some(line => line.includes('TEXT')), forwardAddedLines)
+    assert.ok(forwardRemovedLines.some(line => line.includes('INTEGER')), forwardRemovedLines)
+    const forwardSqlScreenshot = join(screenshotDirectory, 'model-version-compare-forward-sql.png')
+    await diffPanel.screenshot({ path: forwardSqlScreenshot })
+    console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_FORWARD_SQL=${forwardSqlScreenshot}`)
+
     const downloadPromise = page.waitForEvent('download')
     await downloadLink.click()
     const download = await downloadPromise
+    const downloadUrl = new URL(download.url())
     assert.equal(download.suggestedFilename(), 'model-diff.json')
+    assert.equal(downloadUrl.origin, baseUrl)
+    assert.equal(downloadUrl.pathname, `/api/demo/v2/model-diff/${encodeURIComponent(firstId)}/${encodeURIComponent(changedId)}.json`)
     assert.deepEqual(JSON.parse(await readFile(await download.path(), 'utf8')), forward)
 
     await locate('删除 · dim_records')
@@ -281,6 +344,27 @@ try {
     await diffPanel.screenshot({ path: reverseScreenshot })
     console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_REVERSE=${reverseScreenshot}`)
 
+    const reverseSqlResponses = []
+    const reverseSqlResponsePromise = page.waitForResponse(response => {
+      if (!response.url().endsWith('/api/demo/v2/preview') || response.request().method() !== 'POST') return false
+      reverseSqlResponses.push(response)
+      return reverseSqlResponses.length === 2
+    })
+    await sqlCompare.click()
+    await reverseSqlResponsePromise
+    assert.deepEqual(
+      reverseSqlResponses.map(response => response.status()),
+      [200, 200],
+      '反向 SQL 比较必须成功生成两个版本的预览',
+    )
+    await sqlLineDiff.waitFor()
+    const reverseAddedLines = await sqlLineDiff.locator('.sql-diff-line-added').allTextContents()
+    const reverseRemovedLines = await sqlLineDiff.locator('.sql-diff-line-removed').allTextContents()
+    assert.ok(reverseAddedLines.length > 0, '反向 SQL 差异应包含新增行')
+    assert.ok(reverseRemovedLines.length > 0, '反向 SQL 差异应包含删除行')
+    assert.deepEqual(normalizeSqlDiffLines(reverseAddedLines), normalizeSqlDiffLines(forwardRemovedLines))
+    assert.deepEqual(normalizeSqlDiffLines(reverseRemovedLines), normalizeSqlDiffLines(forwardAddedLines))
+
     await compareVersions(changedId, sortedId)
     await assertSummary([0, 0, 0, 0])
     assert.equal(await index.count(), 0, '零差异时不显示空定位索引')
@@ -289,6 +373,10 @@ try {
       assert.match(await group.innerText(), /没有差异。/)
       assert.equal(await group.locator('.diff-item').count(), 0)
     }
+    await sqlCompare.click()
+    await diffPanel.getByText('无 SQL 差异。', { exact: true }).waitFor()
+    await diffPanel.getByText('两个版本无变化。', { exact: true }).waitFor()
+    assert.equal(await diffPanel.locator('[aria-label="SQL 按行差异"]').count(), 0)
     const sortedScreenshot = join(screenshotDirectory, 'model-version-compare-sorted-only.png')
     await diffPanel.screenshot({ path: sortedScreenshot })
     console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_SORTED_ONLY=${sortedScreenshot}`)
@@ -301,7 +389,6 @@ try {
     assert.equal(await downloadLink.count(), 0)
 
     assert.equal(apiRequests.filter(request => request.method === 'POST' && request.path === '/api/demo/v2/model-diff').length, 3, apiRequests)
-    assert.ok(apiRequests.some(request => request.method === 'GET' && /\/model-diff\/[^/]+\/[^/]+\.json$/.test(request.path)), apiRequests)
   }
 
   assertSafeApiRequests()
@@ -314,8 +401,12 @@ try {
 } catch (error) {
   if (page) {
     const failureScreenshot = join(screenshotDirectory, `model-version-compare-${phase}-failure.png`)
-    await page.locator('section[aria-labelledby="model-diff-title"]').screenshot({ path: failureScreenshot }).catch(() => {})
-    console.error(`MODEL_VERSION_COMPARE_SCREENSHOT_FAILURE=${failureScreenshot}`)
+    try {
+      await page.locator('section[aria-labelledby="model-diff-title"]').screenshot({ path: failureScreenshot })
+      console.error(`MODEL_VERSION_COMPARE_SCREENSHOT_FAILURE=${failureScreenshot}`)
+    } catch (screenshotError) {
+      console.error(`模型版本比较失败截图无法保存：${screenshotError.message}`)
+    }
   }
   throw error
 } finally {
