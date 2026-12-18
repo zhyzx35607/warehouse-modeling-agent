@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   DIALECTS, LAYERS, MAX_UPLOAD_BYTES, csvFiles, importPayload, parseBlueprint,
   traceField, findUniqueSavedLineageMatch, layoutGraph, studioRequest, makeLineageNodes,
+  fieldContractValue, filterFieldContracts, formatFieldContractMarkdown, formatFieldContractCsv,
 } from '../src/utils/studio.js'
 
 const csv = (name, size = 12, content = 'id,value\n1,a\n') => ({
@@ -18,6 +19,64 @@ test('defines all four SQL dialects', () => {
 })
 test('provides the six standard modeling layers', () => assert.deepEqual(LAYERS, ['SOURCE', 'ODS', 'DIM', 'DWD', 'DWS', 'ADS']))
 test('sets a 10 MiB per-file import bound', () => assert.equal(MAX_UPLOAD_BYTES, 10 * 1024 * 1024))
+test('filters field contracts by addition, removal, and changed property', () => {
+  const contracts = [
+    {field: 'new_field', change: 'added', change_types: ['added']},
+    {field: 'old_field', change: 'removed', change_types: ['removed']},
+    {field: 'type_field', change: 'modified', change_types: ['type']},
+    {field: 'nullable_field', change: 'modified', change_types: ['nullable']},
+    {field: 'source_field', change: 'modified', change_types: ['source']},
+  ]
+  assert.deepEqual(filterFieldContracts(contracts, 'added'), [contracts[0]])
+  assert.deepEqual(filterFieldContracts(contracts, 'removed'), [contracts[1]])
+  assert.deepEqual(filterFieldContracts(contracts, 'type'), [contracts[2]])
+  assert.deepEqual(filterFieldContracts(contracts, 'nullability'), [contracts[3]])
+  assert.deepEqual(filterFieldContracts(contracts, 'source'), [contracts[4]])
+  assert.deepEqual(filterFieldContracts(contracts), contracts)
+})
+test('renders nested field contract metadata as readable JSON', () => {
+  assert.equal(fieldContractValue({source: {table: 'orders', expression: 'SUM(amount)'}}, 'source'), '{"table":"orders","expression":"SUM(amount)"}')
+})
+test('formats Markdown reports with model/version metadata and escaped cells', () => {
+  const report = formatFieldContractMarkdown({
+    modelName: 'dwd_orders',
+    beforeVersion: {id: 4, label: '版本 4'},
+    afterVersion: {id: 5, label: '版本 5'},
+    rows: [{
+      table: 'dwd_orders', field: 'gross|amount', change: 'modified', change_types: ['type'],
+      before: {type: 'INTEGER'}, after: {type: 'DECIMAL(10,2)'},
+    }],
+  })
+  assert.match(report, /模型名称：dwd_orders/)
+  assert.match(report, /变更前版本：版本 4（ID：4）/)
+  assert.match(report, /变更后版本：版本 5（ID：5）/)
+  assert.match(report, /\| dwd_orders \| gross\\\|amount \| 修改 \| 类型 \|/)
+})
+test('formats CSV reports with model/version metadata and escaped values', () => {
+  const report = formatFieldContractCsv({
+    modelName: 'dwd_orders,dim_users',
+    beforeVersion: {id: 1, label: 'old "stable"'},
+    afterVersion: {id: 2, label: 'new'},
+    rows: [{
+      table: 'dwd_orders', field: 'gross,"total"', change: 'modified', change_types: ['type'],
+      before: {type: 'TEXT'}, after: {type: 'VARCHAR'},
+    }],
+  })
+  assert.match(report, /"dwd_orders,dim_users","old ""stable""","1","new","2"/)
+  assert.match(report, /"dwd_orders","gross,""total""","修改","类型","TEXT"/)
+})
+test('keeps model and version metadata in empty field contract reports', () => {
+  const report = formatFieldContractMarkdown({
+    modelName: 'dwd_orders、dim_users',
+    beforeVersion: {id: 1, label: '版本 1'},
+    afterVersion: {id: 2, label: '版本 2'},
+    rows: [],
+  })
+  assert.match(report, /模型名称：dwd_orders、dim_users/)
+  assert.match(report, /变更前版本：版本 1（ID：1）/)
+  assert.match(report, /变更后版本：版本 2（ID：2）/)
+  assert.match(report, /字段契约差异：0 项/)
+})
 test('accepts multiple safe CSV tables', () => assert.equal(csvFiles([csv('orders.csv'), csv('users.csv')]).length, 2))
 test('rejects an empty CSV selection', () => assert.throws(() => csvFiles([]), /至少一份/))
 test('rejects unsafe file names', () => assert.throws(() => csvFiles([csv('../secret.csv')]), /文件名/))

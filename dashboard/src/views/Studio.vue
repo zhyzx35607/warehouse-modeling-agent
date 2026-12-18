@@ -415,6 +415,8 @@
           {{ modelDiffLoading ? '正在比较…' : '比较模型版本' }}
         </button>
         <a v-if="modelDiffDownloadHref" :href="modelDiffDownloadHref" download>下载 JSON 差异报告 ↗</a>
+        <button v-if="modelDiffResult" type="button" class="subtle" data-testid="field-contract-markdown-download" :disabled="modelDiffBlueprintLoading || !modelDiffModels.length" @click="downloadFieldContractReport('markdown')">下载字段契约 Markdown</button>
+        <button v-if="modelDiffResult" type="button" class="subtle" data-testid="field-contract-csv-download" :disabled="modelDiffBlueprintLoading || !modelDiffModels.length" @click="downloadFieldContractReport('csv')">下载字段契约 CSV</button>
         <button type="button" class="subtle" :disabled="modelVersionsLoading" @click="loadModelVersions">刷新版本列表</button>
       </div>
       <p class="note model-diff-direction">比较方向：变更前 {{ modelDiffVersionLabel(modelDiffLeftId) }} → 变更后 {{ modelDiffVersionLabel(modelDiffRightId) }}</p>
@@ -470,6 +472,46 @@
           <div><strong>{{ modelDiffSummary.modified ?? 0 }}</strong><span>修改</span></div>
           <div><strong>{{ modelDiffSummary.total ?? 0 }}</strong><span>差异项</span></div>
         </div>
+        <section class="field-contract-report" aria-labelledby="field-contract-title" data-testid="field-contract-report">
+          <h3 id="field-contract-title">字段契约差异 <small>（{{ modelDiffFieldContracts.length }}）</small></h3>
+          <div class="controls field-contract-controls">
+            <label for="field-contract-filter">筛选字段契约差异
+              <select id="field-contract-filter" v-model="fieldContractFilter" data-testid="field-contract-filter">
+                <option value="all">全部变更</option>
+                <option value="added">新增字段</option>
+                <option value="removed">删除字段</option>
+                <option value="type">类型变更</option>
+                <option value="nullability">可空性变更</option>
+                <option value="source">来源变更</option>
+              </select>
+            </label>
+            <span class="note" role="status">当前显示 {{ filteredFieldContracts.length }} / {{ modelDiffFieldContracts.length }} 项；下载报告包含全部差异。</span>
+          </div>
+          <p v-if="!modelDiffFieldContracts.length" class="note" role="status">两个版本没有字段契约差异。</p>
+          <p v-else-if="!filteredFieldContracts.length" class="note" role="status">此筛选条件下没有字段契约差异。</p>
+          <div v-else class="table-wrap">
+            <table data-testid="field-contract-table">
+              <caption class="sr-only">字段契约变更前后类型、可空性和来源对比</caption>
+              <thead>
+                <tr><th scope="col">模型表</th><th scope="col">字段</th><th scope="col">变更</th><th scope="col">变更内容</th><th scope="col">变更前类型</th><th scope="col">变更前可空</th><th scope="col">变更前来源</th><th scope="col">变更后类型</th><th scope="col">变更后可空</th><th scope="col">变更后来源</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in filteredFieldContracts" :key="`${row.table}.${row.field}`">
+                  <td>{{ row.table || '—' }}</td>
+                  <td>{{ row.field || '—' }}</td>
+                  <td>{{ fieldContractChangeLabel(row.change) }}</td>
+                  <td>{{ fieldContractChangeTypes(row).join('、') || '—' }}</td>
+                  <td>{{ fieldContractValue(row.before, 'type') }}</td>
+                  <td>{{ fieldContractValue(row.before, 'nullable') }}</td>
+                  <td>{{ fieldContractValue(row.before, 'source') }}</td>
+                  <td>{{ fieldContractValue(row.after, 'type') }}</td>
+                  <td>{{ fieldContractValue(row.after, 'nullable') }}</td>
+                  <td>{{ fieldContractValue(row.after, 'source') }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
         <nav v-if="modelDiffSummary.total" class="diff-index" aria-label="差异项定位">
           <template v-for="section in modelDiffSections" :key="section.key">
             <div v-if="section.items.length">
@@ -679,7 +721,11 @@ import StudioRows from '../components/StudioRows.vue'
 import ModelDependencyMap from '../components/ModelDependencyMap.vue'
 import ModelDependencyMermaid from '../components/ModelDependencyMermaid.vue'
 import ModelLineagePanel from '../components/ModelLineagePanel.vue'
-import { DIALECTS, LAYERS, MAX_UPLOAD_BYTES, importPayload, parseBlueprint, traceField, studioRequest, makeLineageNodes, findUniqueSavedLineageMatch } from '../utils/studio.js'
+import {
+  DIALECTS, LAYERS, MAX_UPLOAD_BYTES, importPayload, parseBlueprint, traceField, studioRequest,
+  makeLineageNodes, findUniqueSavedLineageMatch, fieldContractChangeLabel, fieldContractChangeTypes,
+  fieldContractValue, filterFieldContracts, formatFieldContractMarkdown, formatFieldContractCsv,
+} from '../utils/studio.js'
 
 const mode = ref('csv')
 const route = useRoute()
@@ -781,6 +827,7 @@ const modelDiffSqlResult = ref(null)
 const modelDiffSqlLoading = ref(false)
 const modelDiffSqlError = ref('')
 const modelDiffImpactStates = ref({})
+const fieldContractFilter = ref('all')
 let importVersion = 0
 let exampleVersion = 0
 let lineageNavigationRequest = 0
@@ -939,6 +986,9 @@ const dialect = ref('sqlite')
 const compareDialect = ref('doris')
 const percent = number => Number.isFinite(number) ? (100 * number).toFixed(1) + '%' : '—'
 const modelDiffSummary = computed(() => modelDiffResult.value?.diff?.summary || {})
+const modelDiffFieldContracts = computed(() => Array.isArray(modelDiffResult.value?.diff?.field_contracts)
+  ? modelDiffResult.value.diff.field_contracts : [])
+const filteredFieldContracts = computed(() => filterFieldContracts(modelDiffFieldContracts.value, fieldContractFilter.value))
 const modelDiffSections = computed(() => [
   {key: 'tables', label: '模型表差异', items: modelDiffResult.value?.diff?.tables || []},
   {key: 'fields', label: '字段差异', items: modelDiffResult.value?.diff?.fields || []},
@@ -1248,6 +1298,28 @@ function versionLabel(version) {
 function modelDiffVersionLabel(versionId) {
   const version = modelVersions.value.find(item => String(item.id) === String(versionId))
   return version ? versionLabel(version) : '未选择版本'
+}
+
+function downloadFieldContractReport(format) {
+  if (!modelDiffResult.value) return
+  const reportOptions = {
+    rows: modelDiffFieldContracts.value,
+    modelName: modelDiffModels.value.join('、') || undefined,
+    beforeVersion: {id: modelDiffLeftId.value, label: modelDiffVersionLabel(modelDiffLeftId.value)},
+    afterVersion: {id: modelDiffRightId.value, label: modelDiffVersionLabel(modelDiffRightId.value)},
+  }
+  const isCsv = format === 'csv'
+  const content = isCsv ? formatFieldContractCsv(reportOptions) : formatFieldContractMarkdown(reportOptions)
+  const extension = isCsv ? 'csv' : 'md'
+  const type = isCsv ? 'text/csv;charset=utf-8' : 'text/markdown;charset=utf-8'
+  const blobUrl = URL.createObjectURL(new Blob([content], {type}))
+  const anchor = document.createElement('a')
+  anchor.href = blobUrl
+  anchor.download = `v${modelDiffLeftId.value}-to-v${modelDiffRightId.value}-字段契约差异报告.${extension}`.replace(/[\\/:*?"<>|]/g, '_')
+  document.body.append(anchor)
+  anchor.click()
+  anchor.remove()
+  window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000)
 }
 
 function diffSqlLines(beforeSql, afterSql) {
