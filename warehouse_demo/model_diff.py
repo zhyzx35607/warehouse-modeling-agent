@@ -37,12 +37,14 @@ def compare_models(before: Any, after: Any) -> dict[str, Any]:
     ``None`` and an empty mapping represent an empty model, which makes an
     initial model import easy to report.
 
-    The report has four top-level keys.  ``tables``, ``fields`` and
+    The report has five top-level keys.  ``tables``, ``fields`` and
     ``relationships`` contain only added, removed or modified entries.
-    ``summary`` contains aggregate counts and the same counts by entity kind.
-    Every change includes ``before`` and ``after`` snapshots.  A modified
-    change also includes ``changed_properties`` and a ``changes`` mapping with
-    the old and new value for each property.
+    ``field_contracts`` contains a normalized, field-level view of additions,
+    removals, and type/nullability/source changes.  ``summary`` contains
+    aggregate counts and the same counts by entity kind.  Every change
+    includes ``before`` and ``after`` snapshots.  A modified change also
+    includes ``changed_properties`` and a ``changes`` mapping with the old and
+    new value for each property.
     """
 
     before_model = _normalise_model(before)
@@ -55,6 +57,10 @@ def compare_models(before: Any, after: Any) -> dict[str, Any]:
     before_fields = _field_records(before_tables)
     after_fields = _field_records(after_tables)
     field_changes = _diff_named_records(before_fields, after_fields, kind="field")
+    field_contract_changes = _diff_field_contracts(
+        _field_contract_records(before_tables, before_fields),
+        _field_contract_records(after_tables, after_fields),
+    )
 
     before_relationships = _relationship_records(before_model)
     after_relationships = _relationship_records(after_model)
@@ -98,6 +104,7 @@ def compare_models(before: Any, after: Any) -> dict[str, Any]:
             "summary": summary,
             "tables": table_changes,
             "fields": field_changes,
+            "field_contracts": field_contract_changes,
             "relationships": relationship_changes,
         }
     )
@@ -189,6 +196,111 @@ def _field_records(tables: Mapping[str, Mapping[str, Any]]) -> dict[tuple[str, s
                 raise ValueError(f"duplicate column name: {table_name}.{name}")
             records[key] = _json_value(column)
     return records
+
+
+def _field_contract_records(
+    tables: Mapping[str, Mapping[str, Any]],
+    fields: Mapping[tuple[str, str], Mapping[str, Any]],
+) -> dict[tuple[str, str], dict[str, Any]]:
+    records = {}
+    for (table_name, field_name), field in fields.items():
+        table = tables[table_name]
+        records[(table_name, field_name)] = {
+            "type": _normalised_contract_type(_first_present(field, ("type", "data_type"))),
+            "nullable": _normalised_nullable(_first_present(field, ("nullable", "is_nullable"))),
+            "source": _normalised_field_source(table, field),
+        }
+    return records
+
+
+def _diff_field_contracts(
+    before: Mapping[tuple[str, str], Mapping[str, Any]],
+    after: Mapping[tuple[str, str], Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    changes = []
+    for key in sorted(set(before) | set(after), key=_stable_key):
+        old = before.get(key, _MISSING)
+        new = after.get(key, _MISSING)
+        table_name, field_name = key
+        if old is _MISSING:
+            changes.append({
+                "table": table_name,
+                "field": field_name,
+                "change": "added",
+                "change_types": ["added"],
+                "before": None,
+                "after": deepcopy(new),
+            })
+            continue
+        if new is _MISSING:
+            changes.append({
+                "table": table_name,
+                "field": field_name,
+                "change": "removed",
+                "change_types": ["removed"],
+                "before": deepcopy(old),
+                "after": None,
+            })
+            continue
+
+        change_types = [
+            name for name in ("type", "nullable", "source") if old[name] != new[name]
+        ]
+        if change_types:
+            changes.append({
+                "table": table_name,
+                "field": field_name,
+                "change": "modified",
+                "change_types": change_types,
+                "before": deepcopy(old),
+                "after": deepcopy(new),
+            })
+    return changes
+
+
+def _normalised_contract_type(value: Any) -> Any:
+    if isinstance(value, str):
+        value = value.strip()
+        return value.upper() if value else None
+    return _json_value(value)
+
+
+def _normalised_nullable(value: Any) -> Any:
+    if isinstance(value, bool) or value is None:
+        return value
+    if isinstance(value, (int, float)) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        normalised = value.strip().casefold()
+        if normalised in {"true", "yes", "y", "1"}:
+            return True
+        if normalised in {"false", "no", "n", "0"}:
+            return False
+        return value.strip() or None
+    return _json_value(value)
+
+
+def _normalised_field_source(table: Mapping[str, Any], field: Mapping[str, Any]) -> dict[str, Any] | None:
+    source_table = _first_present(field, ("source_table",), default=_MISSING)
+    if source_table is _MISSING:
+        source_table = _first_present(table, ("source_table", "source"))
+
+    source_values = {
+        "source": _first_present(field, ("source",)),
+        "source_table": source_table,
+        "source_column": _first_present(field, ("source_column",)),
+        "expression": _first_present(field, ("expression",)),
+    }
+    source = {}
+    for name, value in source_values.items():
+        if value is _MISSING or value is None:
+            continue
+        if isinstance(value, str):
+            value = value.strip()
+            if not value:
+                continue
+        source[name] = _json_value(value)
+    return source or None
 
 
 def _relationship_records(model: Mapping[str, Any]) -> list[dict[str, Any]]:

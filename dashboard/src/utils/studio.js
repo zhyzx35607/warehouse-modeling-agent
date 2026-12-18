@@ -2,6 +2,115 @@ export const DIALECTS = Object.freeze({sqlite: 'SQLite', postgresql: 'PostgreSQL
 export const LAYERS = ['SOURCE', 'ODS', 'DIM', 'DWD', 'DWS', 'ADS']
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
+const FIELD_CONTRACT_CHANGE_LABELS = Object.freeze({
+  added: '新增', add: '新增', removed: '删除', remove: '删除', modified: '修改',
+  type: '类型', nullable: '可空性', nullability: '可空性', source: '来源',
+})
+
+export function fieldContractChangeLabel(change) {
+  return FIELD_CONTRACT_CHANGE_LABELS[change] || change || '未知'
+}
+
+export function fieldContractChangeTypes(row) {
+  if (!Array.isArray(row?.change_types)) return []
+  return row.change_types.map(change => fieldContractChangeLabel(change))
+}
+
+export function fieldContractValue(side, property) {
+  const value = side?.[property]
+  if (property === 'nullable' && typeof value === 'boolean') return value ? '是' : '否'
+  if (value === undefined || value === null || value === '') return '—'
+  return typeof value === 'object' ? JSON.stringify(value) : String(value)
+}
+
+export function filterFieldContracts(rows, filter = 'all') {
+  const contracts = Array.isArray(rows) ? rows : []
+  if (filter === 'all') return contracts
+  if (filter === 'added' || filter === 'add') return contracts.filter(row => ['added', 'add'].includes(row?.change))
+  if (filter === 'removed' || filter === 'remove') return contracts.filter(row => ['removed', 'remove'].includes(row?.change))
+  const changeType = ({type: 'type', nullability: 'nullability', nullable: 'nullability', source: 'source'})[filter]
+  if (!changeType) return contracts
+  return contracts.filter(row => Array.isArray(row?.change_types) && row.change_types.some(change =>
+    change === changeType || (changeType === 'nullability' && change === 'nullable')))
+}
+
+function fieldContractReportVersion(version) {
+  if (!version || typeof version !== 'object') return {label: String(version ?? '—'), id: '—'}
+  const id = version.id === undefined || version.id === null ? '—' : String(version.id)
+  return {label: String(version.label || version.name || `版本 ${id}`), id}
+}
+
+function fieldContractReportModelName(rows, modelName) {
+  if (modelName) return String(modelName)
+  const names = [...new Set((Array.isArray(rows) ? rows : [])
+    .map(row => row?.table).filter(name => typeof name === 'string' && name))].sort((left, right) => left.localeCompare(right))
+  return names.join('、') || '—'
+}
+
+function fieldContractMarkdownCell(value) {
+  return String(value ?? '—').replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\r?\n/g, '<br>')
+}
+
+function fieldContractReportRows(rows) {
+  return (Array.isArray(rows) ? rows : []).map(row => ({
+    table: row?.table || '—',
+    field: row?.field || '—',
+    change: fieldContractChangeLabel(row?.change),
+    changeTypes: fieldContractChangeTypes(row).join('、') || '—',
+    beforeType: fieldContractValue(row?.before, 'type'),
+    beforeNullable: fieldContractValue(row?.before, 'nullable'),
+    beforeSource: fieldContractValue(row?.before, 'source'),
+    afterType: fieldContractValue(row?.after, 'type'),
+    afterNullable: fieldContractValue(row?.after, 'nullable'),
+    afterSource: fieldContractValue(row?.after, 'source'),
+  }))
+}
+
+export function formatFieldContractMarkdown({rows = [], modelName, beforeVersion, afterVersion} = {}) {
+  const left = fieldContractReportVersion(beforeVersion)
+  const right = fieldContractReportVersion(afterVersion)
+  const reportRows = fieldContractReportRows(rows)
+  const name = fieldContractReportModelName(rows, modelName)
+  const headers = ['模型/表', '字段', '变更', '变更内容', '变更前类型', '变更前可空', '变更前来源', '变更后类型', '变更后可空', '变更后来源']
+  return [
+    '# 字段契约差异报告',
+    '',
+    `- 模型名称：${fieldContractMarkdownCell(name)}`,
+    `- 变更前版本：${fieldContractMarkdownCell(left.label)}（ID：${fieldContractMarkdownCell(left.id)}）`,
+    `- 变更后版本：${fieldContractMarkdownCell(right.label)}（ID：${fieldContractMarkdownCell(right.id)}）`,
+    `- 字段契约差异：${reportRows.length} 项`,
+    '',
+    `| ${headers.join(' | ')} |`,
+    `| ${headers.map(() => '---').join(' | ')} |`,
+    ...reportRows.map(row => `| ${[
+      row.table, row.field, row.change, row.changeTypes,
+      row.beforeType, row.beforeNullable, row.beforeSource,
+      row.afterType, row.afterNullable, row.afterSource,
+    ].map(fieldContractMarkdownCell).join(' | ')} |`),
+    '',
+  ].join('\n')
+}
+
+export function formatFieldContractCsv({rows = [], modelName, beforeVersion, afterVersion} = {}) {
+  const left = fieldContractReportVersion(beforeVersion)
+  const right = fieldContractReportVersion(afterVersion)
+  const name = fieldContractReportModelName(rows, modelName)
+  const headers = [
+    '模型名称', '变更前版本标签', '变更前版本ID', '变更后版本标签', '变更后版本ID',
+    '模型/表', '字段', '变更', '变更内容', '变更前类型', '变更前可空', '变更前来源',
+    '变更后类型', '变更后可空', '变更后来源',
+  ]
+  const reportRows = fieldContractReportRows(rows)
+  const records = reportRows.length ? reportRows.map(row => [
+    name, left.label, left.id, right.label, right.id,
+    row.table, row.field, row.change, row.changeTypes,
+    row.beforeType, row.beforeNullable, row.beforeSource,
+    row.afterType, row.afterNullable, row.afterSource,
+  ]) : [[name, left.label, left.id, right.label, right.id, ...Array(headers.length - 5).fill('')]]
+  const escape = value => `"${String(value ?? '').replace(/"/g, '""')}"`
+  return [headers, ...records].map(record => record.map(escape).join(',')).join('\r\n') + '\r\n'
+}
+
 export function csvFiles(files) {
   const entries = [...files]
   if (!entries.length) throw new Error('请选择至少一份 CSV')
