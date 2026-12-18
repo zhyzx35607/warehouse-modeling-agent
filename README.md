@@ -832,7 +832,7 @@ python -m warehouse_demo --serve
 
 运行 `python scripts/smoke_model_lineage_export.py` 可验证 Mermaid 图预览、复制和下载等导出行为。原有依赖图、箭头方向、孤立模型和模型节点跳转可另运行 `python scripts/smoke_model_dependency_map.py` 验证。
 
-在同页的“已保存模型依赖详情”中选择已保存版本，再从模型列表打开模型，可查看该版本的字段名、类型和已有字段说明；未标注类型显示为“未标注”，缺少字段说明时会提示“暂无字段说明（请补充）”。点击“下载 Markdown”可导出包含模型版本、层级、来源和字段表的说明书，文件名包含模型名与版本号。此说明书读取所选已保存版本中的模型定义；与下方“字段说明书”一节中基于已导入 CSV、可编辑并保存的字段说明不同。
+在同页的“已保存模型依赖详情”中选择已保存版本，再从模型列表打开模型，可查看该版本的字段名、类型和已有字段说明；未标注类型显示为“未标注”，缺少字段说明时会提示“暂无字段说明（请补充）”。点击“下载 Markdown”可导出包含模型版本、层级、来源和字段表的说明书，文件名包含模型名与版本号。此说明书读取所选已保存版本中的模型定义；与前文“字段说明书”一节中基于已导入 CSV、可编辑并保存的字段说明不同。
 
 使用时，先在 `/studio` 导入并探查源 CSV，在蓝图中确认模型字段说明，再点击“编译并执行 SQLite”生成已保存版本。随后到“已保存模型依赖详情”选择该版本，从模型列表打开目标模型，即可读取该版本中的字段名、类型和说明，并可下载 Markdown。首次启动前按[快速开始](#快速开始)安装 Python 与看板依赖；手动启动命令如下：
 
@@ -843,13 +843,25 @@ python -m pip install -e '.[dev]'
 (
   cd dashboard
   npm ci --ignore-scripts --include=optional
-  npx playwright install --with-deps chromium
   NODE_OPTIONS=--max-old-space-size=2048 npm run build
 )
 python -m warehouse_demo --serve --host 127.0.0.1 --port 8000
 ```
 
-打开 `http://127.0.0.1:8000/studio`，按上面的步骤导入、探查、编译并选择版本与模型。停止服务按 `Ctrl+C`。在已激活虚拟环境的另一终端（或停止服务后），从仓库根目录执行以下 Bash 命令复验。四个冒烟必须串行执行，不要添加 `&` 或并行测试参数；与 CI 相同，先完成模型血缘、血缘导出和依赖地图，再运行数据字典：
+打开 `http://127.0.0.1:8000/studio`，按上面的步骤导入、探查、编译并选择版本与模型。停止服务按 `Ctrl+C`。手动访问页面不需要安装 Playwright 浏览器；执行下面的浏览器冒烟前，应复用已有 Chromium，保留当前 `PLAYWRIGHT_BROWSERS_PATH`（未设置时使用 Playwright 默认缓存），先确认可执行文件存在。**本轮恢复环境禁止下载浏览器**；若检查失败，应指向已准备好的浏览器缓存后重试，不要运行浏览器安装命令。
+
+```bash
+browser_executable="$(cd dashboard && node -e 'console.log(require("playwright").chromium.executablePath())')"
+test -x "$browser_executable" || {
+  printf '找不到现有 Playwright Chromium：%s\n' "$browser_executable" >&2
+  exit 1
+}
+printf '复用 Playwright Chromium：%s\n' "$browser_executable"
+```
+
+仅对**首次安装、没有浏览器缓存且允许下载的新环境**，可单独执行 `(cd dashboard && npx playwright install --with-deps chromium)`，然后重新检查；这不是本轮恢复或已有缓存环境需要执行的步骤。
+
+在已激活虚拟环境的另一终端（或停止手动启动的服务后），从仓库根目录执行以下 Bash 命令复验。四个冒烟必须串行执行，不要添加 `&` 或并行测试参数；与 CI 相同，先完成模型血缘、血缘导出和依赖地图，再运行数据字典：
 
 ```bash
 set -euo pipefail
@@ -865,7 +877,7 @@ mkdir -p "$TMPDIR"
 } 2>&1 | tee "$TMPDIR/model-data-dictionary-serial.log"
 ```
 
-脚本启动真实本地 Studio 服务，以临时 CSV 和独立的 `WAREHOUSE_STUDIO_DATA` 建立 `ods_orders` 已保存模型，真实浏览器选择版本和模型，再核对全部字段名、类型、说明、缺失说明提示、每字段血缘入口及完整 Markdown 下载；不会读取或修改项目数据目录。冒烟复用前面安装的 Chromium，无需手动另起服务。`--help` 显示简体中文选项说明。
+脚本启动真实本地 Studio 服务，以临时 CSV 和独立的 `WAREHOUSE_STUDIO_DATA` 建立 `ods_orders` 已保存模型，真实浏览器选择版本和模型，再核对全部字段名、类型、说明、缺失说明提示、每字段血缘入口及完整 Markdown 下载；不会读取或修改项目数据目录。冒烟复用上述已确认可执行的 Chromium，无需手动另起服务。`--help` 显示简体中文选项说明。
 
 证据保存在 `$TMPDIR/model-data-dictionary-artifacts/`：`model-data-dictionary.png` 为字段截图，`model-data-dictionary-selection.png` 包含版本和模型选择上下文，`model-data-dictionary-verification.json` 逐字段记录期望值与实际值，另保留下载的 Markdown、`browser.stdout.log`、`browser.stderr.log` 和 `studio-server.log`。`cleanup.json` 记录服务退出码、浏览器退出码和临时目录删除结果，浏览器失败或超时也写出清理结果并保留原始异常。截图无效、内容不匹配、页面/API 报错均使命令失败；成功时要求临时服务已停止、临时数据已删除且浏览器退出码为零。完整差异核查、历史失败证据的可用性和本轮实跑结果见[模型数据字典恢复记录](docs/ci-recovery/model-data-dictionary-recovery.md)。
 

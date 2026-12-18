@@ -117,13 +117,13 @@ try {
   assert.equal(markdown, expectedMarkdown)
   console.log('下载：Markdown 文件名与完整正文匹配所选版本。')
 
+  const screenshotPath = join(artifacts, 'model-data-dictionary.png')
+  await dictionary.screenshot({path: screenshotPath})
+  await panel.screenshot({path: join(artifacts, 'model-data-dictionary-selection.png')})
   assert.deepEqual(pageErrors, [], `pageerror ${JSON.stringify(pageErrors)}`)
   assert.deepEqual(consoleErrors, [], `console.error ${JSON.stringify(consoleErrors)}`)
   assert.deepEqual(serverErrors, [], `HTTP 5xx ${JSON.stringify(serverErrors)}`)
 
-  const screenshotPath = join(artifacts, 'model-data-dictionary.png')
-  await dictionary.screenshot({path: screenshotPath})
-  await panel.screenshot({path: join(artifacts, 'model-data-dictionary-selection.png')})
   const verificationPath = join(artifacts, 'model-data-dictionary-verification.json')
   const expectedFields = fixture.fields.map(field => ({
     name: field.name,
@@ -140,6 +140,9 @@ try {
     model_name: fixture.model_name,
     expected_fields: expectedFields,
     actual_fields: actualFields,
+    page_errors: pageErrors,
+    console_errors: consoleErrors,
+    server_errors: serverErrors,
   }, null, 2) + '\n')
   console.log(`MODEL_DATA_DICTIONARY_SCREENSHOT=${screenshotPath}`)
   console.log(`MODEL_DATA_DICTIONARY_VERIFICATION=${verificationPath}`)
@@ -376,6 +379,9 @@ def main() -> int:
                 "model_name": MODEL_NAME,
                 "expected_fields": expected_fields,
                 "actual_fields": expected_fields,
+                "page_errors": [],
+                "console_errors": [],
+                "server_errors": [],
             }, verification
         finally:
             if server.poll() is None:
