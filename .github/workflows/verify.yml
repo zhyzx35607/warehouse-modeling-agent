@@ -101,7 +101,7 @@ jobs:
         working-directory: .
         env:
           TMPDIR: ${{ runner.temp }}
-      - run: python scripts/smoke_model_data_dictionary.py
+      - run: python scripts/smoke_model_data_dictionary.py --artifacts-dir "${TMPDIR}/model-data-dictionary-artifacts"
         working-directory: .
         env:
           TMPDIR: ${{ runner.temp }}
@@ -129,6 +129,12 @@ jobs:
         with:
           name: model-version-compare-screenshots
           path: ${{ runner.temp }}/model-version-compare-screenshots/
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: model-data-dictionary-artifacts
+          path: ${{ runner.temp }}/model-data-dictionary-artifacts/
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: always()
