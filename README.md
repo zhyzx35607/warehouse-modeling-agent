@@ -12,6 +12,7 @@
 - **Studio 模型 SQL 预览**：从当前蓝图或已保存版本选择模型与 SQL 方言，生成可复制或下载的脚本；不执行 SQL、不落表或创建版本。
 - **Studio 模型查询结果预览**：选择已保存的编译版本和模型，查看查询字段、样例行及结果行数。
 - **Studio 模型依赖图**展示当前蓝图和已保存版本中的上下游关系，点击模型节点可继续追踪。
+- **Studio 字段级模型血缘**：点击字段追踪上游来源与下游影响，查看计算表达式、复制字段路径，并区分未解析来源。
 - **受约束的分层建模**：从 ODS、DIM、DWD、DWS 到 ADS 生成可审阅的模型蓝图、SQL 和字段来源，保留人工确认入口。
 - **模型版本比较**：每次编译保存版本 ID、创建时间、表数和字段数，可比较表、字段、关系的新增、删除和修改，以及两个已保存版本的 SQL 文本差异。
 - **可复核的接口产物**：通过版本列表、版本详情和差异接口查看同一份快照，直接下载 JSON 报告供审阅或后续校验。
@@ -785,20 +786,24 @@ python -m src.lineage_impact.cli examples/lineage-impact/schema-change.json
 
 结果的 `impacted_assets` 数组逐项列出受影响资产，包括名称和类型、变更类型、严重级别、节点 ID 组成的依赖路径及解释。字段删除的严重级别为 `critical`，重命名和不兼容类型变更为 `high`。示例中的 `amount` 从 `decimal` 改为 `string`，会影响 `daily_revenue` 模型和 `finance_report` 报表。
 
-## Studio 模型字段上游来源说明
+## Studio 字段级模型血缘
 
-在 `/studio` 的“字段级血缘与变更影响”面板编译模型后，点击血缘图中的字段，可查看已解析的来源模型、来源字段及原始公式或表达式。无法确认的来源会单独显示为“未解析来源”，附上原始引用或表达式及未解析原因，不会作为已确认来源显示。编译响应和已保存模型版本详情均提供 `lineage` 与 `unresolved_lineage`；版本详情接口为 `GET /api/demo/v2/model-versions/<id>`。对已解析来源，可使用“在图中查看此来源”跳转并选中来源字段。
+在 `/studio` 完成模型编译后，打开“字段级血缘与变更影响”面板并点击血缘图中的字段，可查看上游来源模型、字段和原始公式或表达式，以及下游影响。也可在“已保存模型依赖详情”中选择一个已保存版本和模型，在“字段说明书”对应字段行点击“查看血缘”；Studio 会从所选版本快照加载该字段的血缘，而不是改用当前蓝图。对已解析来源，点击“在图中查看此来源”可跳转并选中来源字段；若来源不在当前图中，Studio 会尝试定位唯一包含该字段的已保存版本。
 
-在仓库根目录运行以下浏览器冒烟，可检查已解析来源公式、未解析的 `COUNT` 来源说明、跨模型来源字段跳转，以及 ADS 指标的多来源表达式：
+字段详情会分别列出完整上游和下游路径。对每个可达的上游起点和下游终点，各展示一条最短完整路径，不枚举所有分支路径；点击“复制路径”可复制所选字段路径，若浏览器剪贴板不可用，路径仍会显示并提示手动复制。没有完整终点的环路或路径会显示说明性空状态。查询变更影响时，结果按模型分组列出字段位置、公式和从变更字段到受影响字段的依赖路径，供复核。
+
+无法确认的字段来源会单独标为“未解析来源”，并显示原始引用或表达式及未解析原因；这类引用不会伪装成已确认的模型字段关系，也不会作为已解析的路径节点。编译响应和已保存模型版本详情均提供 `lineage` 与 `unresolved_lineage`；版本详情接口为 `GET /api/demo/v2/model-versions/<id>`。
+
+字段选择（包括从已保存快照打开血缘）、来源跳转、影响查询和路径复制只读取当前编译结果或已保存版本并在内存中分析，不执行 SQL、不修改模型或数据，也不会创建模型版本。首次使用前如需生成已保存版本快照，仍须单独执行“编译并执行 SQLite”。
+
+在仓库根目录运行以下浏览器冒烟，可验证已解析来源公式、最短完整路径与复制、未解析的 `COUNT` 来源说明、跨模型来源字段跳转、已保存版本影响查询及只读行为。需先按“快速开始”安装看板依赖，并确保 Playwright Chromium 可用；脚本使用临时数据目录，要求看板已构建：
 
 ```bash
-export TMPDIR="${TMPDIR:-/tmp}"
-mkdir -p "$TMPDIR"
-python3 scripts/smoke_upstream_field_explanation.py \
-  --screenshots-dir "$TMPDIR/upstream-field-explanation-screenshots"
+npm --prefix dashboard run build
+python3 scripts/smoke_model_lineage.py
 ```
 
-该脚本通过 Chromium 和 Vite 运行真实 Studio 页面，使用临时合成 CSV 与临时看板数据目录；运行结束时核对 CSV 和仓库零售模型样例的 SHA-256 未改变，并打印截图目录。完整的依赖准备、生产构建与 HTTP 冒烟、复用现有 Chromium 的无下载步骤，以及本次 CI 失败的证据状态，见[恢复记录](docs/ci-recovery/upstream-field-explanation-recovery.md)。
+脚本通过 Chromium 运行真实 Studio 页面，使用 `examples/retail/` 中的 CSV 和临时看板数据目录；运行结束时核对源 CSV、临时持久化数据及模型版本未因血缘查看而改变。
 
 ## Studio 模型详情与依赖影响
 
@@ -856,11 +861,10 @@ Content-Type: application/json
 使用已安装的依赖和已构建的看板，在仓库根目录运行浏览器冒烟。脚本复用 Playwright 默认浏览器缓存中的 Chromium。若浏览器缓存位于自定义目录，请通过 `PLAYWRIGHT_BROWSERS_PATH` 指定该目录。
 
 ```bash
-python scripts/smoke_model_lineage.py
-python scripts/smoke_model_dependency_map.py
+python3 scripts/smoke_model_dependency_map.py
 ```
 
-`smoke_model_lineage.py` 使用临时数据目录启动 Studio，在真实页面中编译零售示例并检查上下游关系、模型跳转、孤立模型空态及无法继续展开的来源提示，同时确认没有浏览器错误或 HTTP 5xx。`smoke_model_dependency_map.py` 验证草稿和已保存版本中的依赖地图及节点跳转。
+字段级血缘的浏览器冒烟见上一节；`smoke_model_dependency_map.py` 验证草稿和已保存版本中的依赖地图及节点跳转。
 
 ## 导出模型运行结果为 Excel
 

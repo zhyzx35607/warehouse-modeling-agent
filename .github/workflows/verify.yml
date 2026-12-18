@@ -88,6 +88,10 @@ jobs:
       - run: python3 ../scripts/smoke_column_profile.py
       - run: python3 ../scripts/smoke_column_quality_profile.py
       - run: python3 ../scripts/smoke_column_split_merge.py
+      - run: python scripts/smoke_model_lineage.py
+        working-directory: .
+        env:
+          TMPDIR: ${{ runner.temp }}
       - run: python scripts/smoke_model_lineage_export.py
         working-directory: .
         env:

@@ -160,28 +160,63 @@ export function parseBlueprint(text) {
 
 // Walk ancestors and descendants separately: siblings sharing a source are not affected by a target.
 export function traceField(edges, field) {
-  const walk = (from, to) => {
+  const walk = (from, to, reverse) => {
     const index = new Map()
     for (const edge of edges) {
       if (!index.has(edge[from])) index.set(edge[from], [])
       index.get(edge[from]).push(edge)
     }
+    for (const adjacent of index.values()) {
+      adjacent.sort((left, right) => {
+        const leftKey = `${left.source}\u0000${left.target}\u0000${left.formula ?? ''}`
+        const rightKey = `${right.source}\u0000${right.target}\u0000${right.formula ?? ''}`
+        return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0
+      })
+    }
     const fields = new Set(field ? [field] : [])
     const path = new Set()
+    const previous = new Map()
     const queue = [...fields]
-    for (let i = 0; i < queue.length; i++) {
-      for (const edge of index.get(queue[i]) || []) {
+    for (let fieldIndex = 0; fieldIndex < queue.length; fieldIndex++) {
+      const current = queue[fieldIndex]
+      for (const edge of index.get(current) || []) {
         path.add(edge)
-        if (!fields.has(edge[to])) {
-          fields.add(edge[to])
-          queue.push(edge[to])
-        }
+        const next = edge[to]
+        if (fields.has(next)) continue
+        fields.add(next)
+        previous.set(next, {field: current, edge})
+        queue.push(next)
       }
     }
-    return {fields, path}
+    const paths = []
+    for (const terminal of fields) {
+      if ((index.get(terminal) || []).length) continue
+      const pathFields = [terminal]
+      const pathEdges = []
+      let current = terminal
+      while (current !== field) {
+        const step = previous.get(current)
+        if (!step) break
+        pathEdges.push(step.edge)
+        pathFields.push(step.field)
+        current = step.field
+      }
+      if (current !== field || !pathEdges.length) continue
+      if (!reverse) {
+        pathFields.reverse()
+        pathEdges.reverse()
+      }
+      paths.push({fields: pathFields, edges: pathEdges})
+    }
+    paths.sort((left, right) => {
+      const leftKey = JSON.stringify(left.fields)
+      const rightKey = JSON.stringify(right.fields)
+      return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0
+    })
+    return {fields, path, paths}
   }
-  const upstream = walk('target', 'source')
-  const downstream = walk('source', 'target')
+  const upstream = walk('target', 'source', true)
+  const downstream = walk('source', 'target', false)
   const upstreamSources = [...upstream.path].map(edge => {
     const separator = edge.source.lastIndexOf('.')
     return {
@@ -197,6 +232,8 @@ export function traceField(edges, field) {
     upstream: [...upstream.fields].filter(f => f !== field),
     downstream: [...downstream.fields].filter(f => f !== field),
     upstreamSources,
+    upstreamPaths: upstream.paths,
+    downstreamPaths: downstream.paths,
     fields: new Set([...upstream.fields, ...downstream.fields]),
     edges: new Set([...upstream.path, ...downstream.path]),
   }
