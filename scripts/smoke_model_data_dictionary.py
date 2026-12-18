@@ -60,9 +60,19 @@ try {
   await dictionary.waitFor({state: 'visible'})
   const dictionaryTable = dictionary.getByTestId('saved-model-field-dictionary-table')
   const renderedRows = []
-  for (const row of await dictionaryTable.getByTestId('saved-model-dictionary-field').all()) {
+  const rows = await dictionaryTable.getByTestId('saved-model-dictionary-field').all()
+  assert.equal(rows.length, fixture.fields.length, 'expected every saved-model field row')
+  for (const [index, row] of rows.entries()) {
     const cells = await row.locator('th, td').allTextContents()
-    renderedRows.push(cells.map(value => value.replace(/\s+/g, ' ').trim()))
+    assert.equal(cells.length, 4, 'expected field, type, description, and lineage columns')
+    const lineageButton = row.getByTestId('saved-model-field-lineage')
+    assert.equal(await lineageButton.count(), 1, 'expected one field-lineage entry per field')
+    assert.equal(
+      await lineageButton.getAttribute('aria-label'),
+      `${fixture.model_name}.${fixture.fields[index].name} 查看字段血缘`,
+    )
+    assert.equal(await lineageButton.isDisabled(), false, 'expected field lineage entry to be enabled')
+    renderedRows.push(cells.slice(0, 3).map(value => value.replace(/\s+/g, ' ').trim()))
   }
   assert.deepEqual(renderedRows, fixture.fields.map(field => [
     field.name,
