@@ -262,20 +262,46 @@ try {
     assert.equal(versionsResponse.status(), 200)
     const listedVersions = await versionsResponse.json()
     assert.deepEqual(new Set(listedVersions.versions.map(version => version.id)), new Set([firstId, changedId, sortedId]))
+    const versionMetadata = new Map(listedVersions.versions.map(version => [version.id, version]))
+    for (const selector of [beforeSelect, afterSelect]) {
+      const options = await selector.locator('option').evaluateAll(elements =>
+        elements.map(option => ({ value: option.value, label: option.textContent.trim() })),
+      )
+      for (const versionId of [firstId, changedId, sortedId]) {
+        const version = versionMetadata.get(versionId)
+        const option = options.find(item => item.value === versionId)
+        assert.ok(option, `${versionId} 应在左右版本选择器中出现`)
+        assert.ok(option.label.includes(versionId), `${versionId} 应可在选择器中辨认`)
+        assert.ok(option.label.includes(`${version.table_count} 表 / ${version.field_count} 字段`), option.label)
+        if (version.created_at) {
+          const created = String(version.created_at).replace('T', ' ').replace('Z', ' UTC')
+          assert.ok(option.label.includes(created), option.label)
+        }
+      }
+    }
 
     const forward = await compareVersions(firstId, changedId)
-    await assertSummary([3, 6, 1, 10])
+    assert.equal(await beforeSelect.inputValue(), firstId, '左侧应为变更前版本')
+    assert.equal(await afterSelect.inputValue(), changedId, '右侧应为变更后版本')
+    await assertSummary([5, 6, 1, 12])
     await assertDefinitions(forward)
     const removedTable = forward.diff.tables.find(item => item.name === 'dim_records')
     assert.deepEqual(removedTable.before.columns.map(column => column.name), ['id', 'amount', 'category'])
     const amountChange = forward.diff.fields.find(item => item.table === 'ods_records' && item.name === 'amount')
     assert.equal(amountChange.before.type, 'integer')
     assert.equal(amountChange.after.type, 'text')
-    assert.equal(forward.diff.fields.find(item => item.table === 'ods_records' && item.name === 'category').change, 'removed')
+    const renamedOldField = forward.diff.fields.find(item => item.table === 'ods_records' && item.name === 'category')
+    const renamedNewField = forward.diff.fields.find(item => item.table === 'ods_records' && item.name === 'segment')
+    assert.equal(renamedOldField.change, 'removed', '改名前字段必须按删除呈现')
+    assert.deepEqual(renamedOldField.before, { name: 'category', type: 'text', max_length: 5 })
+    assert.equal(renamedNewField.change, 'added', '改名后字段必须按新增呈现')
+    assert.deepEqual(renamedNewField.after, {
+      name: 'segment', type: 'text', max_length: 5, source_column: 'category',
+    })
     const addedAuditFields = forward.diff.fields.filter(item => item.table === 'dim_records_audit')
     assert.deepEqual(
       new Set(addedAuditFields.map(item => item.name)),
-      new Set(['id', 'amount']),
+      new Set(['id', 'amount', 'segment']),
       '新增审计模型的字段应完整进入差异报告',
     )
     for (const field of addedAuditFields) {
@@ -311,9 +337,15 @@ try {
     assert.ok(forwardRemovedLines.length > 0, '正向 SQL 差异应包含删除行')
     assert.ok(forwardAddedLines.some(line => line.includes('TEXT')), forwardAddedLines)
     assert.ok(forwardRemovedLines.some(line => line.includes('INTEGER')), forwardRemovedLines)
+    assert.ok(forwardAddedLines.some(line => line.includes('segment')), forwardAddedLines)
+    assert.ok(forwardRemovedLines.some(line => line.includes('category')), forwardRemovedLines)
     const forwardSqlScreenshot = join(screenshotDirectory, 'model-version-compare-forward-sql.png')
     await diffPanel.screenshot({ path: forwardSqlScreenshot })
     console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_FORWARD_SQL=${forwardSqlScreenshot}`)
+
+    const renamedFieldScreenshot = join(screenshotDirectory, 'model-version-compare-renamed-field.png')
+    await groups.nth(1).screenshot({ path: renamedFieldScreenshot })
+    console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_RENAMED_FIELD=${renamedFieldScreenshot}`)
 
     const downloadPromise = page.waitForEvent('download')
     await downloadLink.click()
@@ -335,11 +367,21 @@ try {
     await page.setViewportSize({ width: 1440, height: 1000 })
 
     const reverse = await compareVersions(changedId, firstId)
-    await assertSummary([6, 3, 1, 10])
+    assert.equal(await beforeSelect.inputValue(), changedId, '反向比较左侧应为变更版')
+    assert.equal(await afterSelect.inputValue(), firstId, '反向比较右侧应为原版')
+    await assertSummary([6, 5, 1, 12])
     await assertDefinitions(reverse)
     const reverseAmountChange = reverse.diff.fields.find(item => item.table === 'ods_records' && item.name === 'amount')
     assert.equal(reverseAmountChange.before.type, 'text')
     assert.equal(reverseAmountChange.after.type, 'integer')
+    const reverseRenamedOldField = reverse.diff.fields.find(item => item.table === 'ods_records' && item.name === 'segment')
+    const reverseRenamedNewField = reverse.diff.fields.find(item => item.table === 'ods_records' && item.name === 'category')
+    assert.equal(reverseRenamedOldField.change, 'removed')
+    assert.deepEqual(reverseRenamedOldField.before, {
+      name: 'segment', type: 'text', max_length: 5, source_column: 'category',
+    })
+    assert.equal(reverseRenamedNewField.change, 'added')
+    assert.deepEqual(reverseRenamedNewField.after, { name: 'category', type: 'text', max_length: 5 })
     const reverseScreenshot = join(screenshotDirectory, 'model-version-compare-reverse.png')
     await diffPanel.screenshot({ path: reverseScreenshot })
     console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_REVERSE=${reverseScreenshot}`)

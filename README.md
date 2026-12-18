@@ -276,13 +276,13 @@ python scripts/smoke_schema_change_preview.py
 
 ### 本次比较使用的示例模型
 
-浏览器冒烟脚本内置两行合成 `records` CSV（`id,amount,category`）。第一版编译 `ods_records`、`dim_records`，并声明一条无名 `id` 关联；第二版删除 `dim_records`、`ods_records.category` 及关联，把 `ods_records.amount` 从 `integer` 改为 `text`，新增含两个字段的 `dim_records_audit`；第三版只调整第二版的表和字段排序。
+浏览器冒烟脚本内置两行合成 `records` CSV（`id,amount,category`）。第一版编译 `ods_records`、`dim_records`，并声明一条无名 `id` 关联；第二版删除 `dim_records` 及关联，把 `ods_records.category` 改名为 `segment`、把 `amount` 从 `integer` 改为 `text`，并新增含三个字段的 `dim_records_audit`。差异不会推断重命名，而会呈现旧 `category` 删除、新 `segment` 新增；第三版只调整第二版的表和字段排序。
 
-正向比较应为新增 3、删除 6、修改 1，共 10 项；反向为新增 6、删除 3、修改 1；第二版与第三版应为零差异。统计包含新增/删除表内的字段。前置零售示例与 Mermaid 导出验收、WorkBuddy 实机回放的独立状态见 [验收记录](docs/model-version-compare-acceptance.md)。
+正向比较应为新增 5、删除 6、修改 1，共 12 项；反向为新增 6、删除 5、修改 1，共 12 项；第二版与第三版应为零差异。统计包含新增/删除表内的字段。冒烟还验证选择器显示左右版本 ID、时间与表/字段数，同版本保护、仅有一个版本时的提示、SQL 逐行反向对应，以及旧版 SQL 预览/复制/下载。前置零售示例与 Mermaid 导出验收、WorkBuddy 实机回放和两个待审提交的逐项审计见[验收记录](docs/model-version-compare-acceptance.md)。
 
 ### 复制即跑
 
-先在可用的 Python 虚拟环境中安装项目开发依赖并构建看板；确保 Playwright 默认浏览器缓存中已有与当前 Playwright 版本匹配的 Chromium。以下命令复用预装浏览器，不下载或安装 Chromium。若浏览器缓存在自定义位置，运行前将 `PLAYWRIGHT_BROWSERS_PATH` 设置为已有的 Playwright 浏览器缓存目录。脚本会创建临时数据目录和真实本地 HTTP 服务，经 profile 和三次 compile 后，用真实 Chromium 操作比较面板、定位差异、下载 JSON，并保留四张截图，最后清理临时服务。
+先在可用的 Python 虚拟环境中安装项目开发依赖并构建看板；确保 Playwright 默认浏览器缓存中已有与当前 Playwright 版本匹配的 Chromium。以下命令复用预装浏览器，不下载或安装 Chromium。若浏览器缓存在自定义位置，运行前将 `PLAYWRIGHT_BROWSERS_PATH` 设置为已有的 Playwright 浏览器缓存目录。脚本会创建临时数据目录和真实本地 HTTP 服务，经 profile 和三次 compile 后，用真实 Chromium操作空态、版本不足提示、单版本 SQL 预览/复制/下载、正反向版本比较、字段新增/删除/类型变化及改名呈现、SQL 逐行差异、相同内容零差异、定位与 JSON 下载，并保留关键截图，最后清理临时服务。
 
 ```bash
 python -m pip install -e '.[dev]'

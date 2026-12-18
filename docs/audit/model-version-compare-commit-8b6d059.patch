@@ -1,0 +1,483 @@
+commit 8b6d059d6ce6ac2a497ba0d395370ef88fa253ac
+Author:     zhyzx35607 <zhyzx35607@users.noreply.github.com>
+AuthorDate: Fri Dec 18 04:04:22 2026 +0000
+Commit:     zhyzx35607 <zhyzx35607@users.noreply.github.com>
+CommitDate: Fri Dec 18 04:04:22 2026 +0000
+
+    feat(continuous_business_upgrades): 在建模工作台对比两个已保存模型版本
+
+diff --git a/dashboard/src/views/Studio.vue b/dashboard/src/views/Studio.vue
+index 95a26b1..5479c69 100644
+--- a/dashboard/src/views/Studio.vue
++++ b/dashboard/src/views/Studio.vue
+@@ -972,6 +972,7 @@ const modelDiffDownloadHref = computed(() => modelDiffResult.value && canCompare
+   : '')
+ 
+ watch(modelDiffModels, models => {
++  if (!models.length) return
+   if (!models.includes(modelDiffModelName.value)) modelDiffModelName.value = models[0] || ''
+ }, {flush: 'sync'})
+ 
+@@ -1570,10 +1571,48 @@ async function loadModelDiff() {
+   }
+ }
+ 
++function stableModelDiffJson(value) {
++  if (Array.isArray(value)) return `[${value.map(stableModelDiffJson).join(',')}]`
++  if (value && typeof value === 'object') {
++    return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${stableModelDiffJson(value[key])}`).join(',')}}`
++  }
++  const serialized = JSON.stringify(value)
++  return serialized === undefined ? 'undefined' : serialized
++}
++
++function normalizeModelDiffBlueprint(blueprint) {
++  const normalized = JSON.parse(JSON.stringify(blueprint))
++  if (Array.isArray(normalized.tables)) {
++    normalized.tables = normalized.tables.map(table => {
++      if (!table || typeof table !== 'object') return table
++      const normalizedTable = {...table}
++      if (Array.isArray(normalizedTable.columns)) {
++        normalizedTable.columns = normalizedTable.columns.slice().sort((left, right) => {
++          const leftName = typeof left === 'string' ? left : left?.name || ''
++          const rightName = typeof right === 'string' ? right : right?.name || ''
++          return leftName < rightName ? -1 : leftName > rightName ? 1 : stableModelDiffJson(left).localeCompare(stableModelDiffJson(right))
++        })
++      }
++      return normalizedTable
++    }).sort((left, right) => {
++      const leftName = left?.name || ''
++      const rightName = right?.name || ''
++      return leftName < rightName ? -1 : leftName > rightName ? 1 : stableModelDiffJson(left).localeCompare(stableModelDiffJson(right))
++    })
++  }
++  if (Array.isArray(normalized.relationships)) {
++    normalized.relationships = normalized.relationships.slice().sort((left, right) =>
++      stableModelDiffJson(left).localeCompare(stableModelDiffJson(right)))
++  }
++  return normalized
++}
++
+ async function previewVersionModelSql(blueprint, modelName, dialect) {
+   if (!blueprint.tables.some(table => table?.name === modelName)) return {status: 'missing-model'}
+   try {
+-    const result = await studioRequest('preview', {blueprint, model_name: modelName, dialect})
++    const result = await studioRequest('preview', {
++      blueprint: normalizeModelDiffBlueprint(blueprint), model_name: modelName, dialect,
++    })
+     const sql = typeof result.sql === 'string' ? result.sql : result.sql?.[modelName]
+     if (typeof sql !== 'string') return {status: 'missing-sql'}
+     if (!sql.trim()) return {status: 'blank'}
+diff --git a/scripts/smoke_model_version_compare.py b/scripts/smoke_model_version_compare.py
+index a1422ed..669bb3e 100644
+--- a/scripts/smoke_model_version_compare.py
++++ b/scripts/smoke_model_version_compare.py
+@@ -68,6 +68,72 @@ def assert_readable_screenshot(path: Path) -> None:
+         )
+ 
+ 
++def run_browser_phase(
++    base_url: str,
++    screenshots: Path,
++    phase: str,
++    phase_arguments: list[str],
++    expected_screenshot_names: tuple[str, ...],
++) -> None:
++    stdout_path = screenshots / f"browser-{phase}.stdout.log"
++    stderr_path = screenshots / f"browser-{phase}.stderr.log"
++    command = [
++        "node",
++        str(ROOT / "scripts" / "smoke_model_version_compare_browser.mjs"),
++        base_url,
++        str(screenshots),
++        phase,
++        *phase_arguments,
++    ]
++    with stdout_path.open("w", encoding="utf-8") as stdout_file, stderr_path.open(
++        "w", encoding="utf-8"
++    ) as stderr_file:
++        browser = subprocess.run(
++            command,
++            cwd=ROOT,
++            text=True,
++            stdout=stdout_file,
++            stderr=stderr_file,
++            check=False,
++        )
++
++    stdout = stdout_path.read_text(encoding="utf-8")
++    stderr = stderr_path.read_text(encoding="utf-8")
++    if stdout:
++        print(stdout, end="")
++    if stderr:
++        print(stderr, end="", file=sys.stderr)
++    if browser.returncode:
++        raise RuntimeError(
++            f"模型版本比较浏览器 {phase} 阶段实跑失败，退出码 {browser.returncode}；"
++            f"详见 {stdout_path} 和 {stderr_path}"
++        )
++
++    assert f"浏览器 {phase} 阶段通过" in stdout, (phase, stdout)
++    assert f"MODEL_VERSION_COMPARE_API_REQUESTS_{phase.upper()}=" in stdout, (
++        phase,
++        stdout,
++    )
++    screenshot_paths = re.findall(
++        r"^MODEL_VERSION_COMPARE_SCREENSHOT_[A-Z_]+=(.+)$",
++        stdout,
++        re.MULTILINE,
++    )
++    expected_screenshots = {
++        (screenshots / f"model-version-compare-{name}.png").resolve()
++        for name in expected_screenshot_names
++    }
++    assert len(screenshot_paths) == len(expected_screenshots), (phase, stdout)
++    assert {Path(path).resolve() for path in screenshot_paths} == expected_screenshots, (
++        phase,
++        screenshot_paths,
++        expected_screenshots,
++    )
++    for screenshot in expected_screenshots:
++        assert screenshot.is_file() and screenshot.stat().st_size > 0, screenshot
++        assert_readable_screenshot(screenshot)
++
++
+ def main() -> int:
+     parser = argparse.ArgumentParser(description=__doc__)
+     parser.add_argument("--screenshots-dir", type=Path, help="保留浏览器验收截图的目录")
+@@ -85,6 +151,10 @@ def main() -> int:
+     with tempfile.TemporaryDirectory(prefix="model-version-compare-smoke-") as data_directory:
+         environment = os.environ.copy()
+         environment["WAREHOUSE_STUDIO_DATA"] = str(Path(data_directory) / "studio-data")
++        server_stdout_path = screenshots / "studio-server.stdout.log"
++        server_stderr_path = screenshots / "studio-server.stderr.log"
++        server_stdout_file = server_stdout_path.open("w", encoding="utf-8")
++        server_stderr_file = server_stderr_path.open("w", encoding="utf-8")
+         server = subprocess.Popen(
+             [
+                 sys.executable,
+@@ -98,8 +168,8 @@ def main() -> int:
+             ],
+             cwd=ROOT,
+             env=environment,
+-            stdout=subprocess.DEVNULL,
+-            stderr=subprocess.DEVNULL,
++            stdout=server_stdout_file,
++            stderr=server_stderr_file,
+         )
+         base_url = f"http://127.0.0.1:{port}"
+         try:
+@@ -114,6 +184,14 @@ def main() -> int:
+             else:
+                 raise RuntimeError("看板服务未能启动")
+ 
++            run_browser_phase(
++                base_url,
++                screenshots,
++                "empty",
++                [],
++                ("empty",),
++            )
++
+             tables = {"records": "id,amount,category\n1,10,alpha\n2,20,beta\n"}
+             profiled = request_json(f"{base_url}/api/demo/v2/profile", {"tables": tables})
+             original_blueprint = profiled["blueprint"]
+@@ -133,6 +211,21 @@ def main() -> int:
+                 {"tables": tables, "blueprint": original_blueprint},
+             )["model_version"]
+ 
++            run_browser_phase(
++                base_url,
++                screenshots,
++                "insufficient",
++                [first["id"]],
++                ("insufficient",),
++            )
++            run_browser_phase(
++                base_url,
++                screenshots,
++                "single",
++                [first["id"]],
++                ("single-saved-model-sql",),
++            )
++
+             changed_blueprint = deepcopy(original_blueprint)
+             changed_blueprint["tables"] = [
+                 table for table in changed_blueprint["tables"]
+@@ -185,57 +278,26 @@ def main() -> int:
+             assert first["field_count"] == 6
+             assert second["field_count"] == 4 and third["field_count"] == 4
+ 
+-            browser = subprocess.run(
+-                [
+-                    "node",
+-                    str(ROOT / "scripts" / "smoke_model_version_compare_browser.mjs"),
+-                    base_url,
+-                    str(screenshots),
+-                    *version_ids,
+-                ],
+-                cwd=ROOT,
+-                text=True,
+-                capture_output=True,
+-                check=False,
+-            )
+-            if browser.stdout:
+-                print(browser.stdout, end="")
+-            if browser.stderr:
+-                print(browser.stderr, end="", file=sys.stderr)
+-            if browser.returncode:
+-                raise RuntimeError(
+-                    f"模型版本比较浏览器实跑失败，退出码 {browser.returncode}"
+-                )
+-
+-            screenshot_names = (
+-                "forward",
+-                "located-removed-relationship",
+-                "reverse",
+-                "sorted-only",
+-            )
+-            expected_screenshots = {
+-                (screenshots / f"model-version-compare-{name}.png").resolve()
+-                for name in screenshot_names
+-            }
+-            for screenshot in expected_screenshots:
+-                assert screenshot.is_file() and screenshot.stat().st_size > 0, screenshot
+-                assert_readable_screenshot(screenshot)
+-
+-            screenshot_paths = re.findall(
+-                r"^MODEL_VERSION_COMPARE_SCREENSHOT_[A-Z_]+=(.+)$",
+-                browser.stdout,
+-                re.MULTILINE,
+-            )
+-            assert len(screenshot_paths) == len(expected_screenshots), browser.stdout
+-            assert {Path(path).resolve() for path in screenshot_paths} == expected_screenshots, (
+-                screenshot_paths,
+-                expected_screenshots,
++            run_browser_phase(
++                base_url,
++                screenshots,
++                "compare",
++                version_ids,
++                (
++                    "forward",
++                    "forward-sql",
++                    "located-removed-relationship",
++                    "reverse",
++                    "sorted-only",
++                ),
+             )
+             print(f"MODEL_VERSION_COMPARE_VERSIONS={','.join(version_ids)}")
+             print(f"MODEL_VERSION_COMPARE_SCREENSHOT_DIR={screenshots}")
++            print(f"MODEL_VERSION_COMPARE_SERVER_STDOUT={server_stdout_path}")
++            print(f"MODEL_VERSION_COMPARE_SERVER_STDERR={server_stderr_path}")
+             print(
+-                "浏览器实跑通过：差异项定位、删除项完整旧版定义、JSON 下载、"
+-                "正反向比较和仅调整排序的零差异比较均符合预期。"
++                "浏览器实跑通过：空版本、单版本提示、单版本 SQL 预览复制下载、"
++                "字段与关系差异、正反向 SQL 逐行比较、相同内容和定位截图均符合预期。"
+             )
+             return 0
+         finally:
+@@ -245,6 +307,8 @@ def main() -> int:
+             except subprocess.TimeoutExpired:
+                 server.kill()
+                 server.wait(timeout=5)
++            server_stdout_file.close()
++            server_stderr_file.close()
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/scripts/smoke_model_version_compare_browser.mjs b/scripts/smoke_model_version_compare_browser.mjs
+index 20db485..1965dc9 100644
+--- a/scripts/smoke_model_version_compare_browser.mjs
++++ b/scripts/smoke_model_version_compare_browser.mjs
+@@ -8,10 +8,11 @@ const { chromium } = require('playwright')
+ 
+ const [baseUrl, screenshotDirectory, phase, ...phaseArguments] = process.argv.slice(2)
+ assert.ok(
+-  baseUrl && screenshotDirectory && ['empty', 'single', 'compare'].includes(phase),
+-  '用法：node scripts/smoke_model_version_compare_browser.mjs <看板地址> <截图目录> <empty|single|compare> [版本参数...]',
++  baseUrl && screenshotDirectory && ['empty', 'insufficient', 'single', 'compare'].includes(phase),
++  '用法：node scripts/smoke_model_version_compare_browser.mjs <看板地址> <截图目录> <empty|insufficient|single|compare> [版本参数...]',
+ )
+ if (phase === 'empty') assert.equal(phaseArguments.length, 0)
++if (phase === 'insufficient') assert.equal(phaseArguments.length, 1)
+ if (phase === 'single') assert.equal(phaseArguments.length, 1)
+ if (phase === 'compare') assert.equal(phaseArguments.length, 3)
+ 
+@@ -22,6 +23,7 @@ const consoleErrors = []
+ const failedResponses = []
+ const apiRequests = []
+ const forbiddenApiRequest = /\/api\/demo\/v2\/(?:compile|execute|query-preview)(?:\/|$)/
++const normalizeSqlDiffLines = lines => new Set(lines.map(line => line.replace(/^[+-]\s*/, '')))
+ 
+ function assertSafeApiRequests() {
+   assert.equal(
+@@ -69,6 +71,28 @@ try {
+     await diffPanel.screenshot({ path: screenshot })
+     console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_EMPTY=${screenshot}`)
+     assert.equal(apiRequests.some(request => request.path.includes('/model-diff')), false, apiRequests)
++  } else if (phase === 'insufficient') {
++    const [versionId] = phaseArguments
++    const versionsPromise = page.waitForResponse(response =>
++      response.url().endsWith('/api/demo/v2/model-versions') && response.request().method() === 'GET',
++    )
++    await page.goto(`${baseUrl}/studio`, { waitUntil: 'networkidle' })
++    const versionsResponse = await versionsPromise
++    assert.equal(versionsResponse.status(), 200)
++    const versions = await versionsResponse.json()
++    assert.deepEqual(versions.versions.map(version => version.id), [versionId])
++    await diffPanel.getByText('目前只有一个已保存版本，请先保存另一版本再比较。', { exact: true }).waitFor()
++    const beforeSelect = page.getByLabel('变更前版本（左侧）')
++    const afterSelect = page.getByLabel('变更后版本（右侧）')
++    assert.equal(await beforeSelect.isEnabled(), true)
++    assert.equal(await afterSelect.isEnabled(), true)
++    assert.equal(await diffPanel.getByRole('button', { name: '比较模型版本' }).isDisabled(), true)
++    assert.equal(await diffPanel.getByRole('button', { name: '比较 SQL' }).isDisabled(), true)
++    assert.equal(apiRequests.some(request => request.path.includes('/model-diff')), false, apiRequests)
++    assert.equal(apiRequests.some(request => request.path.endsWith('/preview')), false, apiRequests)
++    const screenshot = join(screenshotDirectory, 'model-version-compare-insufficient.png')
++    await diffPanel.screenshot({ path: screenshot })
++    console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_INSUFFICIENT=${screenshot}`)
+   } else if (phase === 'single') {
+     const [versionId] = phaseArguments
+     const versionPath = `/api/demo/v2/model-versions/${versionId}`
+@@ -142,6 +166,9 @@ try {
+     console.log('单版本浏览器校验通过：SQL 预览、复制与下载均匹配已保存模型。')
+   } else {
+     const [firstId, changedId, sortedId] = phaseArguments
++    const versionsResponsePromise = page.waitForResponse(response =>
++      response.url().endsWith('/api/demo/v2/model-versions') && response.request().method() === 'GET',
++    )
+     await page.goto(`${baseUrl}/studio`, { waitUntil: 'networkidle' })
+     const beforeSelect = page.getByLabel('变更前版本（左侧）')
+     const afterSelect = page.getByLabel('变更后版本（右侧）')
+@@ -231,9 +258,6 @@ try {
+       assert.equal(page.url(), originalUrl, '定位不应改变路由')
+     }
+ 
+-    const versionsResponsePromise = page.waitForResponse(response =>
+-      response.url().endsWith('/api/demo/v2/model-versions') && response.request().method() === 'GET',
+-    )
+     const versionsResponse = await versionsResponsePromise
+     assert.equal(versionsResponse.status(), 200)
+     const listedVersions = await versionsResponse.json()
+@@ -248,6 +272,16 @@ try {
+     assert.equal(amountChange.before.type, 'integer')
+     assert.equal(amountChange.after.type, 'text')
+     assert.equal(forward.diff.fields.find(item => item.table === 'ods_records' && item.name === 'category').change, 'removed')
++    const addedAuditFields = forward.diff.fields.filter(item => item.table === 'dim_records_audit')
++    assert.deepEqual(
++      new Set(addedAuditFields.map(item => item.name)),
++      new Set(['id', 'amount']),
++      '新增审计模型的字段应完整进入差异报告',
++    )
++    for (const field of addedAuditFields) {
++      assert.equal(field.change, 'added')
++      assert.equal(field.after.type, field.name === 'id' ? 'integer' : 'text')
++    }
+     assert.deepEqual(forward.diff.relationships[0].before, {
+       source_table: 'ods_records', source_columns: ['id'], target_table: 'dim_records', target_columns: ['id'],
+     })
+@@ -255,10 +289,39 @@ try {
+     await diffPanel.screenshot({ path: forwardScreenshot })
+     console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_FORWARD=${forwardScreenshot}`)
+ 
++    const sqlModel = diffPanel.getByLabel('SQL 模型')
++    await sqlModel.waitFor({ state: 'visible' })
++    await sqlModel.selectOption('ods_records')
++    const sqlCompare = diffPanel.getByRole('button', { name: '比较 SQL' })
++    assert.equal(await sqlCompare.isEnabled(), true)
++    const forwardSqlResponses = []
++    const forwardSqlResponsePromise = page.waitForResponse(response => {
++      if (!response.url().endsWith('/api/demo/v2/preview') || response.request().method() !== 'POST') return false
++      forwardSqlResponses.push(response)
++      return forwardSqlResponses.length === 2
++    })
++    await sqlCompare.click()
++    await forwardSqlResponsePromise
++    await diffPanel.getByRole('heading', { name: 'ods_records · SQLite SQL 差异' }).waitFor()
++    const sqlLineDiff = diffPanel.locator('[aria-label="SQL 按行差异"]')
++    await sqlLineDiff.waitFor()
++    const forwardAddedLines = await sqlLineDiff.locator('.sql-diff-line-added').allTextContents()
++    const forwardRemovedLines = await sqlLineDiff.locator('.sql-diff-line-removed').allTextContents()
++    assert.ok(forwardAddedLines.length > 0, '正向 SQL 差异应包含新增行')
++    assert.ok(forwardRemovedLines.length > 0, '正向 SQL 差异应包含删除行')
++    assert.ok(forwardAddedLines.some(line => line.includes('TEXT')), forwardAddedLines)
++    assert.ok(forwardRemovedLines.some(line => line.includes('INTEGER')), forwardRemovedLines)
++    const forwardSqlScreenshot = join(screenshotDirectory, 'model-version-compare-forward-sql.png')
++    await diffPanel.screenshot({ path: forwardSqlScreenshot })
++    console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_FORWARD_SQL=${forwardSqlScreenshot}`)
++
+     const downloadPromise = page.waitForEvent('download')
+     await downloadLink.click()
+     const download = await downloadPromise
++    const downloadUrl = new URL(download.url())
+     assert.equal(download.suggestedFilename(), 'model-diff.json')
++    assert.equal(downloadUrl.origin, baseUrl)
++    assert.equal(downloadUrl.pathname, `/api/demo/v2/model-diff/${encodeURIComponent(firstId)}/${encodeURIComponent(changedId)}.json`)
+     assert.deepEqual(JSON.parse(await readFile(await download.path(), 'utf8')), forward)
+ 
+     await locate('删除 · dim_records')
+@@ -281,6 +344,27 @@ try {
+     await diffPanel.screenshot({ path: reverseScreenshot })
+     console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_REVERSE=${reverseScreenshot}`)
+ 
++    const reverseSqlResponses = []
++    const reverseSqlResponsePromise = page.waitForResponse(response => {
++      if (!response.url().endsWith('/api/demo/v2/preview') || response.request().method() !== 'POST') return false
++      reverseSqlResponses.push(response)
++      return reverseSqlResponses.length === 2
++    })
++    await sqlCompare.click()
++    await reverseSqlResponsePromise
++    assert.deepEqual(
++      reverseSqlResponses.map(response => response.status()),
++      [200, 200],
++      '反向 SQL 比较必须成功生成两个版本的预览',
++    )
++    await sqlLineDiff.waitFor()
++    const reverseAddedLines = await sqlLineDiff.locator('.sql-diff-line-added').allTextContents()
++    const reverseRemovedLines = await sqlLineDiff.locator('.sql-diff-line-removed').allTextContents()
++    assert.ok(reverseAddedLines.length > 0, '反向 SQL 差异应包含新增行')
++    assert.ok(reverseRemovedLines.length > 0, '反向 SQL 差异应包含删除行')
++    assert.deepEqual(normalizeSqlDiffLines(reverseAddedLines), normalizeSqlDiffLines(forwardRemovedLines))
++    assert.deepEqual(normalizeSqlDiffLines(reverseRemovedLines), normalizeSqlDiffLines(forwardAddedLines))
++
+     await compareVersions(changedId, sortedId)
+     await assertSummary([0, 0, 0, 0])
+     assert.equal(await index.count(), 0, '零差异时不显示空定位索引')
+@@ -289,6 +373,10 @@ try {
+       assert.match(await group.innerText(), /没有差异。/)
+       assert.equal(await group.locator('.diff-item').count(), 0)
+     }
++    await sqlCompare.click()
++    await diffPanel.getByText('无 SQL 差异。', { exact: true }).waitFor()
++    await diffPanel.getByText('两个版本无变化。', { exact: true }).waitFor()
++    assert.equal(await diffPanel.locator('[aria-label="SQL 按行差异"]').count(), 0)
+     const sortedScreenshot = join(screenshotDirectory, 'model-version-compare-sorted-only.png')
+     await diffPanel.screenshot({ path: sortedScreenshot })
+     console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_SORTED_ONLY=${sortedScreenshot}`)
+@@ -301,7 +389,6 @@ try {
+     assert.equal(await downloadLink.count(), 0)
+ 
+     assert.equal(apiRequests.filter(request => request.method === 'POST' && request.path === '/api/demo/v2/model-diff').length, 3, apiRequests)
+-    assert.ok(apiRequests.some(request => request.method === 'GET' && /\/model-diff\/[^/]+\/[^/]+\.json$/.test(request.path)), apiRequests)
+   }
+ 
+   assertSafeApiRequests()
+@@ -314,8 +401,12 @@ try {
+ } catch (error) {
+   if (page) {
+     const failureScreenshot = join(screenshotDirectory, `model-version-compare-${phase}-failure.png`)
+-    await page.locator('section[aria-labelledby="model-diff-title"]').screenshot({ path: failureScreenshot }).catch(() => {})
+-    console.error(`MODEL_VERSION_COMPARE_SCREENSHOT_FAILURE=${failureScreenshot}`)
++    try {
++      await page.locator('section[aria-labelledby="model-diff-title"]').screenshot({ path: failureScreenshot })
++      console.error(`MODEL_VERSION_COMPARE_SCREENSHOT_FAILURE=${failureScreenshot}`)
++    } catch (screenshotError) {
++      console.error(`模型版本比较失败截图无法保存：${screenshotError.message}`)
++    }
+   }
+   throw error
+ } finally {

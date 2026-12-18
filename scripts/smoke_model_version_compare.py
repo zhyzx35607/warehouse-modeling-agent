@@ -242,14 +242,19 @@ def main() -> int:
             )
             amount_column["type"] = "text"
             ods_table["columns"] = [
-                column for column in ods_table["columns"]
-                if column["name"] != "category"
+                {**column, "name": "segment", "source_column": "category"}
+                if column["name"] == "category" else column
+                for column in ods_table["columns"]
             ]
             audit_table = deepcopy(ods_table)
             audit_table["name"] = "dim_records_audit"
             audit_table["layer"] = "DIM"
             audit_table["source"] = "ods_records"
             audit_table["comment"] = "DIM 层：records 审计"
+            audit_table["columns"] = [
+                {key: value for key, value in column.items() if key != "source_column"}
+                for column in audit_table["columns"]
+            ]
             changed_blueprint["tables"].append(audit_table)
             second = request_json(
                 f"{base_url}/api/demo/v2/compile",
@@ -276,7 +281,7 @@ def main() -> int:
             assert len(set(version_ids)) == 3, version_ids
             assert first["table_count"] == 2 and second["table_count"] == 2
             assert first["field_count"] == 6
-            assert second["field_count"] == 4 and third["field_count"] == 4
+            assert second["field_count"] == 6 and third["field_count"] == 6
 
             run_browser_phase(
                 base_url,
@@ -286,6 +291,7 @@ def main() -> int:
                 (
                     "forward",
                     "forward-sql",
+                    "renamed-field",
                     "located-removed-relationship",
                     "reverse",
                     "sorted-only",
@@ -297,7 +303,8 @@ def main() -> int:
             print(f"MODEL_VERSION_COMPARE_SERVER_STDERR={server_stderr_path}")
             print(
                 "浏览器实跑通过：空版本、单版本提示、单版本 SQL 预览复制下载、"
-                "字段与关系差异、正反向 SQL 逐行比较、相同内容和定位截图均符合预期。"
+                "字段新增/删除/类型变化、改名按删除新增、正反向 SQL 逐行比较、"
+                "相同内容和定位截图均符合预期。"
             )
             return 0
         finally:
