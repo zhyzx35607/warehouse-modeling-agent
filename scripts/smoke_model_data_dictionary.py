@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Verify the saved-model field dictionary and Markdown download in Studio."""
+"""通过真实 Studio 页面验证已保存模型的字段说明书及 Markdown 下载。"""
 from __future__ import annotations
 
+import argparse
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,8 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from PIL import Image
+
 
 ROOT = Path(__file__).resolve().parents[1]
 MODEL_NAME = "ods_orders"
@@ -20,15 +23,15 @@ MISSING_DESCRIPTION = "暂无字段说明（请补充）"
 
 BROWSER_SOURCE = r"""
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { basename, join } from 'node:path'
 
-const [baseUrl, root, artifacts] = process.argv.slice(2)
+const [baseUrl, root, fixturePath, temporary, artifacts] = process.argv.slice(2)
 const require = createRequire(join(root, 'dashboard/package.json'))
 const { chromium } = require('playwright')
-const fixture = JSON.parse(await readFile(join(artifacts, 'fixture.json'), 'utf8'))
-const browser = await chromium.launch({headless: true, downloadsPath: artifacts})
+const fixture = JSON.parse(await readFile(fixturePath, 'utf8'))
+const browser = await chromium.launch({headless: true, downloadsPath: temporary})
 try {
   const context = await browser.newContext({baseURL: baseUrl, acceptDownloads: true})
   const page = await context.newPage()
@@ -110,11 +113,48 @@ try {
   assert.deepEqual(pageErrors, [], `pageerror ${JSON.stringify(pageErrors)}`)
   assert.deepEqual(consoleErrors, [], `console.error ${JSON.stringify(consoleErrors)}`)
   assert.deepEqual(serverErrors, [], `HTTP 5xx ${JSON.stringify(serverErrors)}`)
+
+  const screenshotPath = join(artifacts, 'model-data-dictionary.png')
+  await dictionary.screenshot({path: screenshotPath})
+  const verificationPath = join(artifacts, 'model-data-dictionary-verification.json')
+  const expectedFields = fixture.fields.map(field => ({
+    name: field.name,
+    type: field.type,
+    description: field.description || fixture.missing_description,
+  }))
+  const actualFields = renderedRows.map(([name, type, description]) => ({
+    name,
+    type,
+    description,
+  }))
+  await writeFile(verificationPath, JSON.stringify({
+    version_id: fixture.version_id,
+    model_name: fixture.model_name,
+    expected_fields: expectedFields,
+    actual_fields: actualFields,
+  }, null, 2) + '\n')
+  console.log(`MODEL_DATA_DICTIONARY_SCREENSHOT=${screenshotPath}`)
+  console.log(`MODEL_DATA_DICTIONARY_VERIFICATION=${verificationPath}`)
   console.log('浏览器通过：已保存模型字段名、类型、说明、缺失说明提示及完整 Markdown 下载。')
 } finally {
   await browser.close()
 }
 """
+
+
+def assert_readable_screenshot(path: Path) -> None:
+    with Image.open(path) as screenshot:
+        assert screenshot.format == "PNG", (path, screenshot.format)
+        screenshot.verify()
+
+    with Image.open(path) as screenshot:
+        screenshot.load()
+        assert screenshot.width >= 100 and screenshot.height >= 100, (
+            path,
+            screenshot.size,
+        )
+        colors = screenshot.convert("RGB").getcolors(maxcolors=256)
+        assert colors is None or len(colors) >= 8, (path, "截图像素过于单一")
 
 
 def request_json(url: str, payload: dict | None = None) -> dict:
@@ -142,16 +182,31 @@ def request_json(url: str, payload: dict | None = None) -> dict:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, add_help=False)
+    options = parser.add_argument_group("选项")
+    options.add_argument("-h", "--help", action="help", help="显示帮助信息并退出")
+    options.add_argument(
+        "--artifacts-dir", type=Path, metavar="目录",
+        help="保留截图、字段核对摘要、Markdown 和运行日志的目录",
+    )
+    arguments = parser.parse_args()
     if not (ROOT / "dashboard/dist/index.html").is_file():
         raise RuntimeError(
             "缺少看板构建文件，请先执行 cd dashboard && npm ci --ignore-scripts --include=optional "
             "&& npm run build，再回到仓库根目录重试。"
         )
 
+    artifacts = (
+        arguments.artifacts_dir.resolve()
+        if arguments.artifacts_dir else
+        Path(tempfile.mkdtemp(prefix="model-data-dictionary-artifacts-")).resolve()
+    )
+    artifacts.mkdir(parents=True, exist_ok=True)
+    print(f"MODEL_DATA_DICTIONARY_ARTIFACTS_DIR={artifacts}", flush=True)
     with tempfile.TemporaryDirectory(
         prefix="model-data-dictionary-smoke-", dir=os.environ.get("TMPDIR")
     ) as temporary:
-        artifacts = Path(temporary)
+        temporary_path = Path(temporary).resolve()
         tables = {"orders": "order_id,amount\n1,42.5\n2,18.0\n"}
 
         with socket.socket() as probe:
@@ -159,9 +214,10 @@ def main() -> int:
             port = probe.getsockname()[1]
         base_url = f"http://127.0.0.1:{port}"
         environment = os.environ.copy()
-        environment["TMPDIR"] = temporary
-        environment["WAREHOUSE_STUDIO_DATA"] = str(artifacts / "studio-data")
-        server_log = (artifacts / "server.log").open("w", encoding="utf-8")
+        environment["TMPDIR"] = str(temporary_path)
+        environment["WAREHOUSE_STUDIO_DATA"] = str(temporary_path / "studio-data")
+        server_log_path = artifacts / "studio-server.log"
+        server_log = server_log_path.open("w", encoding="utf-8")
         server = subprocess.Popen(
             [
                 sys.executable,
@@ -231,26 +287,62 @@ def main() -> int:
                 "fields": fields,
                 "missing_description": MISSING_DESCRIPTION,
             }
-            (artifacts / "fixture.json").write_text(
+            fixture_path = temporary_path / "fixture.json"
+            fixture_path.write_text(
                 json.dumps(fixture, ensure_ascii=False), encoding="utf-8"
             )
 
-            try:
-                subprocess.run(
-                    ["node", "--input-type=module", "-", base_url, str(ROOT), temporary],
-                    input=BROWSER_SOURCE,
-                    text=True,
-                    cwd=ROOT / "dashboard",
-                    env=environment,
-                    check=True,
-                    timeout=180,
-                )
-            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-                server_log.flush()
-                log = (artifacts / "server.log").read_text(encoding="utf-8")
-                if log:
-                    print(f"Studio 服务日志：\n{log}", file=sys.stderr)
-                raise
+            stdout_path = artifacts / "browser.stdout.log"
+            stderr_path = artifacts / "browser.stderr.log"
+            with stdout_path.open("w", encoding="utf-8") as stdout_file, stderr_path.open(
+                "w", encoding="utf-8"
+            ) as stderr_file:
+                try:
+                    subprocess.run(
+                        [
+                            "node",
+                            "--input-type=module",
+                            "-",
+                            base_url,
+                            str(ROOT),
+                            str(fixture_path),
+                            str(temporary_path),
+                            str(artifacts),
+                        ],
+                        input=BROWSER_SOURCE,
+                        text=True,
+                        cwd=ROOT / "dashboard",
+                        env=environment,
+                        stdout=stdout_file,
+                        stderr=stderr_file,
+                        check=True,
+                        timeout=180,
+                    )
+                finally:
+                    stdout_file.flush()
+                    stderr_file.flush()
+                    print(stdout_path.read_text(encoding="utf-8"), end="")
+                    print(stderr_path.read_text(encoding="utf-8"), end="", file=sys.stderr)
+
+            screenshot_path = artifacts / "model-data-dictionary.png"
+            verification_path = artifacts / "model-data-dictionary-verification.json"
+            assert screenshot_path.is_file() and screenshot_path.stat().st_size > 0
+            assert_readable_screenshot(screenshot_path)
+            verification = json.loads(verification_path.read_text(encoding="utf-8"))
+            expected_fields = [
+                {
+                    "name": field["name"],
+                    "type": field["type"],
+                    "description": field["description"] or MISSING_DESCRIPTION,
+                }
+                for field in fields
+            ]
+            assert verification == {
+                "version_id": version_id,
+                "model_name": MODEL_NAME,
+                "expected_fields": expected_fields,
+                "actual_fields": expected_fields,
+            }, verification
         finally:
             if server.poll() is None:
                 server.terminate()
@@ -260,8 +352,14 @@ def main() -> int:
                     server.kill()
                     server.wait(timeout=5)
             server_log.close()
+            if sys.exc_info()[0] is not None:
+                print(
+                    f"Studio 服务日志（{server_log_path}）：\n"
+                    f"{server_log_path.read_text(encoding='utf-8')}",
+                    file=sys.stderr,
+                )
 
-    print("PASS：模型字段说明书真实服务与浏览器下载校验通过。")
+    print("PASS：模型字段说明书真实服务、浏览器截图、字段核对摘要与下载校验通过。")
     return 0
 
 

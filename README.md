@@ -834,6 +834,22 @@ python -m warehouse_demo --serve
 
 在同页的“已保存模型依赖详情”中选择已保存版本，再从模型列表打开模型，可查看该版本的字段名、类型和已有字段说明；未标注类型显示为“未标注”，缺少字段说明时会提示“暂无字段说明（请补充）”。点击“下载 Markdown”可导出包含模型版本、层级、来源和字段表的说明书，文件名包含模型名与版本号。此说明书读取所选已保存版本中的模型定义；与下方“字段说明书”一节中基于已导入 CSV、可编辑并保存的字段说明不同。
 
+使用时，先在 `/studio` 导入并探查源 CSV，在蓝图中确认模型字段说明，再点击“编译并执行 SQLite”生成已保存版本。随后到“已保存模型依赖详情”选择该版本，从模型列表打开目标模型，即可读取该版本中的字段名、类型和说明，并可下载 Markdown。首次启动前按[快速开始](#快速开始)安装 Python 与看板依赖；手动启动命令如下：
+
+```bash
+npm --prefix dashboard ci --ignore-scripts --include=optional
+npm --prefix dashboard run build
+python -m warehouse_demo --serve
+```
+
+可用下面的浏览器冒烟命令复验页面操作。脚本启动真实本地 Studio 服务，以临时 CSV 和独立数据目录建立 `ods_orders` 已保存模型，浏览器选择模型并核对字段名、类型、说明、缺失说明提示和 Markdown 下载；不会读取或修改项目数据目录。脚本将有效截图和字段核对摘要保存在 `$TMPDIR/model-data-dictionary-artifacts/`，截图缺失、内容不匹配或页面/API 报错都会令命令失败：
+
+```bash
+python scripts/smoke_model_data_dictionary.py --artifacts-dir "${TMPDIR:-/tmp}/model-data-dictionary-artifacts"
+```
+
+该脚本要求先完成看板生产构建，并复用已安装的 Playwright Chromium；无需另起服务或安装浏览器。
+
 在“已保存模型依赖详情”中选择版本，再从模型列表打开模型；在 SQL 预览区域选择方言并点击“预览 SQL（不执行）”。生成的脚本可点击“复制 SQL”复制，或点击“下载 SQL”保存为包含模型名、版本号和方言的 `.sql` 文件。生成预览前会提示选择方言并点击预览；服务器未返回 SQL 时会说明该模型没有可用 SQL，请求失败时会显示错误信息。预览不会执行 SQL、落表、修改模型或创建版本。运行 `python scripts/smoke_model_sql_preview.py` 可启动隔离的本地 Studio，验证模型详情中的 SQL 展示、复制和下载。
 
 在“已保存模型依赖详情”中选择版本并打开模型后，可在“模型测试结果”区域查看该版本中该模型关联的测试名称、状态、失败说明和执行时间；没有记录时会显示“此模型暂无测试结果”。此处只读取服务端为所选模型版本返回的结果，不会触发或自动执行测试；尚未写入或未关联到所选模型版本的结果不会显示。
