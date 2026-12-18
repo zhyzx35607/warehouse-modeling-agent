@@ -193,16 +193,19 @@ try {
   assert.equal(await downstreamPaths.getByTestId('lineage-copy-path').count(), 0)
 
   const impactForm = lineage.locator('.column-impact-query')
+  const impactSelectors = impactForm.locator('select')
+  assert.equal(await impactSelectors.count(), 4, 'expected four field-impact selectors')
   const versionPromise = page.waitForResponse(response =>
-    new URL(response.url()).pathname === `/api/demo/v2/model-versions/${versionId}`,
+    new URL(response.url()).pathname === `/api/demo/v2/model-versions/${versionId}`
+      && response.request().method() === 'GET',
   )
-  await impactForm.getByLabel('模型版本', {exact: true}).selectOption(versionId)
+  await impactSelectors.nth(0).selectOption(versionId)
   const versionResponse = await versionPromise
   assert.equal(versionResponse.status(), 200, await versionResponse.text())
   assert.deepEqual(await versionResponse.json(), savedDetail)
-  await impactForm.getByLabel('模型表', {exact: true}).selectOption('ods_sales')
-  await impactForm.getByLabel('字段', {exact: true}).selectOption('sales_amount')
-  await impactForm.getByLabel('变更类型', {exact: true}).selectOption('removed')
+  await impactSelectors.nth(1).selectOption('ods_sales')
+  await impactSelectors.nth(2).selectOption('sales_amount')
+  await impactSelectors.nth(3).selectOption('removed')
   const impactPromise = page.waitForResponse(response =>
     new URL(response.url()).pathname === '/api/demo/v2/column-impact'
       && response.request().method() === 'POST',
@@ -352,13 +355,16 @@ try {
   assert.equal(await panel.getByTestId('model-dependencies-empty').count(), 0)
 
   const queryPreview = page.locator('section[aria-labelledby="model-query-preview-title"]')
+  const querySelectors = queryPreview.locator('select')
+  assert.equal(await querySelectors.count(), 3, 'expected three saved-query selectors')
   const savedVersionPromise = page.waitForResponse(response =>
-    new URL(response.url()).pathname === `/api/demo/v2/model-versions/${versionId}`,
+    new URL(response.url()).pathname === `/api/demo/v2/model-versions/${versionId}`
+      && response.request().method() === 'GET',
   )
-  await queryPreview.getByLabel('模型版本', {exact: true}).selectOption(versionId)
+  await querySelectors.nth(0).selectOption(versionId)
   const selectedVersionResponse = await savedVersionPromise
   assert.equal(selectedVersionResponse.status(), 200, await selectedVersionResponse.text())
-  await queryPreview.getByLabel('模型', {exact: true}).selectOption('dws_sales')
+  await querySelectors.nth(1).selectOption('dws_sales')
   await queryPreview.getByRole('button', {name: '查看所选模型依赖', exact: true}).click()
 
   const savedPanel = page.getByTestId('saved-model-dependencies-panel')
