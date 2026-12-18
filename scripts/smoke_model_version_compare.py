@@ -295,6 +295,7 @@ def main() -> int:
                     "located-removed-relationship",
                     "reverse",
                     "sorted-only",
+                    "same-version",
                 ),
             )
             print(f"MODEL_VERSION_COMPARE_VERSIONS={','.join(version_ids)}")

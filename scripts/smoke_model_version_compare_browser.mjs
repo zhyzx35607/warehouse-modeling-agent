@@ -425,10 +425,15 @@ try {
 
     await beforeSelect.selectOption(firstId)
     await afterSelect.selectOption(firstId)
+    assert.equal(await beforeSelect.inputValue(), firstId)
+    assert.equal(await afterSelect.inputValue(), firstId)
     assert.equal(await compare.isEnabled(), false)
     assert.equal(await diffPanel.getByRole('alert').textContent(), '左右版本必须不同。')
     assert.equal(await summary.count(), 0)
     assert.equal(await downloadLink.count(), 0)
+    const sameVersionScreenshot = join(screenshotDirectory, 'model-version-compare-same-version.png')
+    await diffPanel.screenshot({ path: sameVersionScreenshot })
+    console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_SAME_VERSION=${sameVersionScreenshot}`)
 
     assert.equal(apiRequests.filter(request => request.method === 'POST' && request.path === '/api/demo/v2/model-diff').length, 3, apiRequests)
   }

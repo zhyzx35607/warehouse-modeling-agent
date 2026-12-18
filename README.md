@@ -300,11 +300,13 @@ python scripts/smoke_model_version_compare.py --screenshots-dir "${TMPDIR:-/tmp}
 浏览器实跑通过：空版本、单版本提示、单版本 SQL 预览复制下载、字段新增/删除/类型变化、改名按删除新增、正反向 SQL 逐行比较、相同内容和定位截图均符合预期。
 ```
 
-验证逐项对照真实 API 响应中的完整前后定义，覆盖表/独立删除字段/无名关系的鼠标及键盘定位、移动视口、反向值、切换版本清理、同版本保护和真实 JSON 下载；页面错误、`console.error` 及 HTTP 5xx 必须均为零。截图包括正向、删除关系定位、反向及排序零差异。不传 `--screenshots-dir` 时使用临时截图目录，并在输出中打印路径。不改动仓库中的示例 CSV。
+验证逐项对照真实 API 响应中的完整前后定义，覆盖表/独立删除字段/无名关系的鼠标及键盘定位、移动视口、反向值、切换版本清理、同版本保护和真实 JSON 下载；页面错误、`console.error` 及 HTTP 5xx 必须均为零。截图包括正向、删除关系定位、反向、排序零差异及同版本不可比较提示。不传 `--screenshots-dir` 时使用临时截图目录，并在输出中打印路径。不改动仓库中的示例 CSV。
 
 排查本地或 CI 失败时，先确认使用已安装 `.[dev]` 的 Python 环境，并检查看板依赖及 Chromium 缓存。指定截图目录后，各阶段会保留 `browser-<phase>.stdout.log`、`browser-<phase>.stderr.log`，服务日志为 `studio-server.stdout.log` 和 `studio-server.stderr.log`。浏览器操作失败时会尝试保存 `model-version-compare-<phase>-failure.png`，其中 `<phase>` 为 `empty`、`insufficient`、`single` 或 `compare`。CI 的 dashboard job 会在结束后上传 `model-version-compare-screenshots` 产物，失败时也可从 Actions 运行中下载。
 
-历史 Verify 运行 `50213870093` 的 dashboard 作业在版本比较步骤失败。该提交的 Python 入口向 Node 脚本直接传入版本 ID，但浏览器脚本第三个位置参数要求阶段名，因此在启动浏览器前触发参数断言。修复提交通过 `run_browser_phase` 显式传入阶段名及对应版本参数，并在页面导航前注册版本列表响应监听。复验时应完整运行以下命令，确认四个阶段均通过、生成九张截图，且页面错误、`console.error` 与 HTTP 5xx 均为零。[失败运行](https://github.com/zhyzx35607/warehouse-modeling-agent/actions/runs/50213870093) · [根因修复差异](https://github.com/zhyzx35607/warehouse-modeling-agent/compare/f608b3817c101040b7286d46bb6ae40d5e737ae5...8b6d059)
+历史 Verify 运行 `50213870093` 的 dashboard 作业 `154864709145` 在步骤 `Run python scripts/smoke_model_version_compare.py --screenshots-dir "${TMPDIR}/model-version-compare-screenshots"` 失败，GitHub 步骤注解为 `Process completed with exit code 1.`。失败根因是当时 Python 入口把版本 ID 直接作为 Node 浏览器脚本第三个参数，而该参数要求 `empty`、`insufficient`、`single` 或 `compare` 阶段名，浏览器启动前因此触发参数断言。修复差异位于 `scripts/smoke_model_version_compare.py`：改为经 `run_browser_phase` 显式传入阶段名和阶段参数，并在 `scripts/smoke_model_version_compare_browser.mjs` 导航前注册版本列表响应监听；差异见 [根因修复提交](https://github.com/zhyzx35607/warehouse-modeling-agent/compare/f608b3817c101040b7286d46bb6ae40d5e737ae5...8b6d059)。
+
+原始 Actions job 日志应从 [失败运行](https://github.com/zhyzx35607/warehouse-modeling-agent/actions/runs/50213870093) 下载；本地匿名 API 下载因 GitHub API 返回 `403 rate limit exceeded`，且 `gh auth status` 无可用登录凭据，未能取得原始日志压缩包。失败运行页面目前可核验步骤名和退出码，但它不是原始 stdout/stderr，不能替代原始日志。复验时完整运行以下命令，确认四个阶段均通过、生成十张截图（包含同版本提示），且页面错误、`console.error` 与 HTTP 5xx 均为零。[失败运行](https://github.com/zhyzx35607/warehouse-modeling-agent/actions/runs/50213870093) · [根因修复差异](https://github.com/zhyzx35607/warehouse-modeling-agent/compare/f608b3817c101040b7286d46bb6ae40d5e737ae5...8b6d059)
 
 ```bash
 npm --prefix dashboard ci --ignore-scripts --include=optional
