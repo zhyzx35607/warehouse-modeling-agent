@@ -64,6 +64,8 @@
       <p v-if="previewError" role="alert" class="error">{{ previewError }}</p>
       <p v-if="previewMessage" role="status" class="note">{{ previewMessage }}</p>
       <p v-if="previewLoading" role="status" class="note">正在生成所选模型的 SQL 预览…</p>
+      <p v-else-if="previewSqlState === 'missing'" role="status" class="note">服务器没有为所选模型返回 SQL。</p>
+      <p v-else-if="previewSqlState === 'blank'" role="status" class="note">服务器为所选模型返回了空白 SQL。</p>
       <p v-else-if="previewModels.length && !previewSql && !previewError" role="status" class="note">
         尚未生成 SQL 预览。选择模型和方言后点击“预览 SQL（不执行）”。
       </p>
@@ -228,6 +230,7 @@
           </div>
           <p v-if="savedDependencySqlLoading" role="status" class="note">正在生成 {{ savedDependencyResult.table.name }} 的 SQL 预览…</p>
           <p v-else-if="savedDependencySqlUnavailable" role="status" class="note">服务器没有为此模型返回 SQL。</p>
+          <p v-else-if="savedDependencySqlBlank" role="status" class="note">服务器为此模型返回了空白 SQL。</p>
           <p v-else-if="!savedDependencySql && !savedDependencySqlError" role="status" class="note">尚未生成 SQL 预览。选择方言后点击“预览 SQL（不执行）”。</p>
           <p v-if="savedDependencySqlError" role="alert" class="error">{{ savedDependencySqlError }}</p>
           <p v-if="savedDependencySqlMessage" role="status" class="note">{{ savedDependencySqlMessage }}</p>
@@ -658,6 +661,7 @@ const previewSource = ref('current')
 const previewModel = ref('')
 const previewDialect = ref('sqlite')
 const previewSql = ref('')
+const previewSqlState = ref('')
 const previewLoading = ref(false)
 const previewError = ref('')
 const previewMessage = ref('')
@@ -689,6 +693,7 @@ const savedDependencySqlLoading = ref(false)
 const savedDependencySqlError = ref('')
 const savedDependencySqlMessage = ref('')
 const savedDependencySqlUnavailable = ref(false)
+const savedDependencySqlBlank = ref(false)
 const savedDependencyTestResult = ref(null)
 const savedDependencyTestResultsLoading = ref(false)
 const savedDependencyTestResultsError = ref('')
@@ -1058,6 +1063,7 @@ watch([savedDependencyVersionId, savedDependencyBlueprint, savedDependencyModel,
   savedDependencySqlError.value = ''
   savedDependencySqlMessage.value = ''
   savedDependencySqlUnavailable.value = false
+  savedDependencySqlBlank.value = false
 }, {flush: 'sync'})
 
 watch([savedDependencyVersionId, savedDependencyModel], () => {
@@ -1082,6 +1088,7 @@ watch([blueprintText, modelDependencyModel], () => {
 watch([blueprintText, previewSource, previewSavedBlueprint, previewModel, previewDialect], () => {
   previewRequest++
   previewSql.value = ''
+  previewSqlState.value = ''
   previewLoading.value = false
   previewError.value = ''
   previewMessage.value = ''
@@ -1541,6 +1548,7 @@ async function previewInput() {
   previewLoading.value = true
   previewError.value = ''
   previewMessage.value = ''
+  previewSqlState.value = ''
   try {
     const result = await studioRequest('preview', {
       blueprint,
@@ -1549,10 +1557,19 @@ async function previewInput() {
     })
     if (request !== previewRequest) return
     const sql = typeof result.sql === 'string' ? result.sql : result.sql?.[previewModel.value]
-    if (typeof sql !== 'string' || !sql.trim()) throw new Error('服务器没有返回所选模型的 SQL。')
+    if (typeof sql !== 'string') {
+      previewSqlState.value = 'missing'
+      return
+    }
+    if (!sql.trim()) {
+      previewSqlState.value = 'blank'
+      return
+    }
     previewSql.value = sql
   } catch (exception) {
-    if (request === previewRequest) previewError.value = exception.message || '生成 SQL 预览失败。'
+    if (request === previewRequest) {
+      previewError.value = `模型「${previewModel.value}」的 SQL 预览失败：${exception.message || '生成 SQL 预览失败。'}`
+    }
   } finally {
     if (request === previewRequest) previewLoading.value = false
   }
@@ -1673,18 +1690,25 @@ async function previewSavedModelSql() {
   savedDependencySqlError.value = ''
   savedDependencySqlMessage.value = ''
   savedDependencySqlUnavailable.value = false
+  savedDependencySqlBlank.value = false
   savedDependencySql.value = ''
   try {
     const result = await studioRequest('preview', {blueprint, model_name: modelName, dialect})
     if (request !== savedDependencySqlRequest) return
     const sql = typeof result.sql === 'string' ? result.sql : result.sql?.[modelName]
-    if (typeof sql !== 'string' || !sql.trim()) {
+    if (typeof sql !== 'string') {
       savedDependencySqlUnavailable.value = true
+      return
+    }
+    if (!sql.trim()) {
+      savedDependencySqlBlank.value = true
       return
     }
     savedDependencySql.value = sql
   } catch (exception) {
-    if (request === savedDependencySqlRequest) savedDependencySqlError.value = exception.message || '生成 SQL 预览失败。'
+    if (request === savedDependencySqlRequest) {
+      savedDependencySqlError.value = `模型「${modelName}」的 SQL 预览失败：${exception.message || '生成 SQL 预览失败。'}`
+    }
   } finally {
     if (request === savedDependencySqlRequest) savedDependencySqlLoading.value = false
   }
