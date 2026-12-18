@@ -109,6 +109,12 @@ try {
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), expectedSql)
     assert.equal(await sqlPreview.getByRole('status').filter({ hasText: 'SQL 已复制。' }).textContent(), 'SQL 已复制。')
 
+    const downloadPromise = page.waitForEvent('download')
+    await sqlPreview.getByTestId('saved-model-sql-download').click()
+    const download = await downloadPromise
+    assert.equal(download.suggestedFilename(), `${selectedModel}-v${savedVersionId}-sqlite.sql`)
+    assert.equal(await readFile(await download.path(), 'utf8'), expectedSql)
+
     assert.equal(apiRequests.filter(request => request === 'POST /api/demo/v2/preview').length, 1, apiRequests)
     assert.ok(apiRequests.includes(`GET /api/demo/v2/model-versions/${savedVersionId}`), apiRequests)
     assert.equal(
@@ -119,7 +125,7 @@ try {
     assert.deepEqual(pageErrors, [], `页面发生脚本错误：${pageErrors.join('；')}`)
     assert.deepEqual(consoleErrors, [], `页面发生 console.error：${consoleErrors.join('；')}`)
     assert.deepEqual(failedResponses, [], `看板请求发生 HTTP 5xx：${failedResponses.join('；')}`)
-    console.log(`已保存模型详情：版本 ${savedVersionId} · ${selectedModel}；SQL 展示与复制成功。`)
+    console.log(`已保存模型详情：版本 ${savedVersionId} · ${selectedModel}；SQL 展示、复制与下载成功。`)
     console.log(`实际 API 请求：${apiRequests.join('；')}`)
     console.log('已保存模型浏览器冒烟通过：仅调用 SQL preview；无编译、执行、查询、页面错误、console.error 或 HTTP 5xx。')
   } else {
