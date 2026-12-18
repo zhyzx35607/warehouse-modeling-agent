@@ -256,7 +256,8 @@ warehouse-model-export /tmp/daily-orders-model.json --format sql --out /tmp/dail
 1. 打开 `http://127.0.0.1:8000/studio`，导入或探查数据，检查蓝图；在“编辑蓝图 JSON”中调整表、字段或字段类型。
 2. 点击“编译并执行 SQLite”。成功后会自动保存第一个版本。再编辑蓝图（例如修改字段类型或增删字段），再次点击该按钮，成功后保存第二个版本。若已有两个版本，可直接从下一步比较。
 3. 在“模型版本差异”面板点击“刷新版本列表”（若列表尚未更新），在“变更前版本（左侧）”选择基准版本，在“变更后版本（右侧）”选择目标版本。版本选项包含 ID、创建时间、表数和字段数，便于确认所选版本。
-4. 点击“比较模型版本”，查看新增、删除、修改的表、字段和关系，以及两版 SQL 文本差异；若两版内容相同，差异摘要为零，SQL 区域显示无变化。需要留存结果时，点击“下载 JSON 差异报告”。
+4. 点击“比较模型版本”，查看新增、删除、修改的表、字段和关系。若两版内容相同，差异摘要为零。需要留存结果时，点击“下载 JSON 差异报告”。
+5. 在“SQL 模型”中选择模型，点击“比较 SQL”，查看两版 SQL 的逐行差异。内容相同时，SQL 区域显示无变化。
 
 版本比较只读取两份已保存的模型快照，并从快照内容生成用于对照的 SQL 文本；它不执行 SQL、不重新调用模型，也不修改版本或数据。创建版本的“编译并执行 SQLite”操作会在保存快照前编译并在本地 SQLite 中落表；若只需查看已有版本，比较时无需再次编译或调用模型。
 
@@ -278,11 +279,11 @@ python scripts/smoke_schema_change_preview.py
 
 浏览器冒烟脚本内置两行合成 `records` CSV（`id,amount,category`）。第一版编译 `ods_records`、`dim_records`，并声明一条无名 `id` 关联；第二版删除 `dim_records` 及关联，把 `ods_records.category` 改名为 `segment`、把 `amount` 从 `integer` 改为 `text`，并新增含三个字段的 `dim_records_audit`。差异不会推断重命名，而会呈现旧 `category` 删除、新 `segment` 新增；第三版只调整第二版的表和字段排序。
 
-正向比较应为新增 5、删除 6、修改 1，共 12 项；反向为新增 6、删除 5、修改 1，共 12 项；第二版与第三版应为零差异。统计包含新增/删除表内的字段。冒烟还验证选择器显示左右版本 ID、时间与表/字段数，同版本保护、仅有一个版本时的提示、SQL 逐行反向对应，以及旧版 SQL 预览/复制/下载。前置零售示例与 Mermaid 导出验收、WorkBuddy 实机回放和两个待审提交的逐项审计见[验收记录](docs/model-version-compare-acceptance.md)。
+正向比较应为新增 5、删除 6、修改 1，共 12 项；反向为新增 6、删除 5、修改 1，共 12 项；第二版与第三版应为零差异。统计包含新增/删除表内的字段。冒烟还验证选择器显示左右版本 ID、时间与表/字段数，同版本保护、仅有一个版本时的提示、SQL 逐行反向对应，以及旧版 SQL 预览/复制/下载。2026 年 12 月 15 日的零售示例与 Mermaid 导出历史验收见[验收记录](docs/model-version-compare-acceptance.md)。
 
 ### 复制即跑
 
-先在可用的 Python 虚拟环境中安装项目开发依赖并构建看板；确保 Playwright 默认浏览器缓存中已有与当前 Playwright 版本匹配的 Chromium。以下命令复用预装浏览器，不下载或安装 Chromium。若浏览器缓存在自定义位置，运行前将 `PLAYWRIGHT_BROWSERS_PATH` 设置为已有的 Playwright 浏览器缓存目录。脚本会创建临时数据目录和真实本地 HTTP 服务，经 profile 和三次 compile 后，用真实 Chromium操作空态、版本不足提示、单版本 SQL 预览/复制/下载、正反向版本比较、字段新增/删除/类型变化及改名呈现、SQL 逐行差异、相同内容零差异、定位与 JSON 下载，并保留关键截图，最后清理临时服务。
+先在可用的 Python 虚拟环境中安装项目开发依赖并构建看板；确保 Playwright 默认浏览器缓存中已有与当前 Playwright 版本匹配的 Chromium。以下命令复用预装浏览器，不下载或安装 Chromium。若浏览器缓存在自定义位置，运行前将 `PLAYWRIGHT_BROWSERS_PATH` 设置为已有的 Playwright 浏览器缓存目录。脚本会创建临时数据目录和真实本地 HTTP 服务，经 profile 和三次 compile 后，用真实 Chromium 操作空态、版本不足提示、单版本 SQL 预览/复制/下载、正反向版本比较、字段新增/删除/类型变化及改名呈现、SQL 逐行差异、相同内容零差异、定位与 JSON 下载，并保留关键截图，最后清理临时服务。
 
 ```bash
 python -m pip install -e '.[dev]'
@@ -290,18 +291,22 @@ cd dashboard
 npm ci --ignore-scripts --include=optional
 npm run build
 cd ..
-python scripts/smoke_model_version_compare.py --screenshots-dir docs/screenshots/model-version-compare
+python scripts/smoke_model_version_compare.py --screenshots-dir "${TMPDIR:-/tmp}/model-version-compare-screenshots"
 ```
 
 预期末尾输出如下：
 
 ```text
-浏览器实跑通过：差异项定位、删除项完整旧版定义、JSON 下载、正反向比较和仅调整排序的零差异比较均符合预期。
+浏览器实跑通过：空版本、单版本提示、单版本 SQL 预览复制下载、字段新增/删除/类型变化、改名按删除新增、正反向 SQL 逐行比较、相同内容和定位截图均符合预期。
 ```
 
-验证逐项对照真实 API 响应中的完整前后定义，覆盖表/独立删除字段/无名关系的鼠标及键盘定位、移动视口、反向值、切换版本清理、同版本保护和真实 JSON 下载；页面错误、`console.error` 及 HTTP 5xx 必须均为零。截图包括正向、删除关系定位、反向及排序零差异。不传 `--screenshots-dir` 时使用临时截图目录，并在输出中打印路径。不改动仓库中的示例 CSV。
+验证逐项对照真实 API 响应中的完整前后定义，覆盖表/独立删除字段/无名关系的鼠标及键盘定位、移动视口、反向值、切换版本清理、同版本保护和真实 JSON 下载；页面错误、`console.error` 及 HTTP 5xx 必须均为零。截图包括正向、删除关系定位、反向、排序零差异及同版本不可比较提示。不传 `--screenshots-dir` 时使用临时截图目录，并在输出中打印路径。不改动仓库中的示例 CSV。
 
-排查本地或 CI 失败时，可先确认使用已安装 `.[dev]` 的 Python 环境，并按需重装看板依赖或 Chromium。若 Linux 上 Chromium 已安装但启动报共享库缺失，可单独安装系统依赖。失败运行可指定临时截图目录，浏览器阶段会尝试保存 `model-version-compare-failure.png` 并输出路径；CI 的 dashboard job 会在结束后上传 `model-version-compare-screenshots` 产物，失败时也可从 Actions 运行中下载。
+排查本地或 CI 失败时，先确认使用已安装 `.[dev]` 的 Python 环境，并检查看板依赖及 Chromium 缓存。指定截图目录后，各阶段会保留 `browser-<phase>.stdout.log`、`browser-<phase>.stderr.log`，服务日志为 `studio-server.stdout.log` 和 `studio-server.stderr.log`。浏览器操作失败时会尝试保存 `model-version-compare-<phase>-failure.png`，其中 `<phase>` 为 `empty`、`insufficient`、`single` 或 `compare`。CI 的 dashboard job 会在结束后上传 `model-version-compare-screenshots` 产物，失败时也可从 Actions 运行中下载。
+
+历史 Verify 运行 `50213870093` 的 dashboard 作业 `154864709145` 在步骤 `Run python scripts/smoke_model_version_compare.py --screenshots-dir "${TMPDIR}/model-version-compare-screenshots"` 失败，GitHub 步骤注解为 `Process completed with exit code 1.`。失败根因是当时 Python 入口把版本 ID 直接作为 Node 浏览器脚本第三个参数，而该参数要求 `empty`、`insufficient`、`single` 或 `compare` 阶段名，浏览器启动前因此触发参数断言。修复差异位于 `scripts/smoke_model_version_compare.py`：改为经 `run_browser_phase` 显式传入阶段名和阶段参数，并在 `scripts/smoke_model_version_compare_browser.mjs` 导航前注册版本列表响应监听；差异见 [根因修复提交](https://github.com/zhyzx35607/warehouse-modeling-agent/compare/f608b3817c101040b7286d46bb6ae40d5e737ae5...8b6d059)。
+
+原始 Actions job 日志应从 [失败运行](https://github.com/zhyzx35607/warehouse-modeling-agent/actions/runs/50213870093) 下载；本地匿名 API 下载因 GitHub API 返回 `403 rate limit exceeded`，且 `gh auth status` 无可用登录凭据，未能取得原始日志压缩包。失败运行页面目前可核验步骤名和退出码，但它不是原始 stdout/stderr，不能替代原始日志。复验时完整运行以下命令，确认四个阶段均通过、生成十张截图（包含同版本提示），且页面错误、`console.error` 与 HTTP 5xx 均为零。[失败运行](https://github.com/zhyzx35607/warehouse-modeling-agent/actions/runs/50213870093) · [根因修复差异](https://github.com/zhyzx35607/warehouse-modeling-agent/compare/f608b3817c101040b7286d46bb6ae40d5e737ae5...8b6d059)
 
 ```bash
 npm --prefix dashboard ci --ignore-scripts --include=optional
