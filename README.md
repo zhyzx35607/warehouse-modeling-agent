@@ -1,6 +1,6 @@
 # 数仓建模 Agent
 
-从源数据探查、分层建模到质量诊断的个人数仓 Agent 工作台。Live 路径保留 LangGraph、结构化 SQL 编译器、人工确认和数据库/调度适配器，并可从模型 SQL 查看输出字段的上游来源；**本地数据实验室可直接导入 CSV，实际落表、对账、比较运行并导出产物，无需模型或外部数据库。**每次成功编译还会保存模型版本快照，可比较表、字段和关系的结构变化，并下载 JSON 差异报告。
+从源数据探查、分层建模到质量诊断的个人数仓 Agent 工作台。Live 路径保留 LangGraph、结构化 SQL 编译器、人工确认和数据库/调度适配器，并可从模型 SQL 查看输出字段的上游来源；**本地数据实验室可直接导入 CSV，实际落表、对账、比较运行并导出产物，无需模型或外部数据库。**每次成功编译还会保存模型版本快照，可比较表、字段、关系的结构变化和 SQL 文本差异，并下载 JSON 差异报告。
 
 [![Verify](https://github.com/zhyzx35607/warehouse-modeling-agent/actions/workflows/verify.yml/badge.svg)](https://github.com/zhyzx35607/warehouse-modeling-agent/actions/workflows/verify.yml)
 
@@ -13,7 +13,7 @@
 - **Studio 模型查询结果预览**：选择已保存的编译版本和模型，查看查询字段、样例行及结果行数。
 - **Studio 模型依赖图**展示当前蓝图和已保存版本中的上下游关系，点击模型节点可继续追踪。
 - **受约束的分层建模**：从 ODS、DIM、DWD、DWS 到 ADS 生成可审阅的模型蓝图、SQL 和字段来源，保留人工确认入口。
-- **模型版本比较**：每次编译保存版本 ID、创建时间、表数和字段数，可比较表、字段、关系的新增、删除和修改。
+- **模型版本比较**：每次编译保存版本 ID、创建时间、表数和字段数，可比较表、字段、关系的新增、删除和修改，以及两个已保存版本的 SQL 文本差异。
 - **可复核的接口产物**：通过版本列表、版本详情和差异接口查看同一份快照，直接下载 JSON 报告供审阅或后续校验。
 - **离线可重复验证**：示例 CSV、临时 SQLite 数据目录和 HTTP 冒烟脚本均在本机运行，不要求模型服务或外部数据库。
 
@@ -251,7 +251,14 @@ warehouse-model-export /tmp/daily-orders-model.json --format sql --out /tmp/dail
 
 ## 模型版本差异
 
-建模工作台（`/studio`，导航名称为“建模工作台”）在每次成功编译模型后会保存一份模型版本，并在编译结果中返回 `model_version` 元数据。导入或探查数据后编译两次不同的模型，打开“模型版本差异”面板，刷新版本列表或直接使用刚编译的版本，在“变更前版本（左侧）”和“变更后版本（右侧）”中选择两个版本并点击“比较模型版本”，即可查看差异摘要以及模型表差异、字段差异和关系差异。版本列表还会显示创建时间、表数量和字段数量。比较成功后点击“下载 JSON 差异报告”即可下载报告。
+建模工作台（`/studio`，导航名称为“建模工作台”）会在每次成功编译后保存模型版本。可按以下步骤创建两版并比较：
+
+1. 打开 `http://127.0.0.1:8000/studio`，导入或探查数据，检查蓝图；在“编辑蓝图 JSON”中调整表、字段或字段类型。
+2. 点击“编译并执行 SQLite”。成功后会自动保存第一个版本。再编辑蓝图（例如修改字段类型或增删字段），再次点击该按钮，成功后保存第二个版本。若已有两个版本，可直接从下一步比较。
+3. 在“模型版本差异”面板点击“刷新版本列表”（若列表尚未更新），在“变更前版本（左侧）”选择基准版本，在“变更后版本（右侧）”选择目标版本。版本选项包含 ID、创建时间、表数和字段数，便于确认所选版本。
+4. 点击“比较模型版本”，查看新增、删除、修改的表、字段和关系，以及两版 SQL 文本差异；若两版内容相同，差异摘要为零，SQL 区域显示无变化。需要留存结果时，点击“下载 JSON 差异报告”。
+
+版本比较只读取两份已保存的模型快照，并从快照内容生成用于对照的 SQL 文本；它不执行 SQL、不重新调用模型，也不修改版本或数据。创建版本的“编译并执行 SQLite”操作会在保存快照前编译并在本地 SQLite 中落表；若只需查看已有版本，比较时无需再次编译或调用模型。
 
 ### Studio 结构变更与下游影响预览
 
@@ -269,19 +276,18 @@ python scripts/smoke_schema_change_preview.py
 
 ### 本次比较使用的示例模型
 
-浏览器冒烟脚本内置两行合成 `records` CSV（`id,amount,category`）。第一版编译 `ods_records`、`dim_records`，并声明一条无名 `id` 关联；第二版删除 `dim_records`、`ods_records.category` 及关联，把 `ods_records.amount` 从 `integer` 改为 `text`，新增含两个字段的 `dim_records_audit`；第三版只调整第二版的表和字段排序。
+浏览器冒烟脚本内置两行合成 `records` CSV（`id,amount,category`）。第一版编译 `ods_records`、`dim_records`，并声明一条无名 `id` 关联；第二版删除 `dim_records` 及关联，把 `ods_records.category` 改名为 `segment`、把 `amount` 从 `integer` 改为 `text`，并新增含三个字段的 `dim_records_audit`。差异不会推断重命名，而会呈现旧 `category` 删除、新 `segment` 新增；第三版只调整第二版的表和字段排序。
 
-正向比较应为新增 3、删除 6、修改 1，共 10 项；反向为新增 6、删除 3、修改 1；第二版与第三版应为零差异。统计包含新增/删除表内的字段。前置零售示例与 Mermaid 导出验收、WorkBuddy 实机回放的独立状态见 [验收记录](docs/model-version-compare-acceptance.md)。
+正向比较应为新增 5、删除 6、修改 1，共 12 项；反向为新增 6、删除 5、修改 1，共 12 项；第二版与第三版应为零差异。统计包含新增/删除表内的字段。冒烟还验证选择器显示左右版本 ID、时间与表/字段数，同版本保护、仅有一个版本时的提示、SQL 逐行反向对应，以及旧版 SQL 预览/复制/下载。前置零售示例与 Mermaid 导出验收、WorkBuddy 实机回放和两个待审提交的逐项审计见[验收记录](docs/model-version-compare-acceptance.md)。
 
 ### 复制即跑
 
-先在可用的 Python 虚拟环境中安装项目开发依赖，构建看板并安装 Chromium，再从仓库根目录运行本任务入口。脚本会创建临时数据目录和真实本地 HTTP 服务，经 profile 和三次 compile 后，用真实 Chromium 操作比较面板、定位差异、下载 JSON，并保留四张截图，最后清理临时服务。
+先在可用的 Python 虚拟环境中安装项目开发依赖并构建看板；确保 Playwright 默认浏览器缓存中已有与当前 Playwright 版本匹配的 Chromium。以下命令复用预装浏览器，不下载或安装 Chromium。若浏览器缓存在自定义位置，运行前将 `PLAYWRIGHT_BROWSERS_PATH` 设置为已有的 Playwright 浏览器缓存目录。脚本会创建临时数据目录和真实本地 HTTP 服务，经 profile 和三次 compile 后，用真实 Chromium操作空态、版本不足提示、单版本 SQL 预览/复制/下载、正反向版本比较、字段新增/删除/类型变化及改名呈现、SQL 逐行差异、相同内容零差异、定位与 JSON 下载，并保留关键截图，最后清理临时服务。
 
 ```bash
 python -m pip install -e '.[dev]'
 cd dashboard
 npm ci --ignore-scripts --include=optional
-npx playwright install --with-deps chromium
 npm run build
 cd ..
 python scripts/smoke_model_version_compare.py --screenshots-dir docs/screenshots/model-version-compare

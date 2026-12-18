@@ -397,7 +397,7 @@
 
     <section class="panel" aria-labelledby="model-diff-title">
       <h2 id="model-diff-title">模型版本差异</h2>
-      <p>选择两个已编译的模型版本，查看模型表、字段和关系的新增、删除与修改。</p>
+      <p>选择两个已保存的模型版本，查看结构和 SQL 的差异。字段重命名不会自动推断，会显示为旧字段删除和新字段新增。</p>
       <div class="controls model-diff-controls">
         <label>变更前版本（左侧）
           <select v-model="modelDiffLeftId" :disabled="modelVersionsLoading || !modelVersions.length">
@@ -417,11 +417,51 @@
         <a v-if="modelDiffDownloadHref" :href="modelDiffDownloadHref" download>下载 JSON 差异报告 ↗</a>
         <button type="button" class="subtle" :disabled="modelVersionsLoading" @click="loadModelVersions">刷新版本列表</button>
       </div>
+      <p class="note model-diff-direction">比较方向：变更前 {{ modelDiffVersionLabel(modelDiffLeftId) }} → 变更后 {{ modelDiffVersionLabel(modelDiffRightId) }}</p>
       <p v-if="modelVersionsLoading" class="note" role="status">正在加载模型版本…</p>
       <p v-else-if="!modelVersions.length && !modelVersionsError" class="note">暂无模型版本。编译模型后会自动记录一个版本。</p>
+      <p v-else-if="modelVersions.length < 2 && !modelVersionsError" class="note" role="status">目前只有一个已保存版本，请先保存另一版本再比较。</p>
       <p v-if="modelVersionsError" class="error" role="alert">{{ modelVersionsError }}</p>
       <p v-if="modelDiffSameVersion" class="error" role="alert">左右版本必须不同。</p>
       <p v-if="modelDiffError" class="error" role="alert">{{ modelDiffError }}</p>
+      <div class="controls model-sql-diff-controls">
+        <label>SQL 模型
+          <select v-model="modelDiffModelName" :disabled="modelDiffBlueprintLoading || !modelDiffModels.length">
+            <option value="">请选择模型</option>
+            <option v-for="name in modelDiffModels" :key="'sql-diff-' + name" :value="name">{{ name }}</option>
+          </select>
+        </label>
+        <label>SQL 方言
+          <select v-model="modelDiffDialect">
+            <option v-for="(label, key) in DIALECTS" :key="'diff-' + key" :value="key">{{ label }}</option>
+          </select>
+        </label>
+        <button type="button" :disabled="modelDiffSqlLoading || modelDiffBlueprintLoading || !modelDiffSqlCanRun" @click="loadModelSqlDiff">
+          {{ modelDiffSqlLoading ? '正在生成 SQL 差异…' : '比较 SQL' }}
+        </button>
+      </div>
+      <p v-if="modelDiffBlueprintLoading" class="note" role="status">正在读取所选版本的只读蓝图快照…</p>
+      <p v-else-if="canCompareModels && modelDiffBlueprintError" class="error" role="alert">{{ modelDiffBlueprintError }}</p>
+      <p v-else-if="canCompareModels && !modelDiffModels.length" class="note" role="status">所选版本没有可比较的模型。</p>
+      <p v-if="modelDiffSqlError" class="error" role="alert">{{ modelDiffSqlError }}</p>
+      <p v-if="modelDiffSqlLoading" class="note" role="status">正在从两个保存的蓝图快照编译 SQL 预览；不会执行 SQL。</p>
+      <section v-if="modelDiffSqlResult" class="model-sql-diff" aria-labelledby="model-sql-diff-title" aria-live="polite">
+        <h3 id="model-sql-diff-title">{{ modelDiffModelName }} · {{ DIALECTS[modelDiffDialect] }} SQL 差异</h3>
+        <p v-if="modelDiffSqlResult.before.status === 'missing-model'" class="note">变更前版本不包含模型「{{ modelDiffModelName }}」。</p>
+        <p v-else-if="modelDiffSqlResult.before.status === 'missing-sql'" class="note">变更前版本没有返回 SQL。</p>
+        <p v-else-if="modelDiffSqlResult.before.status === 'blank'" class="note">变更前版本返回了空白 SQL。</p>
+        <p v-else-if="modelDiffSqlResult.before.status === 'error'" class="error" role="alert">变更前版本 SQL 预览失败：{{ modelDiffSqlResult.before.error }}</p>
+        <p v-if="modelDiffSqlResult.after.status === 'missing-model'" class="note">变更后版本不包含模型「{{ modelDiffModelName }}」。</p>
+        <p v-else-if="modelDiffSqlResult.after.status === 'missing-sql'" class="note">变更后版本没有返回 SQL。</p>
+        <p v-else-if="modelDiffSqlResult.after.status === 'blank'" class="note">变更后版本返回了空白 SQL。</p>
+        <p v-else-if="modelDiffSqlResult.after.status === 'error'" class="error" role="alert">变更后版本 SQL 预览失败：{{ modelDiffSqlResult.after.error }}</p>
+        <p v-if="modelDiffSqlEqual" class="note">无 SQL 差异。</p>
+        <p v-if="modelDiffCompletelyUnchanged" class="note" role="status">两个版本无变化。</p>
+        <div v-else-if="modelDiffSqlLines.length" class="sql-line-diff" aria-label="SQL 按行差异">
+          <pre><code><span v-for="(line, index) in modelDiffSqlLines" :key="index" :class="'sql-diff-line-' + line.type">{{ line.type === 'added' ? '+ ' : line.type === 'removed' ? '- ' : '  ' }}{{ line.text }}
+</span></code></pre>
+        </div>
+      </section>
       <template v-if="modelDiffResult">
         <p v-if="modelDiffImpactItems.length" class="note">可为新增、删除字段和字段类型变更预览下游影响；新增字段按变更后版本分析，删除和类型变更按变更前版本分析。</p>
         <div class="diff-summary" aria-label="差异摘要">
@@ -731,6 +771,15 @@ const modelDiffRightId = ref('')
 const modelDiffResult = ref(null)
 const modelDiffLoading = ref(false)
 const modelDiffError = ref('')
+const modelDiffLeftBlueprint = ref(null)
+const modelDiffRightBlueprint = ref(null)
+const modelDiffBlueprintLoading = ref(false)
+const modelDiffBlueprintError = ref('')
+const modelDiffModelName = ref('')
+const modelDiffDialect = ref('sqlite')
+const modelDiffSqlResult = ref(null)
+const modelDiffSqlLoading = ref(false)
+const modelDiffSqlError = ref('')
 const modelDiffImpactStates = ref({})
 let importVersion = 0
 let exampleVersion = 0
@@ -738,6 +787,8 @@ let lineageNavigationRequest = 0
 let handoffVersion = 0
 let modelVersionsRequest = 0
 let modelDiffRequest = 0
+let modelDiffBlueprintRequest = 0
+let modelDiffSqlRequest = 0
 let modelDiffImpactGeneration = 0
 const modelDiffImpactRequests = new Map()
 let columnImpactBlueprintRequest = 0
@@ -899,9 +950,78 @@ const modelDiffSameVersion = computed(() => hasModelVersion(modelDiffLeftId.valu
   && String(modelDiffLeftId.value) === String(modelDiffRightId.value))
 const canCompareModels = computed(() => hasModelVersion(modelDiffLeftId.value)
   && hasModelVersion(modelDiffRightId.value) && !modelDiffSameVersion.value)
+const modelDiffModels = computed(() => [...new Set([
+  ...(modelDiffLeftBlueprint.value?.tables || []).map(table => table?.name),
+  ...(modelDiffRightBlueprint.value?.tables || []).map(table => table?.name),
+].filter(name => typeof name === 'string' && name))].sort((left, right) => left.localeCompare(right)))
+const modelDiffSqlCanRun = computed(() => canCompareModels.value
+  && !modelDiffBlueprintLoading.value && !modelDiffBlueprintError.value
+  && modelDiffModels.value.includes(modelDiffModelName.value))
+const modelDiffSqlEqual = computed(() => modelDiffSqlResult.value?.before.status === 'ok'
+  && modelDiffSqlResult.value?.after.status === 'ok'
+  && modelDiffSqlResult.value.before.sql === modelDiffSqlResult.value.after.sql)
+const modelDiffSqlLines = computed(() => {
+  if (!modelDiffSqlResult.value || modelDiffSqlEqual.value
+    || modelDiffSqlResult.value.before.status !== 'ok' || modelDiffSqlResult.value.after.status !== 'ok') return []
+  return diffSqlLines(modelDiffSqlResult.value.before.sql, modelDiffSqlResult.value.after.sql)
+})
+const modelDiffCompletelyUnchanged = computed(() => modelDiffSqlEqual.value
+  && Number(modelDiffSummary.value.total) === 0)
 const modelDiffDownloadHref = computed(() => modelDiffResult.value && canCompareModels.value
   ? `/api/demo/v2/model-diff/${encodeURIComponent(modelDiffLeftId.value)}/${encodeURIComponent(modelDiffRightId.value)}.json`
   : '')
+
+watch(modelDiffModels, models => {
+  if (!models.length) return
+  if (!models.includes(modelDiffModelName.value)) modelDiffModelName.value = models[0] || ''
+}, {flush: 'sync'})
+
+watch([modelDiffLeftId, modelDiffRightId], async () => {
+  const request = ++modelDiffBlueprintRequest
+  modelDiffLeftBlueprint.value = null
+  modelDiffRightBlueprint.value = null
+  modelDiffBlueprintError.value = ''
+  modelDiffBlueprintLoading.value = false
+  if (!canCompareModels.value) return
+  if (!modelVersions.value.some(version => String(version.id) === String(modelDiffLeftId.value))
+    || !modelVersions.value.some(version => String(version.id) === String(modelDiffRightId.value))) {
+    modelDiffBlueprintError.value = '所选模型版本已不存在，请刷新版本列表后重新选择。'
+    return
+  }
+
+  modelDiffBlueprintLoading.value = true
+  const loadBlueprint = async versionId => {
+    const detail = await responseValue(
+      await fetch(`/api/demo/v2/model-versions/${encodeURIComponent(versionId)}`),
+      '读取模型版本失败',
+    )
+    const storedBlueprint = detail.blueprint || detail.version?.blueprint
+    if (!storedBlueprint) throw new Error('模型版本没有可用的蓝图。')
+    return parseBlueprint(JSON.stringify(storedBlueprint))
+  }
+  try {
+    const [leftBlueprint, rightBlueprint] = await Promise.all([
+      loadBlueprint(modelDiffLeftId.value),
+      loadBlueprint(modelDiffRightId.value),
+    ])
+    if (request !== modelDiffBlueprintRequest) return
+    modelDiffLeftBlueprint.value = leftBlueprint
+    modelDiffRightBlueprint.value = rightBlueprint
+  } catch (exception) {
+    if (request === modelDiffBlueprintRequest) {
+      modelDiffBlueprintError.value = exception.message || '读取模型版本失败。'
+    }
+  } finally {
+    if (request === modelDiffBlueprintRequest) modelDiffBlueprintLoading.value = false
+  }
+}, {flush: 'sync'})
+
+watch([modelDiffModelName, modelDiffDialect], () => {
+  modelDiffSqlRequest++
+  modelDiffSqlResult.value = null
+  modelDiffSqlError.value = ''
+  modelDiffSqlLoading.value = false
+}, {flush: 'sync'})
 
 watch(previewModels, models => {
   if (!models.includes(previewModel.value)) previewModel.value = models[0] || ''
@@ -1123,6 +1243,56 @@ function versionLabel(version) {
   const tables = Number.isFinite(version.table_count) ? version.table_count : 0
   const fields = Number.isFinite(version.field_count) ? version.field_count : 0
   return `版本 ${version.id} · ${created} · ${tables} 表 / ${fields} 字段`
+}
+
+function modelDiffVersionLabel(versionId) {
+  const version = modelVersions.value.find(item => String(item.id) === String(versionId))
+  return version ? versionLabel(version) : '未选择版本'
+}
+
+function diffSqlLines(beforeSql, afterSql) {
+  const before = beforeSql.split(/\r?\n/)
+  const after = afterSql.split(/\r?\n/)
+  let prefixLength = 0
+  while (prefixLength < before.length && prefixLength < after.length
+    && before[prefixLength] === after[prefixLength]) prefixLength++
+  let suffixLength = 0
+  while (suffixLength < before.length - prefixLength && suffixLength < after.length - prefixLength
+    && before[before.length - suffixLength - 1] === after[after.length - suffixLength - 1]) suffixLength++
+
+  const beforeMiddle = before.slice(prefixLength, before.length - suffixLength)
+  const afterMiddle = after.slice(prefixLength, after.length - suffixLength)
+  const lines = before.slice(0, prefixLength).map(text => ({type: 'context', text}))
+  if (beforeMiddle.length * afterMiddle.length <= 1000000) {
+    const lcs = Array.from({length: beforeMiddle.length + 1}, () => new Uint32Array(afterMiddle.length + 1))
+    for (let beforeIndex = beforeMiddle.length - 1; beforeIndex >= 0; beforeIndex--) {
+      for (let afterIndex = afterMiddle.length - 1; afterIndex >= 0; afterIndex--) {
+        lcs[beforeIndex][afterIndex] = beforeMiddle[beforeIndex] === afterMiddle[afterIndex]
+          ? lcs[beforeIndex + 1][afterIndex + 1] + 1
+          : Math.max(lcs[beforeIndex + 1][afterIndex], lcs[beforeIndex][afterIndex + 1])
+      }
+    }
+    let beforeIndex = 0
+    let afterIndex = 0
+    while (beforeIndex < beforeMiddle.length && afterIndex < afterMiddle.length) {
+      if (beforeMiddle[beforeIndex] === afterMiddle[afterIndex]) {
+        lines.push({type: 'context', text: beforeMiddle[beforeIndex]})
+        beforeIndex++
+        afterIndex++
+      } else if (lcs[beforeIndex + 1][afterIndex] >= lcs[beforeIndex][afterIndex + 1]) {
+        lines.push({type: 'removed', text: beforeMiddle[beforeIndex++]})
+      } else {
+        lines.push({type: 'added', text: afterMiddle[afterIndex++]})
+      }
+    }
+    while (beforeIndex < beforeMiddle.length) lines.push({type: 'removed', text: beforeMiddle[beforeIndex++]})
+    while (afterIndex < afterMiddle.length) lines.push({type: 'added', text: afterMiddle[afterIndex++]})
+  } else {
+    lines.push(...beforeMiddle.map(text => ({type: 'removed', text})))
+    lines.push(...afterMiddle.map(text => ({type: 'added', text})))
+  }
+  if (suffixLength) lines.push(...before.slice(before.length - suffixLength).map(text => ({type: 'context', text})))
+  return lines
 }
 
 function downloadSavedModelDictionary() {
@@ -1401,6 +1571,80 @@ async function loadModelDiff() {
   }
 }
 
+function stableModelDiffJson(value) {
+  if (Array.isArray(value)) return `[${value.map(stableModelDiffJson).join(',')}]`
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${stableModelDiffJson(value[key])}`).join(',')}}`
+  }
+  const serialized = JSON.stringify(value)
+  return serialized === undefined ? 'undefined' : serialized
+}
+
+function normalizeModelDiffBlueprint(blueprint) {
+  const normalized = JSON.parse(JSON.stringify(blueprint))
+  if (Array.isArray(normalized.tables)) {
+    normalized.tables = normalized.tables.map(table => {
+      if (!table || typeof table !== 'object') return table
+      const normalizedTable = {...table}
+      if (Array.isArray(normalizedTable.columns)) {
+        normalizedTable.columns = normalizedTable.columns.slice().sort((left, right) => {
+          const leftName = typeof left === 'string' ? left : left?.name || ''
+          const rightName = typeof right === 'string' ? right : right?.name || ''
+          return leftName < rightName ? -1 : leftName > rightName ? 1 : stableModelDiffJson(left).localeCompare(stableModelDiffJson(right))
+        })
+      }
+      return normalizedTable
+    }).sort((left, right) => {
+      const leftName = left?.name || ''
+      const rightName = right?.name || ''
+      return leftName < rightName ? -1 : leftName > rightName ? 1 : stableModelDiffJson(left).localeCompare(stableModelDiffJson(right))
+    })
+  }
+  if (Array.isArray(normalized.relationships)) {
+    normalized.relationships = normalized.relationships.slice().sort((left, right) =>
+      stableModelDiffJson(left).localeCompare(stableModelDiffJson(right)))
+  }
+  return normalized
+}
+
+async function previewVersionModelSql(blueprint, modelName, dialect) {
+  if (!blueprint.tables.some(table => table?.name === modelName)) return {status: 'missing-model'}
+  try {
+    const result = await studioRequest('preview', {
+      blueprint: normalizeModelDiffBlueprint(blueprint), model_name: modelName, dialect,
+    })
+    const sql = typeof result.sql === 'string' ? result.sql : result.sql?.[modelName]
+    if (typeof sql !== 'string') return {status: 'missing-sql'}
+    if (!sql.trim()) return {status: 'blank'}
+    return {status: 'ok', sql}
+  } catch (exception) {
+    return {status: 'error', error: exception.message || '生成 SQL 预览失败。'}
+  }
+}
+
+async function loadModelSqlDiff() {
+  if (!modelDiffSqlCanRun.value || modelDiffSqlLoading.value) return
+  const request = ++modelDiffSqlRequest
+  const leftBlueprint = modelDiffLeftBlueprint.value
+  const rightBlueprint = modelDiffRightBlueprint.value
+  const modelName = modelDiffModelName.value
+  const dialectValue = modelDiffDialect.value
+  modelDiffSqlLoading.value = true
+  modelDiffSqlResult.value = null
+  modelDiffSqlError.value = ''
+  try {
+    const [before, after] = await Promise.all([
+      previewVersionModelSql(leftBlueprint, modelName, dialectValue),
+      previewVersionModelSql(rightBlueprint, modelName, dialectValue),
+    ])
+    if (request === modelDiffSqlRequest) modelDiffSqlResult.value = {before, after}
+  } catch (exception) {
+    if (request === modelDiffSqlRequest) modelDiffSqlError.value = exception.message || '比较 SQL 失败。'
+  } finally {
+    if (request === modelDiffSqlRequest) modelDiffSqlLoading.value = false
+  }
+}
+
 function resetImport() {
   importVersion++
   exampleVersion++
@@ -1506,6 +1750,10 @@ watch([modelDiffLeftId, modelDiffRightId], () => {
   modelDiffLoading.value = false
   modelDiffResult.value = null
   modelDiffError.value = ''
+  modelDiffSqlRequest++
+  modelDiffSqlLoading.value = false
+  modelDiffSqlResult.value = null
+  modelDiffSqlError.value = ''
   clearModelDiffImpactPreviews()
 }, {flush: 'sync'})
 
@@ -2043,6 +2291,15 @@ pre { margin: 0; overflow: auto; max-height: 540px; padding: 14px; border: 1px s
 fieldset { padding: 12px; border: 1px solid #8596a0; border-radius: 8px; display: grid; gap: 10px; min-width: 0; }
 .model-diff-controls { align-items: end; }
 .model-diff-controls select { min-width: min(360px, 100%); }
+.model-diff-direction { margin-top: 10px; }
+.model-sql-diff { padding: 14px; margin: 16px 0; border: 1px solid #8596a0; border-radius: 8px; }
+.model-sql-diff h3 { margin-top: 0; }
+.model-sql-diff .note, .model-sql-diff .error { margin: 8px 0; }
+.sql-line-diff pre { max-height: 480px; }
+.sql-line-diff code { display: block; white-space: pre; }
+.sql-diff-line-added, .sql-diff-line-removed, .sql-diff-line-context { display: block; }
+.sql-diff-line-added { color: #176b3a; background: #e6f5eb; }
+.sql-diff-line-removed { color: #a32929; background: #fbeaea; }
 .diff-summary { display: grid; grid-template-columns: repeat(4, minmax(90px, 1fr)); gap: 10px; margin: 20px 0; }
 .diff-summary div { display: grid; gap: 3px; padding: 12px; border: 1px solid #8596a0; border-radius: 8px; background: var(--color-bg-elevated, #f7fafb); }
 .diff-summary strong { font-size: 22px; }

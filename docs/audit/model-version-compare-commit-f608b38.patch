@@ -1,0 +1,930 @@
+commit f608b3817c101040b7286d46bb6ae40d5e737ae5
+Author:     zhyzx35607 <zhyzx35607@users.noreply.github.com>
+AuthorDate: Fri Dec 18 03:00:36 2026 +0000
+Commit:     zhyzx35607 <zhyzx35607@users.noreply.github.com>
+CommitDate: Fri Dec 18 03:00:36 2026 +0000
+
+    feat(continuous_business_upgrades): 在建模工作台对比两个已保存模型版本
+
+diff --git a/README.md b/README.md
+index a84221d..c44d6e9 100644
+--- a/README.md
++++ b/README.md
+@@ -1,6 +1,6 @@
+ # 数仓建模 Agent
+ 
+-从源数据探查、分层建模到质量诊断的个人数仓 Agent 工作台。Live 路径保留 LangGraph、结构化 SQL 编译器、人工确认和数据库/调度适配器，并可从模型 SQL 查看输出字段的上游来源；**本地数据实验室可直接导入 CSV，实际落表、对账、比较运行并导出产物，无需模型或外部数据库。**每次成功编译还会保存模型版本快照，可比较表、字段和关系的结构变化，并下载 JSON 差异报告。
++从源数据探查、分层建模到质量诊断的个人数仓 Agent 工作台。Live 路径保留 LangGraph、结构化 SQL 编译器、人工确认和数据库/调度适配器，并可从模型 SQL 查看输出字段的上游来源；**本地数据实验室可直接导入 CSV，实际落表、对账、比较运行并导出产物，无需模型或外部数据库。**每次成功编译还会保存模型版本快照，可比较表、字段、关系的结构变化和 SQL 文本差异，并下载 JSON 差异报告。
+ 
+ [![Verify](https://github.com/zhyzx35607/warehouse-modeling-agent/actions/workflows/verify.yml/badge.svg)](https://github.com/zhyzx35607/warehouse-modeling-agent/actions/workflows/verify.yml)
+ 
+@@ -13,7 +13,7 @@
+ - **Studio 模型查询结果预览**：选择已保存的编译版本和模型，查看查询字段、样例行及结果行数。
+ - **Studio 模型依赖图**展示当前蓝图和已保存版本中的上下游关系，点击模型节点可继续追踪。
+ - **受约束的分层建模**：从 ODS、DIM、DWD、DWS 到 ADS 生成可审阅的模型蓝图、SQL 和字段来源，保留人工确认入口。
+-- **模型版本比较**：每次编译保存版本 ID、创建时间、表数和字段数，可比较表、字段、关系的新增、删除和修改。
++- **模型版本比较**：每次编译保存版本 ID、创建时间、表数和字段数，可比较表、字段、关系的新增、删除和修改，以及两个已保存版本的 SQL 文本差异。
+ - **可复核的接口产物**：通过版本列表、版本详情和差异接口查看同一份快照，直接下载 JSON 报告供审阅或后续校验。
+ - **离线可重复验证**：示例 CSV、临时 SQLite 数据目录和 HTTP 冒烟脚本均在本机运行，不要求模型服务或外部数据库。
+ 
+@@ -251,7 +251,14 @@ warehouse-model-export /tmp/daily-orders-model.json --format sql --out /tmp/dail
+ 
+ ## 模型版本差异
+ 
+-建模工作台（`/studio`，导航名称为“建模工作台”）在每次成功编译模型后会保存一份模型版本，并在编译结果中返回 `model_version` 元数据。导入或探查数据后编译两次不同的模型，打开“模型版本差异”面板，刷新版本列表或直接使用刚编译的版本，在“变更前版本（左侧）”和“变更后版本（右侧）”中选择两个版本并点击“比较模型版本”，即可查看差异摘要以及模型表差异、字段差异和关系差异。版本列表还会显示创建时间、表数量和字段数量。比较成功后点击“下载 JSON 差异报告”即可下载报告。
++建模工作台（`/studio`，导航名称为“建模工作台”）会在每次成功编译后保存模型版本。可按以下步骤创建两版并比较：
++
++1. 打开 `http://127.0.0.1:8000/studio`，导入或探查数据，检查蓝图；在“编辑蓝图 JSON”中调整表、字段或字段类型。
++2. 点击“编译并执行 SQLite”。成功后会自动保存第一个版本。再编辑蓝图（例如修改字段类型或增删字段），再次点击该按钮，成功后保存第二个版本。若已有两个版本，可直接从下一步比较。
++3. 在“模型版本差异”面板点击“刷新版本列表”（若列表尚未更新），在“变更前版本（左侧）”选择基准版本，在“变更后版本（右侧）”选择目标版本。版本选项包含 ID、创建时间、表数和字段数，便于确认所选版本。
++4. 点击“比较模型版本”，查看新增、删除、修改的表、字段和关系，以及两版 SQL 文本差异；若两版内容相同，差异摘要为零，SQL 区域显示无变化。需要留存结果时，点击“下载 JSON 差异报告”。
++
++版本比较只读取两份已保存的模型快照，并从快照内容生成用于对照的 SQL 文本；它不执行 SQL、不重新调用模型，也不修改版本或数据。创建版本的“编译并执行 SQLite”操作会在保存快照前编译并在本地 SQLite 中落表；若只需查看已有版本，比较时无需再次编译或调用模型。
+ 
+ ### Studio 结构变更与下游影响预览
+ 
+@@ -275,13 +282,12 @@ python scripts/smoke_schema_change_preview.py
+ 
+ ### 复制即跑
+ 
+-先在可用的 Python 虚拟环境中安装项目开发依赖，构建看板并安装 Chromium，再从仓库根目录运行本任务入口。脚本会创建临时数据目录和真实本地 HTTP 服务，经 profile 和三次 compile 后，用真实 Chromium 操作比较面板、定位差异、下载 JSON，并保留四张截图，最后清理临时服务。
++先在可用的 Python 虚拟环境中安装项目开发依赖并构建看板；确保 Playwright 默认浏览器缓存中已有与当前 Playwright 版本匹配的 Chromium。以下命令复用预装浏览器，不下载或安装 Chromium。若浏览器缓存在自定义位置，运行前将 `PLAYWRIGHT_BROWSERS_PATH` 设置为已有的 Playwright 浏览器缓存目录。脚本会创建临时数据目录和真实本地 HTTP 服务，经 profile 和三次 compile 后，用真实 Chromium 操作比较面板、定位差异、下载 JSON，并保留四张截图，最后清理临时服务。
+ 
+ ```bash
+ python -m pip install -e '.[dev]'
+ cd dashboard
+ npm ci --ignore-scripts --include=optional
+-npx playwright install --with-deps chromium
+ npm run build
+ cd ..
+ python scripts/smoke_model_version_compare.py --screenshots-dir docs/screenshots/model-version-compare
+diff --git a/dashboard/src/views/Studio.vue b/dashboard/src/views/Studio.vue
+index 16a7ba1..95a26b1 100644
+--- a/dashboard/src/views/Studio.vue
++++ b/dashboard/src/views/Studio.vue
+@@ -397,7 +397,7 @@
+ 
+     <section class="panel" aria-labelledby="model-diff-title">
+       <h2 id="model-diff-title">模型版本差异</h2>
+-      <p>选择两个已编译的模型版本，查看模型表、字段和关系的新增、删除与修改。</p>
++      <p>选择两个已保存的模型版本，查看结构和 SQL 的差异。字段重命名不会自动推断，会显示为旧字段删除和新字段新增。</p>
+       <div class="controls model-diff-controls">
+         <label>变更前版本（左侧）
+           <select v-model="modelDiffLeftId" :disabled="modelVersionsLoading || !modelVersions.length">
+@@ -417,11 +417,51 @@
+         <a v-if="modelDiffDownloadHref" :href="modelDiffDownloadHref" download>下载 JSON 差异报告 ↗</a>
+         <button type="button" class="subtle" :disabled="modelVersionsLoading" @click="loadModelVersions">刷新版本列表</button>
+       </div>
++      <p class="note model-diff-direction">比较方向：变更前 {{ modelDiffVersionLabel(modelDiffLeftId) }} → 变更后 {{ modelDiffVersionLabel(modelDiffRightId) }}</p>
+       <p v-if="modelVersionsLoading" class="note" role="status">正在加载模型版本…</p>
+       <p v-else-if="!modelVersions.length && !modelVersionsError" class="note">暂无模型版本。编译模型后会自动记录一个版本。</p>
++      <p v-else-if="modelVersions.length < 2 && !modelVersionsError" class="note" role="status">目前只有一个已保存版本，请先保存另一版本再比较。</p>
+       <p v-if="modelVersionsError" class="error" role="alert">{{ modelVersionsError }}</p>
+       <p v-if="modelDiffSameVersion" class="error" role="alert">左右版本必须不同。</p>
+       <p v-if="modelDiffError" class="error" role="alert">{{ modelDiffError }}</p>
++      <div class="controls model-sql-diff-controls">
++        <label>SQL 模型
++          <select v-model="modelDiffModelName" :disabled="modelDiffBlueprintLoading || !modelDiffModels.length">
++            <option value="">请选择模型</option>
++            <option v-for="name in modelDiffModels" :key="'sql-diff-' + name" :value="name">{{ name }}</option>
++          </select>
++        </label>
++        <label>SQL 方言
++          <select v-model="modelDiffDialect">
++            <option v-for="(label, key) in DIALECTS" :key="'diff-' + key" :value="key">{{ label }}</option>
++          </select>
++        </label>
++        <button type="button" :disabled="modelDiffSqlLoading || modelDiffBlueprintLoading || !modelDiffSqlCanRun" @click="loadModelSqlDiff">
++          {{ modelDiffSqlLoading ? '正在生成 SQL 差异…' : '比较 SQL' }}
++        </button>
++      </div>
++      <p v-if="modelDiffBlueprintLoading" class="note" role="status">正在读取所选版本的只读蓝图快照…</p>
++      <p v-else-if="canCompareModels && modelDiffBlueprintError" class="error" role="alert">{{ modelDiffBlueprintError }}</p>
++      <p v-else-if="canCompareModels && !modelDiffModels.length" class="note" role="status">所选版本没有可比较的模型。</p>
++      <p v-if="modelDiffSqlError" class="error" role="alert">{{ modelDiffSqlError }}</p>
++      <p v-if="modelDiffSqlLoading" class="note" role="status">正在从两个保存的蓝图快照编译 SQL 预览；不会执行 SQL。</p>
++      <section v-if="modelDiffSqlResult" class="model-sql-diff" aria-labelledby="model-sql-diff-title" aria-live="polite">
++        <h3 id="model-sql-diff-title">{{ modelDiffModelName }} · {{ DIALECTS[modelDiffDialect] }} SQL 差异</h3>
++        <p v-if="modelDiffSqlResult.before.status === 'missing-model'" class="note">变更前版本不包含模型「{{ modelDiffModelName }}」。</p>
++        <p v-else-if="modelDiffSqlResult.before.status === 'missing-sql'" class="note">变更前版本没有返回 SQL。</p>
++        <p v-else-if="modelDiffSqlResult.before.status === 'blank'" class="note">变更前版本返回了空白 SQL。</p>
++        <p v-else-if="modelDiffSqlResult.before.status === 'error'" class="error" role="alert">变更前版本 SQL 预览失败：{{ modelDiffSqlResult.before.error }}</p>
++        <p v-if="modelDiffSqlResult.after.status === 'missing-model'" class="note">变更后版本不包含模型「{{ modelDiffModelName }}」。</p>
++        <p v-else-if="modelDiffSqlResult.after.status === 'missing-sql'" class="note">变更后版本没有返回 SQL。</p>
++        <p v-else-if="modelDiffSqlResult.after.status === 'blank'" class="note">变更后版本返回了空白 SQL。</p>
++        <p v-else-if="modelDiffSqlResult.after.status === 'error'" class="error" role="alert">变更后版本 SQL 预览失败：{{ modelDiffSqlResult.after.error }}</p>
++        <p v-if="modelDiffSqlEqual" class="note">无 SQL 差异。</p>
++        <p v-if="modelDiffCompletelyUnchanged" class="note" role="status">两个版本无变化。</p>
++        <div v-else-if="modelDiffSqlLines.length" class="sql-line-diff" aria-label="SQL 按行差异">
++          <pre><code><span v-for="(line, index) in modelDiffSqlLines" :key="index" :class="'sql-diff-line-' + line.type">{{ line.type === 'added' ? '+ ' : line.type === 'removed' ? '- ' : '  ' }}{{ line.text }}
++</span></code></pre>
++        </div>
++      </section>
+       <template v-if="modelDiffResult">
+         <p v-if="modelDiffImpactItems.length" class="note">可为新增、删除字段和字段类型变更预览下游影响；新增字段按变更后版本分析，删除和类型变更按变更前版本分析。</p>
+         <div class="diff-summary" aria-label="差异摘要">
+@@ -731,6 +771,15 @@ const modelDiffRightId = ref('')
+ const modelDiffResult = ref(null)
+ const modelDiffLoading = ref(false)
+ const modelDiffError = ref('')
++const modelDiffLeftBlueprint = ref(null)
++const modelDiffRightBlueprint = ref(null)
++const modelDiffBlueprintLoading = ref(false)
++const modelDiffBlueprintError = ref('')
++const modelDiffModelName = ref('')
++const modelDiffDialect = ref('sqlite')
++const modelDiffSqlResult = ref(null)
++const modelDiffSqlLoading = ref(false)
++const modelDiffSqlError = ref('')
+ const modelDiffImpactStates = ref({})
+ let importVersion = 0
+ let exampleVersion = 0
+@@ -738,6 +787,8 @@ let lineageNavigationRequest = 0
+ let handoffVersion = 0
+ let modelVersionsRequest = 0
+ let modelDiffRequest = 0
++let modelDiffBlueprintRequest = 0
++let modelDiffSqlRequest = 0
+ let modelDiffImpactGeneration = 0
+ const modelDiffImpactRequests = new Map()
+ let columnImpactBlueprintRequest = 0
+@@ -899,10 +950,78 @@ const modelDiffSameVersion = computed(() => hasModelVersion(modelDiffLeftId.valu
+   && String(modelDiffLeftId.value) === String(modelDiffRightId.value))
+ const canCompareModels = computed(() => hasModelVersion(modelDiffLeftId.value)
+   && hasModelVersion(modelDiffRightId.value) && !modelDiffSameVersion.value)
++const modelDiffModels = computed(() => [...new Set([
++  ...(modelDiffLeftBlueprint.value?.tables || []).map(table => table?.name),
++  ...(modelDiffRightBlueprint.value?.tables || []).map(table => table?.name),
++].filter(name => typeof name === 'string' && name))].sort((left, right) => left.localeCompare(right)))
++const modelDiffSqlCanRun = computed(() => canCompareModels.value
++  && !modelDiffBlueprintLoading.value && !modelDiffBlueprintError.value
++  && modelDiffModels.value.includes(modelDiffModelName.value))
++const modelDiffSqlEqual = computed(() => modelDiffSqlResult.value?.before.status === 'ok'
++  && modelDiffSqlResult.value?.after.status === 'ok'
++  && modelDiffSqlResult.value.before.sql === modelDiffSqlResult.value.after.sql)
++const modelDiffSqlLines = computed(() => {
++  if (!modelDiffSqlResult.value || modelDiffSqlEqual.value
++    || modelDiffSqlResult.value.before.status !== 'ok' || modelDiffSqlResult.value.after.status !== 'ok') return []
++  return diffSqlLines(modelDiffSqlResult.value.before.sql, modelDiffSqlResult.value.after.sql)
++})
++const modelDiffCompletelyUnchanged = computed(() => modelDiffSqlEqual.value
++  && Number(modelDiffSummary.value.total) === 0)
+ const modelDiffDownloadHref = computed(() => modelDiffResult.value && canCompareModels.value
+   ? `/api/demo/v2/model-diff/${encodeURIComponent(modelDiffLeftId.value)}/${encodeURIComponent(modelDiffRightId.value)}.json`
+   : '')
+ 
++watch(modelDiffModels, models => {
++  if (!models.includes(modelDiffModelName.value)) modelDiffModelName.value = models[0] || ''
++}, {flush: 'sync'})
++
++watch([modelDiffLeftId, modelDiffRightId], async () => {
++  const request = ++modelDiffBlueprintRequest
++  modelDiffLeftBlueprint.value = null
++  modelDiffRightBlueprint.value = null
++  modelDiffBlueprintError.value = ''
++  modelDiffBlueprintLoading.value = false
++  if (!canCompareModels.value) return
++  if (!modelVersions.value.some(version => String(version.id) === String(modelDiffLeftId.value))
++    || !modelVersions.value.some(version => String(version.id) === String(modelDiffRightId.value))) {
++    modelDiffBlueprintError.value = '所选模型版本已不存在，请刷新版本列表后重新选择。'
++    return
++  }
++
++  modelDiffBlueprintLoading.value = true
++  const loadBlueprint = async versionId => {
++    const detail = await responseValue(
++      await fetch(`/api/demo/v2/model-versions/${encodeURIComponent(versionId)}`),
++      '读取模型版本失败',
++    )
++    const storedBlueprint = detail.blueprint || detail.version?.blueprint
++    if (!storedBlueprint) throw new Error('模型版本没有可用的蓝图。')
++    return parseBlueprint(JSON.stringify(storedBlueprint))
++  }
++  try {
++    const [leftBlueprint, rightBlueprint] = await Promise.all([
++      loadBlueprint(modelDiffLeftId.value),
++      loadBlueprint(modelDiffRightId.value),
++    ])
++    if (request !== modelDiffBlueprintRequest) return
++    modelDiffLeftBlueprint.value = leftBlueprint
++    modelDiffRightBlueprint.value = rightBlueprint
++  } catch (exception) {
++    if (request === modelDiffBlueprintRequest) {
++      modelDiffBlueprintError.value = exception.message || '读取模型版本失败。'
++    }
++  } finally {
++    if (request === modelDiffBlueprintRequest) modelDiffBlueprintLoading.value = false
++  }
++}, {flush: 'sync'})
++
++watch([modelDiffModelName, modelDiffDialect], () => {
++  modelDiffSqlRequest++
++  modelDiffSqlResult.value = null
++  modelDiffSqlError.value = ''
++  modelDiffSqlLoading.value = false
++}, {flush: 'sync'})
++
+ watch(previewModels, models => {
+   if (!models.includes(previewModel.value)) previewModel.value = models[0] || ''
+ }, {flush: 'sync'})
+@@ -1125,6 +1244,56 @@ function versionLabel(version) {
+   return `版本 ${version.id} · ${created} · ${tables} 表 / ${fields} 字段`
+ }
+ 
++function modelDiffVersionLabel(versionId) {
++  const version = modelVersions.value.find(item => String(item.id) === String(versionId))
++  return version ? versionLabel(version) : '未选择版本'
++}
++
++function diffSqlLines(beforeSql, afterSql) {
++  const before = beforeSql.split(/\r?\n/)
++  const after = afterSql.split(/\r?\n/)
++  let prefixLength = 0
++  while (prefixLength < before.length && prefixLength < after.length
++    && before[prefixLength] === after[prefixLength]) prefixLength++
++  let suffixLength = 0
++  while (suffixLength < before.length - prefixLength && suffixLength < after.length - prefixLength
++    && before[before.length - suffixLength - 1] === after[after.length - suffixLength - 1]) suffixLength++
++
++  const beforeMiddle = before.slice(prefixLength, before.length - suffixLength)
++  const afterMiddle = after.slice(prefixLength, after.length - suffixLength)
++  const lines = before.slice(0, prefixLength).map(text => ({type: 'context', text}))
++  if (beforeMiddle.length * afterMiddle.length <= 1000000) {
++    const lcs = Array.from({length: beforeMiddle.length + 1}, () => new Uint32Array(afterMiddle.length + 1))
++    for (let beforeIndex = beforeMiddle.length - 1; beforeIndex >= 0; beforeIndex--) {
++      for (let afterIndex = afterMiddle.length - 1; afterIndex >= 0; afterIndex--) {
++        lcs[beforeIndex][afterIndex] = beforeMiddle[beforeIndex] === afterMiddle[afterIndex]
++          ? lcs[beforeIndex + 1][afterIndex + 1] + 1
++          : Math.max(lcs[beforeIndex + 1][afterIndex], lcs[beforeIndex][afterIndex + 1])
++      }
++    }
++    let beforeIndex = 0
++    let afterIndex = 0
++    while (beforeIndex < beforeMiddle.length && afterIndex < afterMiddle.length) {
++      if (beforeMiddle[beforeIndex] === afterMiddle[afterIndex]) {
++        lines.push({type: 'context', text: beforeMiddle[beforeIndex]})
++        beforeIndex++
++        afterIndex++
++      } else if (lcs[beforeIndex + 1][afterIndex] >= lcs[beforeIndex][afterIndex + 1]) {
++        lines.push({type: 'removed', text: beforeMiddle[beforeIndex++]})
++      } else {
++        lines.push({type: 'added', text: afterMiddle[afterIndex++]})
++      }
++    }
++    while (beforeIndex < beforeMiddle.length) lines.push({type: 'removed', text: beforeMiddle[beforeIndex++]})
++    while (afterIndex < afterMiddle.length) lines.push({type: 'added', text: afterMiddle[afterIndex++]})
++  } else {
++    lines.push(...beforeMiddle.map(text => ({type: 'removed', text})))
++    lines.push(...afterMiddle.map(text => ({type: 'added', text})))
++  }
++  if (suffixLength) lines.push(...before.slice(before.length - suffixLength).map(text => ({type: 'context', text})))
++  return lines
++}
++
+ function downloadSavedModelDictionary() {
+   const table = savedModelDictionaryTable.value
+   const fields = savedModelDictionaryFields.value
+@@ -1401,6 +1570,42 @@ async function loadModelDiff() {
+   }
+ }
+ 
++async function previewVersionModelSql(blueprint, modelName, dialect) {
++  if (!blueprint.tables.some(table => table?.name === modelName)) return {status: 'missing-model'}
++  try {
++    const result = await studioRequest('preview', {blueprint, model_name: modelName, dialect})
++    const sql = typeof result.sql === 'string' ? result.sql : result.sql?.[modelName]
++    if (typeof sql !== 'string') return {status: 'missing-sql'}
++    if (!sql.trim()) return {status: 'blank'}
++    return {status: 'ok', sql}
++  } catch (exception) {
++    return {status: 'error', error: exception.message || '生成 SQL 预览失败。'}
++  }
++}
++
++async function loadModelSqlDiff() {
++  if (!modelDiffSqlCanRun.value || modelDiffSqlLoading.value) return
++  const request = ++modelDiffSqlRequest
++  const leftBlueprint = modelDiffLeftBlueprint.value
++  const rightBlueprint = modelDiffRightBlueprint.value
++  const modelName = modelDiffModelName.value
++  const dialectValue = modelDiffDialect.value
++  modelDiffSqlLoading.value = true
++  modelDiffSqlResult.value = null
++  modelDiffSqlError.value = ''
++  try {
++    const [before, after] = await Promise.all([
++      previewVersionModelSql(leftBlueprint, modelName, dialectValue),
++      previewVersionModelSql(rightBlueprint, modelName, dialectValue),
++    ])
++    if (request === modelDiffSqlRequest) modelDiffSqlResult.value = {before, after}
++  } catch (exception) {
++    if (request === modelDiffSqlRequest) modelDiffSqlError.value = exception.message || '比较 SQL 失败。'
++  } finally {
++    if (request === modelDiffSqlRequest) modelDiffSqlLoading.value = false
++  }
++}
++
+ function resetImport() {
+   importVersion++
+   exampleVersion++
+@@ -1506,6 +1711,10 @@ watch([modelDiffLeftId, modelDiffRightId], () => {
+   modelDiffLoading.value = false
+   modelDiffResult.value = null
+   modelDiffError.value = ''
++  modelDiffSqlRequest++
++  modelDiffSqlLoading.value = false
++  modelDiffSqlResult.value = null
++  modelDiffSqlError.value = ''
+   clearModelDiffImpactPreviews()
+ }, {flush: 'sync'})
+ 
+@@ -2043,6 +2252,15 @@ pre { margin: 0; overflow: auto; max-height: 540px; padding: 14px; border: 1px s
+ fieldset { padding: 12px; border: 1px solid #8596a0; border-radius: 8px; display: grid; gap: 10px; min-width: 0; }
+ .model-diff-controls { align-items: end; }
+ .model-diff-controls select { min-width: min(360px, 100%); }
++.model-diff-direction { margin-top: 10px; }
++.model-sql-diff { padding: 14px; margin: 16px 0; border: 1px solid #8596a0; border-radius: 8px; }
++.model-sql-diff h3 { margin-top: 0; }
++.model-sql-diff .note, .model-sql-diff .error { margin: 8px 0; }
++.sql-line-diff pre { max-height: 480px; }
++.sql-line-diff code { display: block; white-space: pre; }
++.sql-diff-line-added, .sql-diff-line-removed, .sql-diff-line-context { display: block; }
++.sql-diff-line-added { color: #176b3a; background: #e6f5eb; }
++.sql-diff-line-removed { color: #a32929; background: #fbeaea; }
+ .diff-summary { display: grid; grid-template-columns: repeat(4, minmax(90px, 1fr)); gap: 10px; margin: 20px 0; }
+ .diff-summary div { display: grid; gap: 3px; padding: 12px; border: 1px solid #8596a0; border-radius: 8px; background: var(--color-bg-elevated, #f7fafb); }
+ .diff-summary strong { font-size: 22px; }
+diff --git a/scripts/smoke_model_version_compare_browser.mjs b/scripts/smoke_model_version_compare_browser.mjs
+index a9c3d4e..20db485 100644
+--- a/scripts/smoke_model_version_compare_browser.mjs
++++ b/scripts/smoke_model_version_compare_browser.mjs
+@@ -6,20 +6,38 @@ import { join } from 'node:path'
+ const require = createRequire(new URL('../dashboard/package.json', import.meta.url))
+ const { chromium } = require('playwright')
+ 
+-const [baseUrl, screenshotDirectory, firstId, changedId, sortedId] = process.argv.slice(2)
++const [baseUrl, screenshotDirectory, phase, ...phaseArguments] = process.argv.slice(2)
+ assert.ok(
+-  baseUrl && screenshotDirectory && firstId && changedId && sortedId,
+-  '用法：node scripts/smoke_model_version_compare_browser.mjs <看板地址> <截图目录> <初始版本> <变更版本> <排序版本>',
++  baseUrl && screenshotDirectory && ['empty', 'single', 'compare'].includes(phase),
++  '用法：node scripts/smoke_model_version_compare_browser.mjs <看板地址> <截图目录> <empty|single|compare> [版本参数...]',
+ )
++if (phase === 'empty') assert.equal(phaseArguments.length, 0)
++if (phase === 'single') assert.equal(phaseArguments.length, 1)
++if (phase === 'compare') assert.equal(phaseArguments.length, 3)
+ 
+ const browser = await chromium.launch({ headless: true })
+ let page
+ const pageErrors = []
+ const consoleErrors = []
+ const failedResponses = []
++const apiRequests = []
++const forbiddenApiRequest = /\/api\/demo\/v2\/(?:compile|execute|query-preview)(?:\/|$)/
++
++function assertSafeApiRequests() {
++  assert.equal(
++    apiRequests.some(request => forbiddenApiRequest.test(request.path)),
++    false,
++    `不得编译、执行或查询：${JSON.stringify(apiRequests)}`,
++  )
++}
+ 
+ try {
+-  page = await browser.newPage({ viewport: { width: 1440, height: 1000 } })
++  const context = await browser.newContext({
++    acceptDownloads: true,
++    viewport: { width: 1440, height: 1000 },
++  })
++  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: baseUrl })
++  page = await context.newPage()
+   page.on('pageerror', error => pageErrors.push(error.message))
+   page.on('console', message => {
+     if (message.type() === 'error') consoleErrors.push(message.text())
+@@ -27,166 +45,275 @@ try {
+   page.on('response', response => {
+     if (response.status() >= 500) failedResponses.push(`${response.status()} ${response.url()}`)
+   })
++  page.on('request', request => {
++    const pathname = new URL(request.url()).pathname
++    if (pathname.startsWith('/api/demo/v2/')) {
++      apiRequests.push({ method: request.method(), path: pathname })
++    }
++  })
+ 
+-  await page.goto(`${baseUrl}/studio`, { waitUntil: 'networkidle' })
+-  const beforeSelect = page.getByLabel('变更前版本（左侧）')
+-  const afterSelect = page.getByLabel('变更后版本（右侧）')
+-  await page.waitForFunction(ids => {
+-    const selects = [...document.querySelectorAll('.model-diff-controls select')]
+-    return selects.length === 2 && ids.every(id => selects[0].querySelector(`option[value="${id}"]`))
+-  }, [firstId, changedId, sortedId])
+-
+-  const compare = page.getByRole('button', { name: '比较模型版本' })
+   const diffPanel = page.locator('section[aria-labelledby="model-diff-title"]')
+-  const summary = diffPanel.locator('.diff-summary strong')
+-  const groups = diffPanel.locator('.diff-group')
+-  const index = diffPanel.getByRole('navigation', { name: '差异项定位' })
+-  const downloadLink = diffPanel.getByRole('link', { name: '下载 JSON 差异报告 ↗' })
+-
+-  async function compareVersions(leftId, rightId) {
+-    await beforeSelect.selectOption(leftId)
+-    await afterSelect.selectOption(rightId)
+-    assert.equal(await summary.count(), 0, '切换版本后不得保留旧摘要')
+-    assert.equal(await index.count(), 0, '切换版本后不得保留旧定位索引')
+-    assert.equal(await downloadLink.count(), 0, '切换版本后不得下载旧结果')
+-    assert.equal(await compare.isEnabled(), true, '选择两个不同版本后比较按钮应可用')
+-    const responsePromise = page.waitForResponse(response =>
+-      response.url().endsWith('/api/demo/v2/model-diff') && response.request().method() === 'POST',
++  if (phase === 'empty') {
++    const versionsPromise = page.waitForResponse(response =>
++      response.url().endsWith('/api/demo/v2/model-versions') && response.request().method() === 'GET',
+     )
+-    await compare.click()
+-    const response = await responsePromise
+-    assert.equal(response.status(), 200)
+-    assert.deepEqual(response.request().postDataJSON(), { left_id: leftId, right_id: rightId })
+-    await summary.first().waitFor()
+-    await page.waitForFunction(() => !document.querySelector('.model-diff-controls button')?.textContent?.includes('正在比较'))
+-    return response.json()
+-  }
++    await page.goto(`${baseUrl}/studio`, { waitUntil: 'networkidle' })
++    const versionsResponse = await versionsPromise
++    assert.equal(versionsResponse.status(), 200)
++    assert.deepEqual(await versionsResponse.json(), { versions: [] })
++    await diffPanel.getByText('暂无模型版本。编译模型后会自动记录一个版本。', { exact: true }).waitFor()
++    assert.equal(await page.getByLabel('变更前版本（左侧）').isDisabled(), true)
++    assert.equal(await page.getByLabel('变更后版本（右侧）').isDisabled(), true)
++    assert.equal(await diffPanel.getByRole('button', { name: '比较模型版本' }).isDisabled(), true)
++    const screenshot = join(screenshotDirectory, 'model-version-compare-empty.png')
++    await diffPanel.screenshot({ path: screenshot })
++    console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_EMPTY=${screenshot}`)
++    assert.equal(apiRequests.some(request => request.path.includes('/model-diff')), false, apiRequests)
++  } else if (phase === 'single') {
++    const [versionId] = phaseArguments
++    const versionPath = `/api/demo/v2/model-versions/${versionId}`
++    const versionResponsePromise = page.waitForResponse(response =>
++      new URL(response.url()).pathname === versionPath && response.request().method() === 'GET',
++    )
++    await page.goto(
++      `${baseUrl}/studio?version=${encodeURIComponent(versionId)}&model=ods_records`,
++      { waitUntil: 'networkidle' },
++    )
++    const versionResponse = await versionResponsePromise
++    assert.equal(versionResponse.status(), 200)
++    const savedVersion = await versionResponse.json()
++    const blueprint = savedVersion.blueprint || savedVersion.version?.blueprint
++    assert.ok(blueprint && Array.isArray(blueprint.tables), '版本详情应包含已保存蓝图')
++    const modelName = 'ods_records'
++    assert.ok(blueprint.tables.some(table => table.name === modelName), `已保存蓝图应包含 ${modelName}`)
+ 
+-  async function assertSummary(values) {
+-    assert.deepEqual(await summary.allTextContents(), values.map(String))
+-  }
++    const panel = page.getByTestId('saved-model-dependencies-panel')
++    const versionSelector = panel.getByRole('combobox', { name: /^模型版本/ })
++    await versionSelector.waitFor({ state: 'visible' })
++    assert.equal(await versionSelector.inputValue(), versionId, 'URL 应选中唯一已保存版本')
++    const modelButton = panel.getByTestId('saved-model-dependency-model')
++      .and(panel.getByRole('button', { name: modelName, exact: true }))
++    await modelButton.waitFor({ state: 'visible' })
++    assert.equal(await modelButton.getAttribute('aria-pressed'), 'true', 'URL 应打开指定模型详情')
+ 
+-  async function assertDefinitions(report) {
+-    assert.equal(await groups.count(), 3)
+-    assert.equal(await index.getByRole('link').count(), report.diff.summary.total)
+-    for (const [sectionIndex, section] of ['tables', 'fields', 'relationships'].entries()) {
+-      const items = report.diff[section]
+-      const group = groups.nth(sectionIndex)
+-      assert.equal(await group.locator('.diff-item').count(), items.length)
+-      for (const [itemIndex, item] of items.entries()) {
+-        const identity = item.table ? `${item.table}.${item.name}` : item.name
+-          || `${item.source_table}(${item.source_columns.join(', ')}) → ${item.target_table}(${item.target_columns.join(', ')})`
+-        const change = { added: '新增', removed: '删除', modified: '修改' }[item.change]
+-        const card = group.getByRole('group', { name: `${change} · ${identity}`, exact: true })
+-        assert.equal(await card.count(), 1, `应精确定位 ${identity}，不能与名称前缀相同的表混淆`)
+-        assert.equal(await card.locator('.diff-item-heading strong').textContent(), identity)
+-        assert.equal(await card.locator('.change-badge').textContent(), change)
+-        const cardId = `model-diff-${section}-${itemIndex}`
+-        assert.equal(await card.getAttribute('id'), cardId)
+-        assert.equal(await index.getByRole('link', { name: `${change} · ${identity}`, exact: true }).getAttribute('href'), `#${cardId}`)
+-        const expected = item.change === 'added' ? [item.after]
+-          : item.change === 'removed' ? [item.before] : [item.before, item.after]
+-        const actual = await card.locator('.diff-values pre').allTextContents()
+-        assert.deepEqual(actual.map(value => JSON.parse(value)), expected, `${identity} 的完整定义必须与实际 API 相等`)
+-        const labels = item.change === 'added' ? ['变更后']
+-          : item.change === 'removed' ? ['旧版定义'] : ['变更前', '变更后']
+-        assert.deepEqual(await card.locator('.diff-value-label').allTextContents(), labels)
+-        if (item.changed_properties?.length) {
+-          assert.equal(await card.locator(':scope > .diff-item-heading + p.note').textContent(), `变更字段：${item.changed_properties.join('、')}`)
++    const sqlPreview = panel.getByTestId('saved-model-sql-preview')
++    await sqlPreview.waitFor({ state: 'visible' })
++    await sqlPreview.getByText('尚未生成 SQL 预览。选择方言后点击“预览 SQL（不执行）”。', { exact: true }).waitFor()
++    const previewButton = sqlPreview.getByRole('button', { name: '预览 SQL（不执行）' })
++    const copyButton = sqlPreview.getByRole('button', { name: '复制 SQL' })
++    assert.equal(await previewButton.isEnabled(), true)
++    assert.equal(await copyButton.isDisabled(), true)
++
++    const previewResponsePromise = page.waitForResponse(response =>
++      response.url().endsWith('/api/demo/v2/preview') && response.request().method() === 'POST',
++    )
++    await previewButton.click()
++    const previewResponse = await previewResponsePromise
++    assert.equal(previewResponse.status(), 200)
++    assert.deepEqual(previewResponse.request().postDataJSON(), {
++      blueprint,
++      model_name: modelName,
++      dialect: 'sqlite',
++    })
++    const previewResult = await previewResponse.json()
++    assert.deepEqual(Object.keys(previewResult).sort(), ['dialect', 'model_name', 'sql'])
++    assert.equal(previewResult.dialect, 'sqlite')
++    assert.equal(previewResult.model_name, modelName)
++    assert.equal(typeof previewResult.sql, 'string')
++    assert.ok(previewResult.sql.trim())
++    assert.equal(await sqlPreview.locator('pre code').textContent(), previewResult.sql)
++    assert.equal(await copyButton.isEnabled(), true)
++
++    await copyButton.click()
++    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), previewResult.sql)
++    assert.equal(await sqlPreview.getByRole('status').filter({ hasText: 'SQL 已复制。' }).textContent(), 'SQL 已复制。')
++
++    const downloadPromise = page.waitForEvent('download')
++    await sqlPreview.getByTestId('saved-model-sql-download').click()
++    const download = await downloadPromise
++    assert.equal(download.suggestedFilename(), `${modelName}-v${versionId}-sqlite.sql`)
++    assert.equal(await readFile(await download.path(), 'utf8'), previewResult.sql)
++
++    assert.equal(apiRequests.filter(request => request.method === 'POST' && request.path === '/api/demo/v2/preview').length, 1, apiRequests)
++    assert.ok(apiRequests.some(request => request.method === 'GET' && request.path === versionPath), apiRequests)
++    const screenshot = join(screenshotDirectory, 'model-version-compare-single-saved-model-sql.png')
++    await sqlPreview.screenshot({ path: screenshot })
++    console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_SINGLE_SAVED_MODEL_SQL=${screenshot}`)
++    console.log('单版本浏览器校验通过：SQL 预览、复制与下载均匹配已保存模型。')
++  } else {
++    const [firstId, changedId, sortedId] = phaseArguments
++    await page.goto(`${baseUrl}/studio`, { waitUntil: 'networkidle' })
++    const beforeSelect = page.getByLabel('变更前版本（左侧）')
++    const afterSelect = page.getByLabel('变更后版本（右侧）')
++    await page.waitForFunction(ids => {
++      const selects = [...document.querySelectorAll('.model-diff-controls select')]
++      return selects.length === 2 && ids.every(id => selects[0].querySelector(`option[value="${id}"]`))
++    }, [firstId, changedId, sortedId])
++
++    const compare = page.getByRole('button', { name: '比较模型版本' })
++    const summary = diffPanel.locator('.diff-summary strong')
++    const groups = diffPanel.locator('.diff-group')
++    const index = diffPanel.getByRole('navigation', { name: '差异项定位' })
++    const downloadLink = diffPanel.getByRole('link', { name: '下载 JSON 差异报告 ↗' })
++
++    async function compareVersions(leftId, rightId) {
++      await beforeSelect.selectOption(leftId)
++      await afterSelect.selectOption(rightId)
++      assert.equal(await summary.count(), 0, '切换版本后不得保留旧摘要')
++      assert.equal(await index.count(), 0, '切换版本后不得保留旧定位索引')
++      assert.equal(await downloadLink.count(), 0, '切换版本后不得下载旧结果')
++      assert.equal(await compare.isEnabled(), true, '选择两个不同版本后比较按钮应可用')
++      const responsePromise = page.waitForResponse(response =>
++        response.url().endsWith('/api/demo/v2/model-diff') && response.request().method() === 'POST',
++      )
++      await compare.click()
++      const response = await responsePromise
++      assert.equal(response.status(), 200)
++      assert.deepEqual(response.request().postDataJSON(), { left_id: leftId, right_id: rightId })
++      await summary.first().waitFor()
++      await page.waitForFunction(() => !document.querySelector('.model-diff-controls button')?.textContent?.includes('正在比较'))
++      return response.json()
++    }
++
++    async function assertSummary(values) {
++      assert.deepEqual(await summary.allTextContents(), values.map(String))
++    }
++
++    async function assertDefinitions(report) {
++      assert.equal(await groups.count(), 3)
++      assert.equal(await index.getByRole('link').count(), report.diff.summary.total)
++      for (const [sectionIndex, section] of ['tables', 'fields', 'relationships'].entries()) {
++        const items = report.diff[section]
++        const group = groups.nth(sectionIndex)
++        assert.equal(await group.locator('.diff-item').count(), items.length)
++        for (const [itemIndex, item] of items.entries()) {
++          const identity = item.table ? `${item.table}.${item.name}` : item.name
++            || `${item.source_table}(${item.source_columns.join(', ')}) → ${item.target_table}(${item.target_columns.join(', ')})`
++          const change = { added: '新增', removed: '删除', modified: '修改' }[item.change]
++          const card = group.getByRole('group', { name: `${change} · ${identity}`, exact: true })
++          assert.equal(await card.count(), 1, `应精确定位 ${identity}，不能与名称前缀相同的表混淆`)
++          assert.equal(await card.locator('.diff-item-heading strong').textContent(), identity)
++          assert.equal(await card.locator('.change-badge').textContent(), change)
++          const cardId = `model-diff-${section}-${itemIndex}`
++          assert.equal(await card.getAttribute('id'), cardId)
++          assert.equal(await index.getByRole('link', { name: `${change} · ${identity}`, exact: true }).getAttribute('href'), `#${cardId}`)
++          const expected = item.change === 'added' ? [item.after]
++            : item.change === 'removed' ? [item.before] : [item.before, item.after]
++          const actual = await card.locator('.diff-values pre').allTextContents()
++          assert.deepEqual(actual.map(value => JSON.parse(value)), expected, `${identity} 的完整定义必须与实际 API 相等`)
++          const labels = item.change === 'added' ? ['变更后']
++            : item.change === 'removed' ? ['旧版定义'] : ['变更前', '变更后']
++          assert.deepEqual(await card.locator('.diff-value-label').allTextContents(), labels)
++          if (item.changed_properties?.length) {
++            assert.equal(await card.locator(':scope > .diff-item-heading + p.note').textContent(), `变更字段：${item.changed_properties.join('、')}`)
++          }
+         }
+       }
+     }
+-  }
+ 
+-  async function locate(name, keyboard = false) {
+-    const originalUrl = page.url()
+-    const link = index.getByRole('link', { name, exact: true })
+-    const targetId = (await link.getAttribute('href')).slice(1)
+-    if (keyboard) {
+-      await link.focus()
+-      await link.press('Enter')
+-    } else {
+-      await link.click()
++    async function locate(name, keyboard = false) {
++      const originalUrl = page.url()
++      const link = index.getByRole('link', { name, exact: true })
++      const targetId = (await link.getAttribute('href')).slice(1)
++      if (keyboard) {
++        await link.focus()
++        await link.press('Enter')
++      } else {
++        await link.click()
++      }
++      await page.waitForFunction(id => {
++        const target = document.getElementById(id)
++        if (document.activeElement !== target) return false
++        const bounds = target.getBoundingClientRect()
++        return bounds.top >= 0 && bounds.bottom <= window.innerHeight
++          && bounds.left >= 0 && bounds.right <= window.innerWidth
++      }, targetId)
++      assert.equal(page.url(), originalUrl, '定位不应改变路由')
+     }
+-    await page.waitForFunction(id => {
+-      const target = document.getElementById(id)
+-      if (document.activeElement !== target) return false
+-      const bounds = target.getBoundingClientRect()
+-      return bounds.top >= 0 && bounds.bottom <= window.innerHeight
+-        && bounds.left >= 0 && bounds.right <= window.innerWidth
+-    }, targetId)
+-    assert.equal(page.url(), originalUrl, '定位不应改变路由')
+-  }
+ 
+-  const forward = await compareVersions(firstId, changedId)
+-  await assertSummary([3, 6, 1, 10])
+-  await assertDefinitions(forward)
+-  const removedTable = forward.diff.tables.find(item => item.name === 'dim_records')
+-  assert.deepEqual(removedTable.before.columns.map(column => column.name), ['id', 'amount', 'category'])
+-  const amountChange = forward.diff.fields.find(item => item.table === 'ods_records' && item.name === 'amount')
+-  assert.equal(amountChange.before.type, 'integer')
+-  assert.equal(amountChange.after.type, 'text')
+-  assert.equal(forward.diff.fields.find(item => item.table === 'ods_records' && item.name === 'category').change, 'removed')
+-  assert.deepEqual(forward.diff.relationships[0].before, {
+-    source_table: 'ods_records', source_columns: ['id'], target_table: 'dim_records', target_columns: ['id'],
+-  })
+-  const forwardScreenshot = join(screenshotDirectory, 'model-version-compare-forward.png')
+-  await diffPanel.screenshot({ path: forwardScreenshot })
+-  console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_FORWARD=${forwardScreenshot}`)
+-
+-  const downloadPromise = page.waitForEvent('download')
+-  await downloadLink.click()
+-  const download = await downloadPromise
+-  assert.equal(download.suggestedFilename(), 'model-diff.json')
+-  assert.deepEqual(JSON.parse(await readFile(await download.path(), 'utf8')), forward)
+-
+-  await locate('删除 · dim_records')
+-  await locate('删除 · ods_records.category', true)
+-  await locate('删除 · ods_records(id) → dim_records(id)')
+-  const locatedScreenshot = join(screenshotDirectory, 'model-version-compare-located-removed-relationship.png')
+-  await page.screenshot({ path: locatedScreenshot })
+-  console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_LOCATED_REMOVED_RELATIONSHIP=${locatedScreenshot}`)
+-  await page.setViewportSize({ width: 390, height: 844 })
+-  await locate('删除 · ods_records.category', true)
+-  await page.setViewportSize({ width: 1440, height: 1000 })
+-
+-  const reverse = await compareVersions(changedId, firstId)
+-  await assertSummary([6, 3, 1, 10])
+-  await assertDefinitions(reverse)
+-  const reverseAmountChange = reverse.diff.fields.find(item => item.table === 'ods_records' && item.name === 'amount')
+-  assert.equal(reverseAmountChange.before.type, 'text')
+-  assert.equal(reverseAmountChange.after.type, 'integer')
+-  const reverseScreenshot = join(screenshotDirectory, 'model-version-compare-reverse.png')
+-  await diffPanel.screenshot({ path: reverseScreenshot })
+-  console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_REVERSE=${reverseScreenshot}`)
+-
+-  await compareVersions(changedId, sortedId)
+-  await assertSummary([0, 0, 0, 0])
+-  assert.equal(await index.count(), 0, '零差异时不显示空定位索引')
+-  assert.equal(await groups.count(), 3)
+-  for (const group of await groups.all()) {
+-    assert.match(await group.innerText(), /没有差异。/)
+-    assert.equal(await group.locator('.diff-item').count(), 0)
+-  }
+-  const sortedScreenshot = join(screenshotDirectory, 'model-version-compare-sorted-only.png')
+-  await diffPanel.screenshot({ path: sortedScreenshot })
+-  console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_SORTED_ONLY=${sortedScreenshot}`)
++    const versionsResponsePromise = page.waitForResponse(response =>
++      response.url().endsWith('/api/demo/v2/model-versions') && response.request().method() === 'GET',
++    )
++    const versionsResponse = await versionsResponsePromise
++    assert.equal(versionsResponse.status(), 200)
++    const listedVersions = await versionsResponse.json()
++    assert.deepEqual(new Set(listedVersions.versions.map(version => version.id)), new Set([firstId, changedId, sortedId]))
+ 
+-  await beforeSelect.selectOption(firstId)
+-  await afterSelect.selectOption(firstId)
+-  assert.equal(await compare.isEnabled(), false)
+-  assert.equal(await diffPanel.getByRole('alert').textContent(), '左右版本必须不同。')
+-  assert.equal(await summary.count(), 0)
+-  assert.equal(await downloadLink.count(), 0)
++    const forward = await compareVersions(firstId, changedId)
++    await assertSummary([3, 6, 1, 10])
++    await assertDefinitions(forward)
++    const removedTable = forward.diff.tables.find(item => item.name === 'dim_records')
++    assert.deepEqual(removedTable.before.columns.map(column => column.name), ['id', 'amount', 'category'])
++    const amountChange = forward.diff.fields.find(item => item.table === 'ods_records' && item.name === 'amount')
++    assert.equal(amountChange.before.type, 'integer')
++    assert.equal(amountChange.after.type, 'text')
++    assert.equal(forward.diff.fields.find(item => item.table === 'ods_records' && item.name === 'category').change, 'removed')
++    assert.deepEqual(forward.diff.relationships[0].before, {
++      source_table: 'ods_records', source_columns: ['id'], target_table: 'dim_records', target_columns: ['id'],
++    })
++    const forwardScreenshot = join(screenshotDirectory, 'model-version-compare-forward.png')
++    await diffPanel.screenshot({ path: forwardScreenshot })
++    console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_FORWARD=${forwardScreenshot}`)
++
++    const downloadPromise = page.waitForEvent('download')
++    await downloadLink.click()
++    const download = await downloadPromise
++    assert.equal(download.suggestedFilename(), 'model-diff.json')
++    assert.deepEqual(JSON.parse(await readFile(await download.path(), 'utf8')), forward)
++
++    await locate('删除 · dim_records')
++    await locate('删除 · ods_records.category', true)
++    await locate('删除 · ods_records(id) → dim_records(id)')
++    const locatedScreenshot = join(screenshotDirectory, 'model-version-compare-located-removed-relationship.png')
++    await page.screenshot({ path: locatedScreenshot })
++    console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_LOCATED_REMOVED_RELATIONSHIP=${locatedScreenshot}`)
++    await page.setViewportSize({ width: 390, height: 844 })
++    await locate('删除 · ods_records.category', true)
++    await page.setViewportSize({ width: 1440, height: 1000 })
++
++    const reverse = await compareVersions(changedId, firstId)
++    await assertSummary([6, 3, 1, 10])
++    await assertDefinitions(reverse)
++    const reverseAmountChange = reverse.diff.fields.find(item => item.table === 'ods_records' && item.name === 'amount')
++    assert.equal(reverseAmountChange.before.type, 'text')
++    assert.equal(reverseAmountChange.after.type, 'integer')
++    const reverseScreenshot = join(screenshotDirectory, 'model-version-compare-reverse.png')
++    await diffPanel.screenshot({ path: reverseScreenshot })
++    console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_REVERSE=${reverseScreenshot}`)
++
++    await compareVersions(changedId, sortedId)
++    await assertSummary([0, 0, 0, 0])
++    assert.equal(await index.count(), 0, '零差异时不显示空定位索引')
++    assert.equal(await groups.count(), 3)
++    for (const group of await groups.all()) {
++      assert.match(await group.innerText(), /没有差异。/)
++      assert.equal(await group.locator('.diff-item').count(), 0)
++    }
++    const sortedScreenshot = join(screenshotDirectory, 'model-version-compare-sorted-only.png')
++    await diffPanel.screenshot({ path: sortedScreenshot })
++    console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_SORTED_ONLY=${sortedScreenshot}`)
++
++    await beforeSelect.selectOption(firstId)
++    await afterSelect.selectOption(firstId)
++    assert.equal(await compare.isEnabled(), false)
++    assert.equal(await diffPanel.getByRole('alert').textContent(), '左右版本必须不同。')
++    assert.equal(await summary.count(), 0)
++    assert.equal(await downloadLink.count(), 0)
++
++    assert.equal(apiRequests.filter(request => request.method === 'POST' && request.path === '/api/demo/v2/model-diff').length, 3, apiRequests)
++    assert.ok(apiRequests.some(request => request.method === 'GET' && /\/model-diff\/[^/]+\/[^/]+\.json$/.test(request.path)), apiRequests)
++  }
+ 
++  assertSafeApiRequests()
+   assert.deepEqual(pageErrors, [], `看板页面发生脚本错误：${pageErrors.join('；')}`)
+   assert.deepEqual(consoleErrors, [], `看板页面发生 console.error：${consoleErrors.join('；')}`)
+   assert.deepEqual(failedResponses, [], `看板请求发生 HTTP 5xx：${failedResponses.join('；')}`)
+   console.log(`CHROMIUM_VERSION=${browser.version()}`)
+-  console.log('浏览器比较校验通过：表/字段/无名关系定位、完整旧版定义、真实 JSON 下载、正反向值、排序零差异、移动视口及同版本保护均正确；页面错误、console.error 和 HTTP 5xx 均为 0。')
++  console.log(`MODEL_VERSION_COMPARE_API_REQUESTS_${phase.toUpperCase()}=${JSON.stringify(apiRequests)}`)
++  console.log(`浏览器 ${phase} 阶段通过；编译/执行/查询请求、页面错误、console.error 和 HTTP 5xx 均为 0。`)
+ } catch (error) {
+   if (page) {
+-    const failureScreenshot = join(screenshotDirectory, 'model-version-compare-failure.png')
++    const failureScreenshot = join(screenshotDirectory, `model-version-compare-${phase}-failure.png`)
+     await page.locator('section[aria-labelledby="model-diff-title"]').screenshot({ path: failureScreenshot }).catch(() => {})
+     console.error(`MODEL_VERSION_COMPARE_SCREENSHOT_FAILURE=${failureScreenshot}`)
+   }
+diff --git a/tests/test_model_versions_http.py b/tests/test_model_versions_http.py
+index 960230b..8686d7a 100644
+--- a/tests/test_model_versions_http.py
++++ b/tests/test_model_versions_http.py
+@@ -131,6 +131,35 @@ def test_model_versions_and_diffs_round_trip_over_http(model_versions_api):
+     assert json.loads(body) == diff
+ 
+ 
++def test_oversized_version_snapshot_is_rejected_before_materialization(model_versions_api, tmp_path):
++    source = {"orders.csv": "id,amount,date\n1,10,2026-01-01\n"}
++    profiled, _ = post_json(model_versions_api, "/api/demo/v2/profile", {"tables": source})
++    blueprint = profiled["blueprint"] | {"compiler_ignored": ""}
++    payload = {"tables": source, "blueprint": blueprint}
++    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
++    blueprint["compiler_ignored"] = "x" * (studio.MAX_REQUEST - 1 - len(body))
++    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
++
++    version_id = "a" * 32
++    metadata = studio._version_metadata(
++        version_id, "2026-12-18T00:00:00.000000Z", blueprint
++    )
++    record = metadata | {"blueprint": blueprint}
++    serialized_size = len((
++        json.dumps(record, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False) + "\n"
++    ).encode("utf-8"))
++    assert len(body) == studio.MAX_REQUEST - 1
++    assert serialized_size > studio._VERSION_FILE_LIMIT
++
++    status, response_body, _ = request(model_versions_api, "/api/demo/v2/compile", payload)
++
++    assert status == 400
++    assert "detail" in json.loads(response_body)
++    studio_directory = tmp_path / ".demo-data" / "studio"
++    assert not list(studio_directory.glob("*.sqlite"))
++    assert studio.list_model_versions(tmp_path / ".demo-data") == []
++
++
+ def test_model_version_routes_validate_ids_and_missing_versions(model_versions_api):
+     source = {"orders.csv": "id,amount,date\n1,10,2026-01-01\n"}
+     profiled, _ = post_json(model_versions_api, "/api/demo/v2/profile", {"tables": source})
+diff --git a/warehouse_demo/studio.py b/warehouse_demo/studio.py
+index fee4844..bc024dd 100644
+--- a/warehouse_demo/studio.py
++++ b/warehouse_demo/studio.py
+@@ -131,21 +131,27 @@ def _read_version_record(path, version_id):
+     raise ValueError('Model version does not contain a blueprint')
+ 
+ 
+-def _persist_model_version(data_directory, version_id, blueprint, created_at=None):
+-    path = _version_path(data_directory, version_id)
+-    directory = path.parent
+-    directory.mkdir(parents=True, exist_ok=True)
++def _serialize_model_version(version_id, blueprint, created_at=None):
+     created_at = created_at or datetime.now(timezone.utc).isoformat(
+         timespec='microseconds'
+     ).replace('+00:00', 'Z')
+     metadata = _version_metadata(version_id, created_at, blueprint)
+     record = metadata | {'blueprint': blueprint}
++    serialized = (
++        json.dumps(record, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False) + '\n'
++    ).encode('utf-8')
++    if len(serialized) > _VERSION_FILE_LIMIT:
++        raise ValueError('Model version exceeds the read limit')
++    return metadata, serialized
++
++
++def _write_model_version(data_directory, version_id, metadata, serialized):
++    path = _version_path(data_directory, version_id)
++    directory = path.parent
++    directory.mkdir(parents=True, exist_ok=True)
+     temporary = directory / f'.{version_id}.{uuid4().hex}.tmp'
+     try:
+-        temporary.write_text(
+-            json.dumps(record, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False) + '\n',
+-            encoding='utf-8',
+-        )
++        temporary.write_bytes(serialized)
+         temporary.replace(path)
+     finally:
+         if temporary.exists():
+@@ -153,6 +159,11 @@ def _persist_model_version(data_directory, version_id, blueprint, created_at=Non
+     return metadata
+ 
+ 
++def _persist_model_version(data_directory, version_id, blueprint, created_at=None):
++    metadata, serialized = _serialize_model_version(version_id, blueprint, created_at)
++    return _write_model_version(data_directory, version_id, metadata, serialized)
++
++
+ def list_model_versions(data_directory):
+     """List persisted model versions, newest first.
+ 
+@@ -980,14 +991,15 @@ def operate(action, payload, output):
+     sql = {dialect: compile_blueprint(blueprint, dialect) for dialect in DIALECTS}
+     lineage, unresolved_lineage = blueprint_lineage_details(blueprint)
+     data_root = Path(output)
++    identifier = uuid4().hex
++    model_version, serialized_version = _serialize_model_version(identifier, blueprint)
+     output = data_root / 'studio'
+     output.mkdir(parents=True, exist_ok=True)
+-    identifier = uuid4().hex
+     with TemporaryDirectory(dir=output) as temp:
+         working = Path(temp) / 'warehouse.sqlite'
+         counts = materialize_sqlite(dataset, blueprint, working)
+         working.replace(output / (identifier + '.sqlite'))
+-    model_version = _persist_model_version(data_root, identifier, blueprint)
++    _write_model_version(data_root, identifier, model_version, serialized_version)
+     return dict(sql=sql, lineage=lineage, unresolved_lineage=unresolved_lineage,
+                 materialized=counts,
+                 download=f'/api/demo/v2/database/{identifier}',
