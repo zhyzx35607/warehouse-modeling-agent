@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -46,18 +47,22 @@ try {
 
   await page.goto('/studio')
   await page.getByRole('heading', {name: '数仓建模工作台'}).waitFor()
+  console.log('操作：打开真实 Studio 页面。')
   const panel = page.getByTestId('saved-model-dependencies-panel')
   const versionSelect = panel.getByLabel('模型版本')
   await page.waitForFunction(id => [...document.querySelectorAll(
     '[data-testid="saved-model-dependencies-panel"] select option',
   )].some(option => option.value === id), fixture.version_id)
   await versionSelect.selectOption(fixture.version_id)
+  assert.equal(await versionSelect.inputValue(), fixture.version_id)
 
   const modelButton = panel.getByTestId('saved-model-dependency-model')
     .filter({hasText: fixture.model_name})
   await modelButton.waitFor()
   assert.equal(await modelButton.count(), 1)
   await modelButton.click()
+  assert.equal(await modelButton.getAttribute('aria-pressed'), 'true')
+  console.log(`操作：选择已保存版本 ${fixture.version_id}，点击模型 ${fixture.model_name}。`)
 
   const dictionary = panel.getByTestId('saved-model-field-dictionary')
   await dictionary.waitFor({state: 'visible'})
@@ -83,6 +88,7 @@ try {
     field.description || fixture.missing_description,
   ]))
   assert.equal(await dictionary.getByTestId('saved-model-field-description-missing').count(), 1)
+  console.log(`核对：${renderedRows.length} 个字段的名称、类型、说明及可用血缘入口全部匹配。`)
 
   const downloadPromise = page.waitForEvent('download')
   await dictionary.getByTestId('saved-model-field-dictionary-download').click()
@@ -109,6 +115,7 @@ try {
     '',
   ].join('\n')
   assert.equal(markdown, expectedMarkdown)
+  console.log('下载：Markdown 文件名与完整正文匹配所选版本。')
 
   assert.deepEqual(pageErrors, [], `pageerror ${JSON.stringify(pageErrors)}`)
   assert.deepEqual(consoleErrors, [], `console.error ${JSON.stringify(consoleErrors)}`)
@@ -116,6 +123,7 @@ try {
 
   const screenshotPath = join(artifacts, 'model-data-dictionary.png')
   await dictionary.screenshot({path: screenshotPath})
+  await panel.screenshot({path: join(artifacts, 'model-data-dictionary-selection.png')})
   const verificationPath = join(artifacts, 'model-data-dictionary-verification.json')
   const expectedFields = fixture.fields.map(field => ({
     name: field.name,
@@ -181,13 +189,23 @@ def request_json(url: str, payload: dict | None = None) -> dict:
     return result
 
 
+def write_cleanup(artifacts: Path, cleanup: dict) -> None:
+    temporary = cleanup.get("temporary_directory")
+    cleanup["temporary_directory_removed"] = bool(temporary) and not Path(temporary).exists()
+    cleanup_path = artifacts / "cleanup.json"
+    cleanup_path.write_text(
+        json.dumps(cleanup, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    print(f"MODEL_DATA_DICTIONARY_CLEANUP={cleanup_path}", flush=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, add_help=False)
     options = parser.add_argument_group("选项")
     options.add_argument("-h", "--help", action="help", help="显示帮助信息并退出")
     options.add_argument(
         "--artifacts-dir", type=Path, metavar="目录",
-        help="保留截图、字段核对摘要、Markdown 和运行日志的目录",
+        help="保留截图、字段核对摘要、Markdown、运行日志和清理结果的目录",
     )
     arguments = parser.parse_args()
     if not (ROOT / "dashboard/dist/index.html").is_file():
@@ -203,10 +221,19 @@ def main() -> int:
     )
     artifacts.mkdir(parents=True, exist_ok=True)
     print(f"MODEL_DATA_DICTIONARY_ARTIFACTS_DIR={artifacts}", flush=True)
-    with tempfile.TemporaryDirectory(
-        prefix="model-data-dictionary-smoke-", dir=os.environ.get("TMPDIR")
-    ) as temporary:
+    cleanup = {
+        "server_pid": None,
+        "server_returncode": None,
+        "server_stopped": True,
+        "browser_returncode": None,
+    }
+    with ExitStack() as resources:
+        resources.callback(write_cleanup, artifacts, cleanup)
+        temporary = resources.enter_context(tempfile.TemporaryDirectory(
+            prefix="model-data-dictionary-smoke-", dir=os.environ.get("TMPDIR")
+        ))
         temporary_path = Path(temporary).resolve()
+        cleanup["temporary_directory"] = str(temporary_path)
         tables = {"orders": "order_id,amount\n1,42.5\n2,18.0\n"}
 
         with socket.socket() as probe:
@@ -217,7 +244,7 @@ def main() -> int:
         environment["TMPDIR"] = str(temporary_path)
         environment["WAREHOUSE_STUDIO_DATA"] = str(temporary_path / "studio-data")
         server_log_path = artifacts / "studio-server.log"
-        server_log = server_log_path.open("w", encoding="utf-8")
+        server_log = resources.enter_context(server_log_path.open("w", encoding="utf-8"))
         server = subprocess.Popen(
             [
                 sys.executable,
@@ -234,6 +261,8 @@ def main() -> int:
             stdout=server_log,
             stderr=subprocess.STDOUT,
         )
+        cleanup["server_pid"] = server.pid
+        cleanup["server_stopped"] = False
         try:
             for _ in range(100):
                 if server.poll() is not None:
@@ -298,7 +327,7 @@ def main() -> int:
                 "w", encoding="utf-8"
             ) as stderr_file:
                 try:
-                    subprocess.run(
+                    browser_result = subprocess.run(
                         [
                             "node",
                             "--input-type=module",
@@ -318,6 +347,10 @@ def main() -> int:
                         check=True,
                         timeout=180,
                     )
+                    cleanup["browser_returncode"] = browser_result.returncode
+                except subprocess.CalledProcessError as error:
+                    cleanup["browser_returncode"] = error.returncode
+                    raise
                 finally:
                     stdout_file.flush()
                     stderr_file.flush()
@@ -328,6 +361,7 @@ def main() -> int:
             verification_path = artifacts / "model-data-dictionary-verification.json"
             assert screenshot_path.is_file() and screenshot_path.stat().st_size > 0
             assert_readable_screenshot(screenshot_path)
+            assert_readable_screenshot(artifacts / "model-data-dictionary-selection.png")
             verification = json.loads(verification_path.read_text(encoding="utf-8"))
             expected_fields = [
                 {
@@ -351,7 +385,9 @@ def main() -> int:
                 except subprocess.TimeoutExpired:
                     server.kill()
                     server.wait(timeout=5)
-            server_log.close()
+            server_log.flush()
+            cleanup["server_returncode"] = server.poll()
+            cleanup["server_stopped"] = server.poll() is not None
             if sys.exc_info()[0] is not None:
                 print(
                     f"Studio 服务日志（{server_log_path}）：\n"
@@ -359,6 +395,8 @@ def main() -> int:
                     file=sys.stderr,
                 )
 
+    assert cleanup["server_stopped"] and cleanup["temporary_directory_removed"], cleanup
+    assert cleanup["browser_returncode"] == 0, cleanup
     print("PASS：模型字段说明书真实服务、浏览器截图、字段核对摘要与下载校验通过。")
     return 0
 
