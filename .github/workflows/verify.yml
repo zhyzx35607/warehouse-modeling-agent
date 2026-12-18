@@ -110,7 +110,7 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
       - name: 验证模型字段契约差异导出
-        run: python scripts/smoke_model_contract_export.py
+        run: python scripts/smoke_model_schema_diff.py
         working-directory: .
         env:
           TMPDIR: ${{ runner.temp }}

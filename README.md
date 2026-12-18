@@ -266,7 +266,7 @@ warehouse-model-export /tmp/daily-orders-model.json --format sql --out /tmp/dail
 
 在“模型版本差异”面板选择“变更前版本”和“变更后版本”，点击“比较模型版本”后，可按字段差异类型筛选新增、删除、类型、可空性和来源变化。类型比较字段类型，可空性比较 `nullable`，来源比较字段声明的来源表、来源列或来源表达式；新增和删除项则显示对应版本中的字段定义。
 
-可下载 Markdown 或 CSV 差异报告留存或继续处理。报告会标明比较的版本，并包含模型名、字段名、差异类别及变更前后的字段契约值；Markdown 便于阅读审阅，CSV 将差异整理为表格行，便于排序和筛选。
+可下载 Markdown 或 CSV 差异报告留存或继续处理。报告会标明比较的版本，并包含模型名、字段名、差异类别及变更前后的字段契约值；Markdown 便于阅读审阅，CSV 将差异整理为表格行，便于排序和筛选。运行 `python scripts/smoke_model_schema_diff.py` 可通过临时模型版本验证 Studio 比较界面、字段筛选和 CSV 导出内容。
 
 例如，比较 `dwd_orders` 的两个版本时，若 `total_amount` 从不可空改为可空且来源表达式由 `SUM(amount)` 改为 `SUM(net_amount)`，可分别筛选“可空性变化”和“来源变化”查看对应前后值；新版本增加的 `discount_code` 与删除的 `legacy_total` 可用新增、删除筛选查看。
 
