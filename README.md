@@ -293,46 +293,25 @@ python3 scripts/smoke_installed_model_exports.py
 
 ## 模型版本差异
 
-除了在 Studio 中比较已保存版本，也可以在仓库外比较两份模型定义 JSON。安装项目后，使用 `warehouse-model-diff` 读取含 `tables`、`columns` 和 `relationships` 的模型文件，输出沿用现有的 JSON 差异报告格式；输入路径可为相对或绝对路径，目录和文件名可包含中文及空格：
+除了在 Studio 中比较已保存版本，也可以使用正式 CLI `warehouse-model-diff` 比较两份含 `tables`、`columns` 和 `relationships` 的模型定义 JSON。先在仓库根目录安装项目，再运行仓库中的示例：
 
 ```bash
-mkdir -p "$TMPDIR/warehouse-model-export-demo/模型 输入"
-cat > "$TMPDIR/warehouse-model-export-demo/模型 输入/订单模型 变更前.json" <<'JSON'
-{
-  "tables": [
-    {
-      "name": "订单",
-      "columns": [
-        {"name": "订单编号", "type": "INTEGER"},
-        {"name": "下单金额", "type": "INTEGER"}
-      ]
-    }
-  ],
-  "relationships": []
-}
-JSON
-cat > "$TMPDIR/warehouse-model-export-demo/模型 输入/订单模型 变更后.json" <<'JSON'
-{
-  "tables": [
-    {
-      "name": "订单",
-      "columns": [
-        {"name": "订单编号", "type": "INTEGER"},
-        {"name": "下单金额", "type": "DECIMAL(12, 2)"},
-        {"name": "订单渠道", "type": "TEXT"}
-      ]
-    }
-  ],
-  "relationships": []
-}
-JSON
-cd "$TMPDIR/warehouse-model-export-demo"
-warehouse-model-diff "模型 输入/订单模型 变更前.json" "$PWD/模型 输入/订单模型 变更后.json" \
-  --output "$PWD/导出结果/订单模型 结构差异.json"
-cat "$PWD/导出结果/订单模型 结构差异.json"
+python -m pip install .
+cd examples/model_field_changes
+warehouse-model-diff before.json after.json --output report.json
 ```
 
-命令会创建尚不存在的输出目录，并显示报告的完整位置及查看提示。两个输入文件使用上述模型蓝图 JSON 格式。比较在本地完成，源模型保持原样。上面的隔离安装冒烟会在仓库外调用已安装的字典与差异命令，并读回结果。
+示例输入为[变更前模型](examples/model_field_changes/before.json)和[变更后模型](examples/model_field_changes/after.json)，生成的[差异报告](examples/model_field_changes/report.json)可直接查看。安装要求 Python 3.11 或更高版本；`python -m pip install .` 从仓库根目录安装项目并注册 CLI。比较在本地完成，只写入 `report.json`，不会修改两个输入文件。
+
+报告的 `summary` 汇总表、字段和关系的新增、删除、修改数量；`field_contracts` 中的 `table` 和 `field` 标明字段所属模型及字段名。新增项展示变更后定义，删除项展示变更前定义；类型修改可在 `before` 和 `after` 中对照。未发生变化的字段不会列入变更。
+
+要验证真实 wheel 安装、正式 CLI 和逐项核对结果，可在仓库根目录运行：
+
+```bash
+python scripts/smoke_model_field_changes.py
+```
+
+脚本会在 `TMPDIR` 下的临时目录创建隔离虚拟环境，构建并安装项目 wheel，再通过已安装的 `warehouse-model-diff` 读取上述两份模型。它会核对新增、删除、类型修改、模型归属、前后类型、变化数量和未变字段排除，并确认输入文件内容未被修改。
 
 建模工作台（`/studio`，导航名称为“建模工作台”）会在每次成功编译后保存模型版本。可按以下步骤创建两版并比较：
 

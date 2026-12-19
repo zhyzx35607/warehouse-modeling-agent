@@ -1,0 +1,140 @@
+{
+  "field_contracts": [
+    {
+      "after": {
+        "nullable": null,
+        "source": null,
+        "type": "STRING"
+      },
+      "before": {
+        "nullable": null,
+        "source": null,
+        "type": "DECIMAL"
+      },
+      "change": "modified",
+      "change_types": [
+        "type"
+      ],
+      "field": "amount",
+      "table": "订单"
+    },
+    {
+      "after": {
+        "nullable": null,
+        "source": null,
+        "type": "STRING"
+      },
+      "before": null,
+      "change": "added",
+      "change_types": [
+        "added"
+      ],
+      "field": "currency",
+      "table": "订单"
+    },
+    {
+      "after": null,
+      "before": {
+        "nullable": null,
+        "source": null,
+        "type": "STRING"
+      },
+      "change": "removed",
+      "change_types": [
+        "removed"
+      ],
+      "field": "legacy_note",
+      "table": "订单"
+    }
+  ],
+  "fields": [
+    {
+      "after": {
+        "name": "amount",
+        "type": "string"
+      },
+      "before": {
+        "name": "amount",
+        "type": "decimal"
+      },
+      "change": "modified",
+      "changed_properties": [
+        "type"
+      ],
+      "changes": {
+        "type": {
+          "after": "string",
+          "before": "decimal"
+        }
+      },
+      "name": "amount",
+      "table": "订单"
+    },
+    {
+      "after": {
+        "name": "currency",
+        "type": "string"
+      },
+      "before": null,
+      "change": "added",
+      "name": "currency",
+      "table": "订单"
+    },
+    {
+      "after": null,
+      "before": {
+        "name": "legacy_note",
+        "type": "string"
+      },
+      "change": "removed",
+      "name": "legacy_note",
+      "table": "订单"
+    }
+  ],
+  "relationships": [],
+  "summary": {
+    "added": 1,
+    "after": {
+      "fields": 3,
+      "relationships": 0,
+      "tables": 1
+    },
+    "before": {
+      "fields": 3,
+      "relationships": 0,
+      "tables": 1
+    },
+    "change_count": 3,
+    "fields": {
+      "added": 1,
+      "after": 3,
+      "before": 3,
+      "change_count": 3,
+      "modified": 1,
+      "removed": 1,
+      "total": 3
+    },
+    "modified": 1,
+    "relationships": {
+      "added": 0,
+      "after": 0,
+      "before": 0,
+      "change_count": 0,
+      "modified": 0,
+      "removed": 0,
+      "total": 0
+    },
+    "removed": 1,
+    "tables": {
+      "added": 0,
+      "after": 1,
+      "before": 1,
+      "change_count": 0,
+      "modified": 0,
+      "removed": 0,
+      "total": 0
+    },
+    "total": 3
+  },
+  "tables": []
+}

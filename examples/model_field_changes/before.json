@@ -1,0 +1,13 @@
+{
+  "tables": [
+    {
+      "name": "订单",
+      "columns": [
+        {"name": "order_id", "type": "bigint"},
+        {"name": "legacy_note", "type": "string"},
+        {"name": "amount", "type": "decimal"}
+      ]
+    }
+  ],
+  "relationships": []
+}
