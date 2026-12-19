@@ -201,7 +201,8 @@ python3 -m pytest tests/test_sensitive_samples.py tests/test_sensitive_api_outpu
 
 ```bash
 export TMPDIR="${TMPDIR:-/tmp}"
-cat > "$TMPDIR/daily-orders-model.json" <<'JSON'
+mkdir -p "$TMPDIR/warehouse-model-export-demo/模型 输入"
+cat > "$TMPDIR/warehouse-model-export-demo/模型 输入/每日订单 模型.json" <<'JSON'
 {
   "models": [
     {
@@ -243,12 +244,12 @@ cat > "$TMPDIR/daily-orders-model.json" <<'JSON'
 }
 JSON
 
-python -m warehouse_modeling_agent.model_export "$TMPDIR/daily-orders-model.json" \
-  --model daily_orders --format markdown --output "$TMPDIR/daily-orders-dictionary.md"
-python -m warehouse_modeling_agent.model_export "$TMPDIR/daily-orders-model.json" \
-  --model daily_orders --format csv --output "$TMPDIR/daily-orders-dictionary.csv"
-python -m warehouse_modeling_agent.model_export "$TMPDIR/daily-orders-model.json" \
-  --model daily_orders --format sql --output "$TMPDIR/daily-orders.sql"
+python -m warehouse_modeling_agent.model_export "$TMPDIR/warehouse-model-export-demo/模型 输入/每日订单 模型.json" \
+  --model daily_orders --format markdown --output "$TMPDIR/warehouse-model-export-demo/每日订单 字段字典.md"
+python -m warehouse_modeling_agent.model_export "$TMPDIR/warehouse-model-export-demo/模型 输入/每日订单 模型.json" \
+  --model daily_orders --format csv --output "$TMPDIR/warehouse-model-export-demo/每日订单 字段字典.csv"
+python -m warehouse_modeling_agent.model_export "$TMPDIR/warehouse-model-export-demo/模型 输入/每日订单 模型.json" \
+  --model daily_orders --format sql --output "$TMPDIR/warehouse-model-export-demo/每日订单 建表.sql"
 ```
 
 省略 `--format` 时输出规范化字段字典 JSON 到终端；可选格式为 `json`、`markdown`、`csv` 和 `sql`。输入可以是单个模型对象，或包含多个模型的 `models` 数组；多模型输入使用 `--model` 按名称选择，单模型输入可省略。`--output`（或 `--out`）将结果写入文件；省略它时写到标准输出。输入路径可用 `-` 从标准输入读取。字段可带类型、说明（`comment`，也接受 `description`）、来源、是否可空、默认值和主键标记；模型也可列出带关联键的关系。
@@ -259,17 +260,79 @@ Markdown 字段表包含字段名、类型、可空性、默认值、说明和�
 
 `sql` 只生成 SQLite 兼容的 `CREATE TABLE`，包含字段类型、非空约束和主键，不生成关联查询或外键关系。
 
-若希望使用 `warehouse-model-export` 控制台命令而非 Python 模块入口，可在已准备好的 Python 环境中从仓库根目录安装项目：
+### 首次安装后从仓库外导出
+
+控制台命令由项目安装时注册。首次使用时，在 Python 3.11 或更高版本环境中，从仓库根目录创建并启用虚拟环境，再安装项目基础依赖即可；导出不需要安装看板依赖、开发依赖或 Live 依赖。以下示例沿用上面创建的 JSON 文件，并将工作目录切换到临时示例目录，演示从仓库之外读取含中文和空格的文件路径：
 
 ```bash
-python3 -m pip install -e .
-warehouse-model-export "$TMPDIR/daily-orders-model.json" --model daily_orders \
-  --format csv --output "$TMPDIR/daily-orders-dictionary.csv"
+export TMPDIR="${TMPDIR:-/tmp}"
+warehouse_repo="$PWD"
+python3 -m venv "$TMPDIR/warehouse-model-export-venv"
+. "$TMPDIR/warehouse-model-export-venv/bin/activate"
+python -m pip install .
+
+cd "$TMPDIR/warehouse-model-export-demo"
+pwd
+warehouse-model-export "$PWD/模型 输入/每日订单 模型.json" --model daily_orders \
+  --format markdown --output "$PWD/每日订单 字段字典.md"
+warehouse-model-export "$PWD/模型 输入/每日订单 模型.json" --model daily_orders \
+  --format sql --output "$PWD/每日订单 建表.sql"
+cat "$PWD/每日订单 建表.sql"
 ```
 
-运行 `python scripts/smoke_data_dictionary.py` 可用临时多模型定义调用正式 CLI，并检查终端输出、Markdown 与 CSV 文件内容。原有 `python3 scripts/smoke_model_artifact_export.py` 可继续验证 JSON、Markdown 和建表 SQL；两个脚本均不访问外部服务，也不改动项目数据。
+`python -m pip install .` 必须在仓库根目录执行；它会构建并安装项目分发包。安装后只要虚拟环境保持启用，就可在其他工作目录调用 `warehouse-model-export`，不需要设置 `PYTHONPATH`。示例中的 `pwd` 用于确认当前目录已离开仓库；若本机将 `TMPDIR` 配置在仓库内，请改用仓库之外的临时目录。输出目录若尚不存在，命令会自动创建。写入文件成功后，命令会显示完整输出路径及打开文件查看的提示。
+
+以下命令先回到仓库根目录，再依次验证多模型字段字典、JSON 与建表 SQL，以及隔离安装后的四种导出格式和模型差异报告。导出与比较过程仅处理本地文件，安装验证需要从已配置的 Python 包索引获取构建工具和基础依赖。脚本使用临时模型，不改动项目数据。
+
+```bash
+cd "$warehouse_repo"
+python scripts/smoke_data_dictionary.py
+python3 scripts/smoke_model_artifact_export.py
+python3 scripts/smoke_installed_model_exports.py
+```
 
 ## 模型版本差异
+
+除了在 Studio 中比较已保存版本，也可以在仓库外比较两份模型定义 JSON。安装项目后，使用 `warehouse-model-diff` 读取含 `tables`、`columns` 和 `relationships` 的模型文件，输出沿用现有的 JSON 差异报告格式；输入路径可为相对或绝对路径，目录和文件名可包含中文及空格：
+
+```bash
+mkdir -p "$TMPDIR/warehouse-model-export-demo/模型 输入"
+cat > "$TMPDIR/warehouse-model-export-demo/模型 输入/订单模型 变更前.json" <<'JSON'
+{
+  "tables": [
+    {
+      "name": "订单",
+      "columns": [
+        {"name": "订单编号", "type": "INTEGER"},
+        {"name": "下单金额", "type": "INTEGER"}
+      ]
+    }
+  ],
+  "relationships": []
+}
+JSON
+cat > "$TMPDIR/warehouse-model-export-demo/模型 输入/订单模型 变更后.json" <<'JSON'
+{
+  "tables": [
+    {
+      "name": "订单",
+      "columns": [
+        {"name": "订单编号", "type": "INTEGER"},
+        {"name": "下单金额", "type": "DECIMAL(12, 2)"},
+        {"name": "订单渠道", "type": "TEXT"}
+      ]
+    }
+  ],
+  "relationships": []
+}
+JSON
+cd "$TMPDIR/warehouse-model-export-demo"
+warehouse-model-diff "模型 输入/订单模型 变更前.json" "$PWD/模型 输入/订单模型 变更后.json" \
+  --output "$PWD/导出结果/订单模型 结构差异.json"
+cat "$PWD/导出结果/订单模型 结构差异.json"
+```
+
+命令会创建尚不存在的输出目录，并显示报告的完整位置及查看提示。两个输入文件使用上述模型蓝图 JSON 格式。比较在本地完成，源模型保持原样。上面的隔离安装冒烟会在仓库外调用已安装的字典与差异命令，并读回结果。
 
 建模工作台（`/studio`，导航名称为“建模工作台”）会在每次成功编译后保存模型版本。可按以下步骤创建两版并比较：
 

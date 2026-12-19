@@ -31,6 +31,7 @@ jobs:
       - run: python -m pytest tests/test_group_summary.py -q
       - run: python scripts/smoke_query_presets.py
       - run: python scripts/smoke_data_dictionary.py
+      - run: python3 scripts/smoke_installed_model_exports.py
   dashboard:
     runs-on: ubuntu-latest
     defaults:
