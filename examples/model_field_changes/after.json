@@ -1,0 +1,13 @@
+{
+  "tables": [
+    {
+      "name": "订单",
+      "columns": [
+        {"name": "order_id", "type": "bigint"},
+        {"name": "amount", "type": "string"},
+        {"name": "currency", "type": "string"}
+      ]
+    }
+  ],
+  "relationships": []
+}
