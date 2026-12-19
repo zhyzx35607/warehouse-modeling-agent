@@ -6,6 +6,46 @@ import { join } from 'node:path'
 const require = createRequire(new URL('../dashboard/package.json', import.meta.url))
 const { chromium } = require('playwright')
 
+function parseCsv(text) {
+  const records = []
+  let record = []
+  let cell = ''
+  let quoted = false
+
+  for (let index = 0; index < text.length; index++) {
+    const character = text[index]
+    if (quoted) {
+      if (character === '"' && text[index + 1] === '"') {
+        cell += '"'
+        index++
+      } else if (character === '"') {
+        quoted = false
+      } else {
+        cell += character
+      }
+    } else if (character === '"') {
+      quoted = true
+    } else if (character === ',') {
+      record.push(cell)
+      cell = ''
+    } else if (character === '\n') {
+      record.push(cell.replace(/\r$/, ''))
+      records.push(record)
+      record = []
+      cell = ''
+    } else {
+      cell += character
+    }
+  }
+
+  assert.equal(quoted, false, 'CSV 引号必须成对')
+  if (cell || record.length) {
+    record.push(cell)
+    records.push(record)
+  }
+  return records
+}
+
 const [baseUrl, screenshotDirectory, beforeId, afterId] = process.argv.slice(2)
 assert.ok(baseUrl && screenshotDirectory && beforeId && afterId, '用法：node scripts/smoke_model_contract_export_browser.mjs <看板地址> <截图目录> <变更前版本 ID> <变更后版本 ID>')
 assert.notEqual(beforeId, afterId)
@@ -22,6 +62,7 @@ try {
     viewport: { width: 1440, height: 1000 },
   })
   const page = await context.newPage()
+  page.setDefaultTimeout(15000)
   page.on('pageerror', error => pageErrors.push(error.message))
   page.on('console', message => {
     if (message.type() === 'error') consoleErrors.push(message.text())
@@ -37,10 +78,12 @@ try {
   })
 
   const diffPanel = page.locator('section[aria-labelledby="model-diff-title"]')
-  const versionsPromise = page.waitForResponse(response =>
-    response.url().endsWith('/api/demo/v2/model-versions') && response.request().method() === 'GET',
+  const versionsPromise = page.waitForResponse(
+    response => response.url().endsWith('/api/demo/v2/model-versions')
+      && response.request().method() === 'GET',
+    { timeout: 15000 },
   )
-  await page.goto(`${baseUrl}/studio`, { waitUntil: 'networkidle' })
+  await page.goto(`${baseUrl}/studio`, { waitUntil: 'domcontentloaded', timeout: 15000 })
   const versionsResponse = await versionsPromise
   assert.equal(versionsResponse.status(), 200)
   const versions = await versionsResponse.json()
@@ -111,10 +154,44 @@ try {
   const csvDownload = await csvPromise
   assert.equal(csvDownload.suggestedFilename(), `v${beforeId}-to-v${afterId}-字段契约差异报告.csv`)
   const csv = await readFile(await csvDownload.path(), 'utf8')
-  assert.ok(csv.startsWith('"模型名称","变更前版本标签"'))
-  for (const field of ['amount', 'category', 'id', 'segment']) assert.ok(csv.includes(`"${field}"`), field)
-  assert.ok(csv.includes('"类型、可空性"'))
-  assert.ok(csv.includes('"source_column"'))
+  const [csvHeaders, ...csvRecords] = parseCsv(csv)
+  assert.deepEqual(csvHeaders, [
+    '模型名称', '变更前版本标签', '变更前版本ID', '变更后版本标签', '变更后版本ID',
+    '模型/表', '字段', '变更', '变更内容', '变更前类型', '变更前可空', '变更前来源',
+    '变更后类型', '变更后可空', '变更后来源',
+  ])
+  const csvRows = Object.fromEntries(csvRecords.map(values => [
+    values[6],
+    Object.fromEntries(csvHeaders.map((header, index) => [header, values[index]])),
+  ]))
+  assert.deepEqual(Object.keys(csvRows).sort(), ['amount', 'category', 'id', 'segment'])
+  for (const row of Object.values(csvRows)) {
+    assert.equal(row['模型名称'], 'ods_records')
+    assert.equal(row['模型/表'], 'ods_records')
+    assert.equal(row['变更前版本ID'], String(beforeId))
+    assert.equal(row['变更后版本ID'], String(afterId))
+  }
+  assert.deepEqual([
+    csvRows.amount['变更'], csvRows.amount['变更内容'],
+    csvRows.amount['变更前类型'], csvRows.amount['变更后类型'],
+    csvRows.amount['变更前可空'], csvRows.amount['变更后可空'],
+  ], ['修改', '类型、可空性', 'INTEGER', 'TEXT', '是', '否'])
+  assert.deepEqual([
+    csvRows.category['变更'], csvRows.category['变更内容'],
+    csvRows.category['变更前类型'], csvRows.category['变更后类型'],
+  ], ['删除', '删除', 'TEXT', '—'])
+  assert.deepEqual([
+    csvRows.segment['变更'], csvRows.segment['变更内容'],
+    csvRows.segment['变更前类型'], csvRows.segment['变更后类型'],
+  ], ['新增', '新增', '—', 'TEXT'])
+  assert.deepEqual([
+    csvRows.id['变更'], csvRows.id['变更内容'],
+    csvRows.id['变更前来源'], csvRows.id['变更后来源'],
+  ], ['修改', '来源', '{"source_table":"records"}', '{"source_table":"records","source_column":"id"}'])
+
+  console.log(`MODEL_CONTRACT_DIFF_FIELDS=${contracts.map(row => `${row.field}:${row.change_types.join('+')}`).join(',')}`)
+  console.log(`MODEL_CONTRACT_CSV_FIELDS=${Object.keys(csvRows).sort().join(',')}`)
+  console.log('MODEL_CONTRACT_CSV_ASSERTIONS=amount:INTEGER→TEXT/是→否;category:删除;id:来源;segment:新增')
 
   const screenshot = join(screenshotDirectory, 'model-contract-export.png')
   await contractReport.screenshot({ path: screenshot })
