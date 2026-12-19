@@ -311,7 +311,7 @@ warehouse-model-diff before.json after.json --output report.json
 python3 scripts/smoke_model_field_changes.py
 ```
 
-脚本会在 `TMPDIR` 下的临时目录创建隔离虚拟环境，启用 PEP 517 构建隔离来构建并安装项目 wheel，再通过已安装的 `warehouse-model-diff` 读取上述两份模型。它会核对新增、删除、类型修改、模型归属、前后类型、变化数量和未变字段排除，并确认输入文件内容未被修改。完整命令日志和实际生成的 JSON 报告保存在运行结束时打印的临时证据目录中。
+脚本会在 `TMPDIR` 下的临时目录创建隔离虚拟环境，启用 PEP 517 构建隔离来构建并安装项目 wheel，再通过已安装的 `warehouse-model-diff` 读取上述两份模型。它会核对新增、删除、类型修改、模型归属、前后类型、变化数量和未变字段排除；随后以同一份模型作为前后输入，实际导出独立的 `model_no_changes.json`，核对所有变化计数为零、字段及契约变更为空。两次导出完成后会统一核对临时输入与仓库样例的 SHA256，确认输入文件内容未被修改。完整命令日志和两份实际生成的 JSON 报告保存在运行结束时打印的临时证据目录中。
 
 离线复验时，可先下载构建依赖，再将 wheelhouse 路径传给同一命令；构建隔离仍保持启用：
 
