@@ -305,6 +305,33 @@ warehouse-model-diff before.json after.json --output report.json
 
 报告的 `summary` 汇总表、字段和关系的新增、删除、修改数量；`field_contracts` 中的 `table` 和 `field` 标明字段所属模型及字段名。新增项展示变更后定义，删除项展示变更前定义；类型修改可在 `before` 和 `after` 中对照。未发生变化的字段不会列入变更。
 
+窄终端示例使用两份真实模型定义，包含新增、删除和类型变更各一个长中文字段。下面的命令在仓库根目录运行；在 80 列终端中，正式 CLI 会完整显示字段名、变更类别和前后类型：
+
+```bash
+warehouse-model-diff \
+  examples/model_field_changes/narrow_before.json \
+  examples/model_field_changes/narrow_after.json \
+  --output /tmp/narrow-model-diff.json
+```
+
+```text
+字段变更（3 项）：
+  字段：订单明细事实表.客户历史收货地址核验说明及地理编码扩展
+  类别：新增
+  变更前：—
+  变更后：VARCHAR(3072) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci
+  字段：订单明细事实表.客户历史收货地址行政区划编码及收件偏好备注
+  类别：类型变更
+  变更前：VARCHAR(2048) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci
+  变更后：VARCHAR(4096) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci
+  字段：订单明细事实表.待清理的历史地址原始文本归档说明
+  类别：删除
+  变更前：TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin
+  变更后：—
+已导出到：/tmp/narrow-model-diff.json
+下一步：使用文本编辑器打开该 JSON 文件查看模型结构变更。
+```
+
 要验证真实 wheel 安装、正式 CLI 和逐项核对结果，可在仓库根目录运行以下与 Verify 工作流相同的命令：
 
 ```bash
@@ -312,6 +339,12 @@ python3 scripts/smoke_model_field_changes.py
 ```
 
 脚本会在 `TMPDIR` 下的临时目录创建隔离虚拟环境，启用 PEP 517 构建隔离来构建并安装项目 wheel，再通过已安装的 `warehouse-model-diff` 读取上述两份模型。它会核对新增、删除、类型修改、模型归属、前后类型、变化数量和未变字段排除；随后以同一份模型作为前后输入，实际导出独立的 `model_no_changes.json`，核对所有变化计数为零、字段及契约变更为空。两次导出完成后会统一核对临时输入与仓库样例的 SHA256，确认输入文件内容未被修改。完整命令日志和两份实际生成的 JSON 报告保存在运行结束时打印的临时证据目录中。
+
+另运行以下窄终端冒烟，可验证正式 CLI 在 48、80、120 和 160 列 PTY 终端中的中文字段、变更类别及前后类型完整对应、没有截断，并确认仓库及临时输入文件的 SHA256 未变：
+
+```bash
+python3 scripts/smoke_narrow_terminal_review.py
+```
 
 离线复验时，可先下载构建依赖，再将 wheelhouse 路径传给同一命令；构建隔离仍保持启用：
 

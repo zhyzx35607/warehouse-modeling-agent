@@ -1,0 +1,19 @@
+{
+  "tables": [
+    {
+      "name": "订单明细事实表",
+      "columns": [
+        {"name": "订单编号", "type": "BIGINT"},
+        {
+          "name": "客户历史收货地址行政区划编码及收件偏好备注",
+          "type": "VARCHAR(4096) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci"
+        },
+        {
+          "name": "客户历史收货地址核验说明及地理编码扩展",
+          "type": "VARCHAR(3072) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci"
+        }
+      ]
+    }
+  ],
+  "relationships": []
+}
