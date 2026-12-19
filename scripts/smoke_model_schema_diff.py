@@ -17,9 +17,17 @@ from urllib.request import Request, urlopen
 
 
 ROOT = Path(__file__).resolve().parents[1]
+REQUEST_TIMEOUT_SECONDS = 10
+SERVER_START_TIMEOUT_SECONDS = 15
+BROWSER_SMOKE_TIMEOUT_SECONDS = 90
 
 
-def request_json(url: str, payload: dict | None = None) -> dict:
+def request_json(
+    url: str,
+    payload: dict | None = None,
+    *,
+    timeout: int = REQUEST_TIMEOUT_SECONDS,
+) -> dict:
     body = None
     headers = {}
     if payload is not None:
@@ -32,7 +40,7 @@ def request_json(url: str, payload: dict | None = None) -> dict:
         method="POST" if payload is not None else "GET",
     )
     try:
-        response = urlopen(request, timeout=60)
+        response = urlopen(request, timeout=timeout)
     except HTTPError as error:
         response = error
     with response:
@@ -87,16 +95,19 @@ def main() -> int:
             )
             base_url = f"http://127.0.0.1:{port}"
             try:
-                for _ in range(50):
+                startup_deadline = time.monotonic() + SERVER_START_TIMEOUT_SECONDS
+                while True:
                     if server.poll() is not None:
                         raise RuntimeError("看板服务意外退出")
                     try:
-                        request_json(f"{base_url}/health")
+                        request_json(f"{base_url}/health", timeout=1)
                         break
                     except (URLError, TimeoutError, json.JSONDecodeError):
+                        if time.monotonic() >= startup_deadline:
+                            raise RuntimeError(
+                                f"看板服务未能在 {SERVER_START_TIMEOUT_SECONDS} 秒内启动"
+                            )
                         time.sleep(0.1)
-                else:
-                    raise RuntimeError("看板服务未能启动")
 
                 tables = {"records": "id,amount,category\n1,10,alpha\n2,20,beta\n"}
                 profiled = request_json(f"{base_url}/api/demo/v2/profile", {"tables": tables})
@@ -159,6 +170,7 @@ def main() -> int:
                     text=True,
                     capture_output=True,
                     check=False,
+                    timeout=BROWSER_SMOKE_TIMEOUT_SECONDS,
                 )
                 if browser.stdout:
                     print(browser.stdout, end="")

@@ -62,6 +62,7 @@ try {
     viewport: { width: 1440, height: 1000 },
   })
   const page = await context.newPage()
+  page.setDefaultTimeout(15000)
   page.on('pageerror', error => pageErrors.push(error.message))
   page.on('console', message => {
     if (message.type() === 'error') consoleErrors.push(message.text())
@@ -77,10 +78,12 @@ try {
   })
 
   const diffPanel = page.locator('section[aria-labelledby="model-diff-title"]')
-  const versionsPromise = page.waitForResponse(response =>
-    response.url().endsWith('/api/demo/v2/model-versions') && response.request().method() === 'GET',
+  const versionsPromise = page.waitForResponse(
+    response => response.url().endsWith('/api/demo/v2/model-versions')
+      && response.request().method() === 'GET',
+    { timeout: 15000 },
   )
-  await page.goto(`${baseUrl}/studio`, { waitUntil: 'networkidle' })
+  await page.goto(`${baseUrl}/studio`, { waitUntil: 'domcontentloaded', timeout: 15000 })
   const versionsResponse = await versionsPromise
   assert.equal(versionsResponse.status(), 200)
   const versions = await versionsResponse.json()
@@ -185,6 +188,10 @@ try {
     csvRows.id['变更'], csvRows.id['变更内容'],
     csvRows.id['变更前来源'], csvRows.id['变更后来源'],
   ], ['修改', '来源', '{"source_table":"records"}', '{"source_table":"records","source_column":"id"}'])
+
+  console.log(`MODEL_CONTRACT_DIFF_FIELDS=${contracts.map(row => `${row.field}:${row.change_types.join('+')}`).join(',')}`)
+  console.log(`MODEL_CONTRACT_CSV_FIELDS=${Object.keys(csvRows).sort().join(',')}`)
+  console.log('MODEL_CONTRACT_CSV_ASSERTIONS=amount:INTEGER→TEXT/是→否;category:删除;id:来源;segment:新增')
 
   const screenshot = join(screenshotDirectory, 'model-contract-export.png')
   await contractReport.screenshot({ path: screenshot })
