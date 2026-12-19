@@ -266,6 +266,7 @@ Markdown 字段表包含字段名、类型、可空性、默认值、说明和�
 
 ```bash
 export TMPDIR="${TMPDIR:-/tmp}"
+warehouse_repo="$PWD"
 python3 -m venv "$TMPDIR/warehouse-model-export-venv"
 . "$TMPDIR/warehouse-model-export-venv/bin/activate"
 python -m pip install .
@@ -281,7 +282,14 @@ cat "$PWD/每日订单 建表.sql"
 
 `python -m pip install .` 必须在仓库根目录执行；它会构建并安装项目分发包。安装后只要虚拟环境保持启用，就可在其他工作目录调用 `warehouse-model-export`，不需要设置 `PYTHONPATH`。示例中的 `pwd` 用于确认当前目录已离开仓库；若本机将 `TMPDIR` 配置在仓库内，请改用仓库之外的临时目录。输出目录若尚不存在，命令会自动创建。写入文件成功后，命令会显示完整输出路径及打开文件查看的提示。
 
-运行 `python scripts/smoke_data_dictionary.py` 可用临时多模型定义调用正式 CLI，并检查终端输出、Markdown 与 CSV 文件内容。`python3 scripts/smoke_model_artifact_export.py` 可继续验证 JSON、Markdown 和建表 SQL；`python3 scripts/smoke_installed_model_exports.py` 会构建并隔离安装临时 wheel，在仓库外验证已安装命令的四种导出格式。三个脚本均不访问外部服务，也不改动项目数据。
+以下命令先回到仓库根目录，再依次验证多模型字段字典、JSON 与建表 SQL，以及隔离安装后的四种导出格式和模型差异报告。导出与比较过程仅处理本地文件，安装验证需要从已配置的 Python 包索引获取构建工具和基础依赖。脚本使用临时模型，不改动项目数据。
+
+```bash
+cd "$warehouse_repo"
+python scripts/smoke_data_dictionary.py
+python3 scripts/smoke_model_artifact_export.py
+python3 scripts/smoke_installed_model_exports.py
+```
 
 ## 模型版本差异
 
@@ -324,7 +332,7 @@ warehouse-model-diff "模型 输入/订单模型 变更前.json" "$PWD/模型 �
 cat "$PWD/导出结果/订单模型 结构差异.json"
 ```
 
-命令会创建尚不存在的输出目录，并显示报告的完整位置及查看提示。两个输入文件应是模型蓝图 JSON，而不是模型导出字段字典；该命令只比较文件，不连接数据库或修改源模型。运行 `python3 scripts/smoke_installed_model_exports.py` 会实际构建并安装 wheel，在仓库外调用已安装的字典与差异命令并读回结果。
+命令会创建尚不存在的输出目录，并显示报告的完整位置及查看提示。两个输入文件使用上述模型蓝图 JSON 格式。比较在本地完成，源模型保持原样。上面的隔离安装冒烟会在仓库外调用已安装的字典与差异命令，并读回结果。
 
 建模工作台（`/studio`，导航名称为“建模工作台”）会在每次成功编译后保存模型版本。可按以下步骤创建两版并比较：
 
