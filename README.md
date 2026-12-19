@@ -308,7 +308,7 @@ warehouse-model-diff before.json after.json --output report.json
 要验证真实 wheel 安装、正式 CLI 和逐项核对结果，可在仓库根目录运行：
 
 ```bash
-python scripts/smoke_model_field_changes.py
+python3 scripts/smoke_model_field_changes.py
 ```
 
 脚本会在 `TMPDIR` 下的临时目录创建隔离虚拟环境，构建并安装项目 wheel，再通过已安装的 `warehouse-model-diff` 读取上述两份模型。它会核对新增、删除、类型修改、模型归属、前后类型、变化数量和未变字段排除，并确认输入文件内容未被修改。

@@ -173,17 +173,18 @@ def main() -> int:
     environment = clean_environment(temporary_directory, artifacts_root / "pip-cache")
     copy_build_sources(build_source)
 
+    build_command = [
+        sys.executable,
+        "-m",
+        "pip",
+        "wheel",
+        "--no-deps",
+    ]
+    if not os.environ.get("WAREHOUSE_BUILD_WHEELHOUSE"):
+        build_command.append("--no-build-isolation")
+    build_command.extend(("--wheel-dir", str(wheelhouse), str(build_source)))
     run_checked(
-        [
-            sys.executable,
-            "-m",
-            "pip",
-            "wheel",
-            "--no-deps",
-            "--wheel-dir",
-            str(wheelhouse),
-            str(build_source),
-        ],
+        build_command,
         cwd=artifacts_root,
         environment=environment,
         logs_directory=logs_directory,
