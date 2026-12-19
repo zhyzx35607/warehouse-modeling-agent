@@ -201,7 +201,8 @@ python3 -m pytest tests/test_sensitive_samples.py tests/test_sensitive_api_outpu
 
 ```bash
 export TMPDIR="${TMPDIR:-/tmp}"
-cat > "$TMPDIR/daily-orders-model.json" <<'JSON'
+mkdir -p "$TMPDIR/warehouse-model-export-demo/模型 输入"
+cat > "$TMPDIR/warehouse-model-export-demo/模型 输入/每日订单 模型.json" <<'JSON'
 {
   "models": [
     {
@@ -243,12 +244,12 @@ cat > "$TMPDIR/daily-orders-model.json" <<'JSON'
 }
 JSON
 
-python -m warehouse_modeling_agent.model_export "$TMPDIR/daily-orders-model.json" \
-  --model daily_orders --format markdown --output "$TMPDIR/daily-orders-dictionary.md"
-python -m warehouse_modeling_agent.model_export "$TMPDIR/daily-orders-model.json" \
-  --model daily_orders --format csv --output "$TMPDIR/daily-orders-dictionary.csv"
-python -m warehouse_modeling_agent.model_export "$TMPDIR/daily-orders-model.json" \
-  --model daily_orders --format sql --output "$TMPDIR/daily-orders.sql"
+python -m warehouse_modeling_agent.model_export "$TMPDIR/warehouse-model-export-demo/模型 输入/每日订单 模型.json" \
+  --model daily_orders --format markdown --output "$TMPDIR/warehouse-model-export-demo/每日订单 字段字典.md"
+python -m warehouse_modeling_agent.model_export "$TMPDIR/warehouse-model-export-demo/模型 输入/每日订单 模型.json" \
+  --model daily_orders --format csv --output "$TMPDIR/warehouse-model-export-demo/每日订单 字段字典.csv"
+python -m warehouse_modeling_agent.model_export "$TMPDIR/warehouse-model-export-demo/模型 输入/每日订单 模型.json" \
+  --model daily_orders --format sql --output "$TMPDIR/warehouse-model-export-demo/每日订单 建表.sql"
 ```
 
 省略 `--format` 时输出规范化字段字典 JSON 到终端；可选格式为 `json`、`markdown`、`csv` 和 `sql`。输入可以是单个模型对象，或包含多个模型的 `models` 数组；多模型输入使用 `--model` 按名称选择，单模型输入可省略。`--output`（或 `--out`）将结果写入文件；省略它时写到标准输出。输入路径可用 `-` 从标准输入读取。字段可带类型、说明（`comment`，也接受 `description`）、来源、是否可空、默认值和主键标记；模型也可列出带关联键的关系。
@@ -259,15 +260,28 @@ Markdown 字段表包含字段名、类型、可空性、默认值、说明和�
 
 `sql` 只生成 SQLite 兼容的 `CREATE TABLE`，包含字段类型、非空约束和主键，不生成关联查询或外键关系。
 
-若希望使用 `warehouse-model-export` 控制台命令而非 Python 模块入口，可在已准备好的 Python 环境中从仓库根目录安装项目：
+### 首次安装后从仓库外导出
+
+控制台命令由项目安装时注册。首次使用时，在 Python 3.11 或更高版本环境中，从仓库根目录创建并启用虚拟环境，再安装项目基础依赖即可；导出不需要安装看板依赖、开发依赖或 Live 依赖。以下示例沿用上面创建的 JSON 文件，并将工作目录切换到临时示例目录，演示从仓库之外读取含中文和空格的文件路径：
 
 ```bash
-python3 -m pip install -e .
-warehouse-model-export "$TMPDIR/daily-orders-model.json" --model daily_orders \
-  --format csv --output "$TMPDIR/daily-orders-dictionary.csv"
+export TMPDIR="${TMPDIR:-/tmp}"
+python3 -m venv "$TMPDIR/warehouse-model-export-venv"
+. "$TMPDIR/warehouse-model-export-venv/bin/activate"
+python -m pip install .
+
+cd "$TMPDIR/warehouse-model-export-demo"
+pwd
+warehouse-model-export "$PWD/模型 输入/每日订单 模型.json" --model daily_orders \
+  --format markdown --output "$PWD/每日订单 字段字典.md"
+warehouse-model-export "$PWD/模型 输入/每日订单 模型.json" --model daily_orders \
+  --format sql --output "$PWD/每日订单 建表.sql"
+cat "$PWD/每日订单 建表.sql"
 ```
 
-运行 `python scripts/smoke_data_dictionary.py` 可用临时多模型定义调用正式 CLI，并检查终端输出、Markdown 与 CSV 文件内容。原有 `python3 scripts/smoke_model_artifact_export.py` 可继续验证 JSON、Markdown 和建表 SQL；两个脚本均不访问外部服务，也不改动项目数据。
+`python -m pip install .` 必须在仓库根目录执行；它会构建并安装项目分发包。安装后只要虚拟环境保持启用，就可在其他工作目录调用 `warehouse-model-export`，不需要设置 `PYTHONPATH`。示例中的 `pwd` 用于确认当前目录已离开仓库；若本机将 `TMPDIR` 配置在仓库内，请改用仓库之外的临时目录。输出目录若尚不存在，命令会自动创建。写入文件成功后，命令会显示完整输出路径及打开文件查看的提示。
+
+运行 `python scripts/smoke_data_dictionary.py` 可用临时多模型定义调用正式 CLI，并检查终端输出、Markdown 与 CSV 文件内容。`python3 scripts/smoke_model_artifact_export.py` 可继续验证 JSON、Markdown 和建表 SQL；`python3 scripts/smoke_installed_model_exports.py` 会构建并隔离安装临时 wheel，在仓库外验证已安装命令的四种导出格式。三个脚本均不访问外部服务，也不改动项目数据。
 
 ## 模型版本差异
 

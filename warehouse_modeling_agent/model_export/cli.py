@@ -62,7 +62,7 @@ def _parser() -> argparse.ArgumentParser:
         dest="output",
         type=Path,
         metavar="文件",
-        help="输出文件；省略时写到标准输出",
+        help="输出文件；成功后显示完整路径，省略时写到标准输出",
     )
     return parser
 
@@ -170,6 +170,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             "sql": render_create_table_sql,
         }
         _write_output(renderers[args.format](dictionary), args.output)
+        if args.output is not None:
+            print(f"已导出到：{args.output.resolve()}")
+            print("下一步：使用文本编辑器打开该文件查看。")
     except json.JSONDecodeError as exc:
         print(
             f"错误：JSON 格式无效（第 {exc.lineno} 行，第 {exc.colno} 列）：{exc.msg}",

@@ -130,7 +130,9 @@ def main() -> int:
             input_path, "--format", "markdown", "--output", str(markdown_path)
         )
         csv_result = run_cli(input_path, "--format", "csv", "--output", str(csv_path))
-        assert not markdown_result.stdout and not csv_result.stdout
+        assert str(markdown_path.resolve()) in markdown_result.stdout
+        assert str(csv_path.resolve()) in csv_result.stdout
+        assert "文本编辑器" in markdown_result.stdout and "文本编辑器" in csv_result.stdout
         assert markdown_path.is_file() and csv_path.is_file()
 
         csv_rows = list(csv.reader(csv_path.read_text(encoding="utf-8").splitlines()))
