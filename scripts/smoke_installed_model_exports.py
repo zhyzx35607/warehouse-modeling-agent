@@ -186,6 +186,7 @@ def verify_dictionary_exports(
 
 def verify_installed_diff(
     python: Path,
+    diff_cli: Path,
     workspace: Path,
     before_path: Path,
     after_path: Path,
@@ -196,9 +197,8 @@ def verify_installed_diff(
     probe_code = (
         "import json; from pathlib import Path; "
         "import warehouse_demo.model_diff as diff; "
-        "import warehouse_modeling_agent.model_export.cli as export_cli; "
         "print(json.dumps([str(Path(diff.__file__).resolve()), "
-        "str(Path(export_cli.__file__).resolve())]))"
+        "str(Path(__import__('warehouse_demo.model_diff_cli', fromlist=['main']).__file__).resolve())]))"
     )
     probe = run_checked(
         [str(python), "-c", probe_code],
@@ -210,29 +210,16 @@ def verify_installed_diff(
     for module_path in json.loads(probe.stdout):
         assert Path(module_path).is_relative_to(python.parent.parent), module_path
 
-    diff_code = """
-import json
-from pathlib import Path
-import sys
-from warehouse_demo.model_diff import compare_models
-
-before = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-after = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
-report = compare_models(before, after)
-Path(sys.argv[3]).write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-"""
-    run_checked(
-        [
-            str(python), "-c", diff_code,
-            str(before_path),
-            str(after_path.relative_to(workspace)),
-            str(report_path),
-        ],
+    result = run_checked(
+        [str(diff_cli), str(before_path), str(after_path.relative_to(workspace)), "--output", str(report_path)],
         cwd=workspace,
         environment=environment,
         logs_directory=logs_directory,
-        log_name="installed-model-diff",
+        log_name="cli-model-diff",
+        display_output=True,
     )
+    assert str(report_path.resolve()) in result.stdout, result.stdout
+    assert "文本编辑器" in result.stdout, result.stdout
     report = json.loads(report_path.read_text(encoding="utf-8"))
     contracts = {contract["field"]: contract for contract in report["field_contracts"]}
     assert contracts["下单金额"]["change"] == "modified", contracts["下单金额"]
@@ -309,6 +296,9 @@ def main() -> int:
     cli = scripts_directory / (
         "warehouse-model-export.exe" if os.name == "nt" else "warehouse-model-export"
     )
+    diff_cli = scripts_directory / (
+        "warehouse-model-diff.exe" if os.name == "nt" else "warehouse-model-diff"
+    )
     run_checked(
         [str(python), "-m", "pip", "install", str(wheels[0])],
         cwd=workspace,
@@ -317,6 +307,7 @@ def main() -> int:
         log_name="install-wheel",
     )
     assert cli.is_file(), f"wheel 没有注册控制台命令：{cli}"
+    assert diff_cli.is_file(), f"wheel 没有注册控制台命令：{diff_cli}"
 
     input_directory = workspace / "模型 输入"
     input_directory.mkdir()
@@ -386,6 +377,7 @@ def main() -> int:
     report_path = output_directory / "模型差异 报告.json"
     verify_installed_diff(
         python,
+        diff_cli,
         workspace,
         before_path,
         after_path,
@@ -406,7 +398,7 @@ def main() -> int:
         "virtual_environment": str(virtual_environment),
         "workspace": str(workspace),
         "installed_command": str(cli),
-        "model_diff_entry": "warehouse_demo.model_diff.compare_models（已安装模块）",
+        "model_diff_command": str(diff_cli),
         "exports": {name: str(output_directory / f"每日订单 字段字典.{suffix}") for name, suffix in (
             ("json", "json"),
             ("markdown", "md"),

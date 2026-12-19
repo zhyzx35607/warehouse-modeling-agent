@@ -285,6 +285,47 @@ cat "$PWD/每日订单 建表.sql"
 
 ## 模型版本差异
 
+除了在 Studio 中比较已保存版本，也可以在仓库外比较两份模型定义 JSON。安装项目后，使用 `warehouse-model-diff` 读取含 `tables`、`columns` 和 `relationships` 的模型文件，输出沿用现有的 JSON 差异报告格式；输入路径可为相对或绝对路径，目录和文件名可包含中文及空格：
+
+```bash
+mkdir -p "$TMPDIR/warehouse-model-export-demo/模型 输入"
+cat > "$TMPDIR/warehouse-model-export-demo/模型 输入/订单模型 变更前.json" <<'JSON'
+{
+  "tables": [
+    {
+      "name": "订单",
+      "columns": [
+        {"name": "订单编号", "type": "INTEGER"},
+        {"name": "下单金额", "type": "INTEGER"}
+      ]
+    }
+  ],
+  "relationships": []
+}
+JSON
+cat > "$TMPDIR/warehouse-model-export-demo/模型 输入/订单模型 变更后.json" <<'JSON'
+{
+  "tables": [
+    {
+      "name": "订单",
+      "columns": [
+        {"name": "订单编号", "type": "INTEGER"},
+        {"name": "下单金额", "type": "DECIMAL(12, 2)"},
+        {"name": "订单渠道", "type": "TEXT"}
+      ]
+    }
+  ],
+  "relationships": []
+}
+JSON
+cd "$TMPDIR/warehouse-model-export-demo"
+warehouse-model-diff "模型 输入/订单模型 变更前.json" "$PWD/模型 输入/订单模型 变更后.json" \
+  --output "$PWD/导出结果/订单模型 结构差异.json"
+cat "$PWD/导出结果/订单模型 结构差异.json"
+```
+
+命令会创建尚不存在的输出目录，并显示报告的完整位置及查看提示。两个输入文件应是模型蓝图 JSON，而不是模型导出字段字典；该命令只比较文件，不连接数据库或修改源模型。运行 `python3 scripts/smoke_installed_model_exports.py` 会实际构建并安装 wheel，在仓库外调用已安装的字典与差异命令并读回结果。
+
 建模工作台（`/studio`，导航名称为“建模工作台”）会在每次成功编译后保存模型版本。可按以下步骤创建两版并比较：
 
 1. 打开 `http://127.0.0.1:8000/studio`，导入或探查数据，检查蓝图；在“编辑蓝图 JSON”中调整表、字段或字段类型。
