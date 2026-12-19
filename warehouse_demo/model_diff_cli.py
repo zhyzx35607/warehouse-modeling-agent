@@ -4,7 +4,9 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import shutil
 import sys
+import unicodedata
 from collections.abc import Sequence
 
 from .model_diff import compare_models, serialize_report
@@ -44,6 +46,91 @@ def _read_model(path: Path):
     return json.loads(path.read_text(encoding="utf-8-sig"))
 
 
+def _display_width(value: str) -> int:
+    return sum(
+        0
+        if unicodedata.combining(character)
+        else 2
+        if unicodedata.east_asian_width(character) in {"F", "W"}
+        else 1
+        for character in value
+    )
+
+
+def _wrap_terminal_line(value: str, width: int, continuation: str = "    ") -> list[str]:
+    width = max(1, width)
+    if _display_width(continuation) >= width:
+        continuation = " " * max(0, width - 1)
+    lines: list[str] = []
+    line = ""
+    line_width = 0
+    for character in value:
+        character_width = _display_width(character)
+        if line and line_width + character_width > width:
+            lines.append(line)
+            line = continuation
+            line_width = _display_width(continuation)
+        line += character
+        line_width += character_width
+    if line:
+        lines.append(line)
+    return lines
+
+
+def _change_label(change: dict) -> str:
+    if change["change"] == "added":
+        return "新增"
+    if change["change"] == "removed":
+        return "删除"
+    if "type" in change.get("changed_properties", []):
+        return "类型变更"
+    return "字段修改"
+
+
+def _field_type(field: object) -> str:
+    if not isinstance(field, dict):
+        return "—"
+    value = field.get("type", field.get("data_type"))
+    if value is None or not str(value).strip():
+        return "未声明"
+    return str(value).strip()
+
+
+def _render_field_changes(report: dict, width: int) -> str:
+    changes = report.get("fields", [])
+    lines = [f"字段变更（{len(changes)} 项）："]
+    if not changes:
+        lines.append("  无字段变更")
+    elif width >= 120:
+        for change in changes:
+            before_type = _field_type(change.get("before"))
+            after_type = _field_type(change.get("after"))
+            row = (
+                f"{_change_label(change)} {change['table']}.{change['name']} | "
+                f"{before_type} → {after_type}"
+            )
+            lines.extend(_wrap_terminal_line(row, width, continuation="  "))
+    else:
+        for change in changes:
+            lines.extend(
+                _wrap_terminal_line(
+                    f"  字段：{change['table']}.{change['name']}", width
+                )
+            )
+            lines.extend(_wrap_terminal_line(f"  类别：{_change_label(change)}", width))
+            lines.extend(
+                _wrap_terminal_line(
+                    f"  变更前：{_field_type(change.get('before'))}", width
+                )
+            )
+            lines.extend(
+                _wrap_terminal_line(
+                    f"  变更后：{_field_type(change.get('after'))}", width
+                )
+            )
+    return "\n".join(lines)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
@@ -54,6 +141,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             args.output.parent.mkdir(parents=True, exist_ok=True)
             args.output.write_text(content + "\n", encoding="utf-8", newline="")
+            if sys.stdout.isatty():
+                terminal_width = shutil.get_terminal_size(fallback=(80, 24)).columns
+                print(_render_field_changes(report, terminal_width))
             print(f"已导出到：{args.output.resolve()}")
             print("下一步：使用文本编辑器打开该 JSON 文件查看模型结构变更。")
     except json.JSONDecodeError as exc:
