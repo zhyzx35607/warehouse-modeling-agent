@@ -14,7 +14,6 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGES = ("warehouse_demo", "warehouse_modeling", "warehouse_modeling_agent", "wren_agent")
 
 
 def run(command: list[str], *, cwd: Path, environment: dict[str, str]) -> subprocess.CompletedProcess[str]:
@@ -54,6 +53,15 @@ def assert_read_only_fixture(fixture: Path, paths: tuple[Path, ...]) -> None:
 def main() -> int:
     before = ROOT / "examples/model_field_changes/before.json"
     after = ROOT / "examples/model_field_changes/after.json"
+    cli = shutil.which("warehouse-model-diff")
+    if cli is None:
+        raise RuntimeError(
+            "未找到正式 CLI warehouse-model-diff；请先执行 CI 中的 pip install -e '.[live,dev]'"
+        )
+    cli_path = Path(cli).resolve()
+    if not cli_path.is_file():
+        raise RuntimeError(f"正式 CLI 路径不存在：{cli_path}")
+
     source_hashes = tuple(hashlib.sha256(path.read_bytes()).hexdigest() for path in (before, after))
     temporary_base = Path(tempfile.gettempdir()).resolve()
     if temporary_base.is_relative_to(ROOT):
@@ -63,20 +71,11 @@ def main() -> int:
         prefix="warehouse-model-migration-preview-", dir=temporary_base
     ) as temporary:
         artifacts = Path(temporary)
-        source = artifacts / "source"
-        wheelhouse = artifacts / "wheels"
         workspace = artifacts / "workspace"
         fixture = workspace / "模型样例"
         output = artifacts / "输出" / "migration.sql"
-        for directory in (source, wheelhouse, fixture, output.parent):
+        for directory in (workspace, fixture, output.parent):
             directory.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(ROOT / "pyproject.toml", source / "pyproject.toml")
-        for package in PACKAGES:
-            shutil.copytree(
-                ROOT / package,
-                source / package,
-                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
-            )
 
         environment = {
             name: value
@@ -94,40 +93,6 @@ def main() -> int:
                 "PIP_NO_CACHE_DIR": "1",
             }
         )
-        run(
-            [
-                sys.executable,
-                "-m",
-                "pip",
-                "wheel",
-                "--no-deps",
-                "--no-build-isolation",
-                "--no-index",
-                "--wheel-dir",
-                str(wheelhouse),
-                str(source),
-            ],
-            cwd=artifacts,
-            environment=environment,
-        )
-        wheels = list(wheelhouse.glob("*.whl"))
-        assert len(wheels) == 1, f"预期构建一个项目 wheel，实际为：{wheels}"
-
-        virtual_environment = artifacts / "venv"
-        run(
-            [sys.executable, "-m", "venv", str(virtual_environment)],
-            cwd=workspace,
-            environment=environment,
-        )
-        scripts = virtual_environment / "bin"
-        python = scripts / "python"
-        cli = scripts / "warehouse-model-diff"
-        run(
-            [str(python), "-m", "pip", "install", "--no-deps", "--no-index", str(wheels[0])],
-            cwd=workspace,
-            environment=environment,
-        )
-        assert cli.is_file(), "安装 wheel 后未注册 warehouse-model-diff 命令"
 
         smoke_before = fixture / before.name
         smoke_after = fixture / after.name
@@ -140,7 +105,7 @@ def main() -> int:
         fixture_hashes = tuple(
             hashlib.sha256(path.read_bytes()).hexdigest() for path in smoke_inputs
         )
-        command = [str(cli), str(smoke_before), str(smoke_after), "--migration"]
+        command = [str(cli_path), str(smoke_before), str(smoke_after), "--migration"]
         try:
             assert_read_only_fixture(fixture, smoke_inputs)
             preview = run(command, cwd=workspace, environment=environment)
