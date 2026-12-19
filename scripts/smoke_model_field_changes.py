@@ -180,8 +180,6 @@ def main() -> int:
         "wheel",
         "--no-deps",
     ]
-    if not os.environ.get("WAREHOUSE_BUILD_WHEELHOUSE"):
-        build_command.append("--no-build-isolation")
     build_command.extend(("--wheel-dir", str(wheelhouse), str(build_source)))
     run_checked(
         build_command,

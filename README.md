@@ -305,13 +305,21 @@ warehouse-model-diff before.json after.json --output report.json
 
 报告的 `summary` 汇总表、字段和关系的新增、删除、修改数量；`field_contracts` 中的 `table` 和 `field` 标明字段所属模型及字段名。新增项展示变更后定义，删除项展示变更前定义；类型修改可在 `before` 和 `after` 中对照。未发生变化的字段不会列入变更。
 
-要验证真实 wheel 安装、正式 CLI 和逐项核对结果，可在仓库根目录运行：
+要验证真实 wheel 安装、正式 CLI 和逐项核对结果，可在仓库根目录运行以下与 Verify 工作流相同的命令：
 
 ```bash
 python3 scripts/smoke_model_field_changes.py
 ```
 
-脚本会在 `TMPDIR` 下的临时目录创建隔离虚拟环境，构建并安装项目 wheel，再通过已安装的 `warehouse-model-diff` 读取上述两份模型。它会核对新增、删除、类型修改、模型归属、前后类型、变化数量和未变字段排除，并确认输入文件内容未被修改。
+脚本会在 `TMPDIR` 下的临时目录创建隔离虚拟环境，启用 PEP 517 构建隔离来构建并安装项目 wheel，再通过已安装的 `warehouse-model-diff` 读取上述两份模型。它会核对新增、删除、类型修改、模型归属、前后类型、变化数量和未变字段排除，并确认输入文件内容未被修改。完整命令日志和实际生成的 JSON 报告保存在运行结束时打印的临时证据目录中。
+
+离线复验时，可先下载构建依赖，再将 wheelhouse 路径传给同一命令；构建隔离仍保持启用：
+
+```bash
+wheelhouse="$(mktemp -d)"
+python3 -m pip download --only-binary=:all: --no-deps --dest "$wheelhouse" 'setuptools>=75.0'
+WAREHOUSE_BUILD_WHEELHOUSE="$wheelhouse" python3 scripts/smoke_model_field_changes.py
+```
 
 建模工作台（`/studio`，导航名称为“建模工作台”）会在每次成功编译后保存模型版本。可按以下步骤创建两版并比较：
 
