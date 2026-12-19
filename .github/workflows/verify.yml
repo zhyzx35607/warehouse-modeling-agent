@@ -33,6 +33,7 @@ jobs:
       - run: python scripts/smoke_data_dictionary.py
       - run: python3 scripts/smoke_installed_model_exports.py
       - run: python3 scripts/smoke_model_field_changes.py
+      - run: python3 scripts/smoke_model_migration_preview.py
       - run: python3 scripts/smoke_narrow_terminal_review.py
   dashboard:
     runs-on: ubuntu-latest

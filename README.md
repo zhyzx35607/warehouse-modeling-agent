@@ -305,6 +305,17 @@ warehouse-model-diff before.json after.json --output report.json
 
 报告的 `summary` 汇总表、字段和关系的新增、删除、修改数量；`field_contracts` 中的 `table` 和 `field` 标明字段所属模型及字段名。新增项展示变更后定义，删除项展示变更前定义；类型修改可在 `before` 和 `after` 中对照。未发生变化的字段不会列入变更。
 
+### 从字段差异生成 SQL 迁移草稿
+
+也可以将同一组模型定义差异输出为 SQL 草稿。省略输出路径时，草稿会写到终端；新增字段会生成新增列语句，字段类型变更会生成类型调整语句，已删除字段会生成带有醒目标注的破坏性 `DROP COLUMN` 语句，需人工重点审阅：
+
+```bash
+warehouse-model-diff before.json after.json --migration
+warehouse-model-diff before.json after.json --migration --output migration.sql
+```
+
+`--output migration.sql` 会将草稿保存到指定文件。迁移 SQL 仅供预览和人工审阅；该 CLI 不连接数据库，也不会执行 SQL 或修改数据库。运行 `python scripts/smoke_model_migration_preview.py` 可冒烟验证迁移草稿的生成和预览行为。
+
 窄终端示例使用两份真实模型定义，包含新增、删除和类型变更各一个长中文字段。下面的命令在仓库根目录运行；在 80 列终端中，正式 CLI 会完整显示字段名、变更类别和前后类型：
 
 ```bash
