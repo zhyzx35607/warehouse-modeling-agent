@@ -11,6 +11,7 @@ from typing import Any
 from . import (
     build_field_dictionary,
     render_create_table_sql,
+    render_dictionary_csv,
     render_dictionary_json,
     render_dictionary_markdown,
 )
@@ -26,9 +27,10 @@ class ChineseHelpFormatter(argparse.HelpFormatter):
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="读取 JSON 模型定义，导出字段字典或 CREATE TABLE SQL。",
+        description="读取 JSON 模型定义，导出字段字典、字段说明或 CREATE TABLE SQL。",
         epilog=(
             "示例：warehouse-model-export model.json --format markdown --output model.md；"
+            "多模型文件可使用 --model 指定模型名称；"
             "也可将输入路径设为 -，从标准输入读取"
         ),
         formatter_class=ChineseHelpFormatter,
@@ -45,9 +47,14 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--format",
-        choices=("json", "markdown", "sql"),
+        choices=("json", "markdown", "csv", "sql"),
         default="json",
-        help="输出格式：json（字段字典，默认）、markdown（字段说明）或 sql（建表语句）",
+        help="输出格式：json（字段字典，默认）、markdown（字段说明）、csv（CSV 字段字典）或 sql（建表语句）",
+    )
+    parser.add_argument(
+        "--model",
+        metavar="模型名",
+        help="从含多个模型的 JSON 中按名称选择模型；单模型输入可省略",
     )
     parser.add_argument(
         "--output",
@@ -90,6 +97,38 @@ def _read_input(path: Path) -> str:
     return path.read_text(encoding="utf-8-sig")
 
 
+def _select_model(value: Any, requested_name: str | None) -> Any:
+    if isinstance(value, dict) and "models" in value:
+        models = value["models"]
+        if not isinstance(models, list):
+            raise ValueError("JSON 中的 models 必须是数组")
+        if not models:
+            raise ValueError("JSON 中的 models 数组不能为空")
+    else:
+        models = [value]
+
+    if requested_name is None:
+        if len(models) > 1:
+            raise ValueError("输入包含多个模型，请使用 --model 指定模型名称")
+        return models[0]
+
+    requested_name = requested_name.strip()
+    if not requested_name:
+        raise ValueError("--model 模型名不能为空")
+    matches = [
+        model
+        for model in models
+        if isinstance(model, dict)
+        and isinstance(model.get("name"), str)
+        and model["name"].strip() == requested_name
+    ]
+    if not matches:
+        raise ValueError(f"未找到名称为“{requested_name}”的模型")
+    if len(matches) > 1:
+        raise ValueError(f"模型名称“{requested_name}”不唯一")
+    return matches[0]
+
+
 def _write_output(content: str, output: Path | None) -> None:
     if content and not content.endswith("\n"):
         content += "\n"
@@ -105,7 +144,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     args = _parser().parse_args(argv)
     try:
-        model = json.loads(_read_input(args.input))
+        model = _select_model(json.loads(_read_input(args.input)), args.model)
         dictionary = build_field_dictionary(model)
         if not dictionary["fields"]:
             print(
@@ -127,6 +166,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         renderers = {
             "json": render_dictionary_json,
             "markdown": render_dictionary_markdown,
+            "csv": render_dictionary_csv,
             "sql": render_create_table_sql,
         }
         _write_output(renderers[args.format](dictionary), args.output)

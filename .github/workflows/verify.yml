@@ -30,6 +30,7 @@ jobs:
       - run: python -m pytest tests -q
       - run: python -m pytest tests/test_group_summary.py -q
       - run: python scripts/smoke_query_presets.py
+      - run: python scripts/smoke_data_dictionary.py
   dashboard:
     runs-on: ubuntu-latest
     defaults:

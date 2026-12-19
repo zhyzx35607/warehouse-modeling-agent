@@ -1,0 +1,45 @@
+{
+  "models": [
+    {
+      "name": "orders_daily",
+      "description": "每日订单汇总。",
+      "fields": [
+        {
+          "name": "order_id",
+          "type": "BIGINT",
+          "nullable": false,
+          "default": 0,
+          "comment": "订单唯一标识。",
+          "source_table": "ods_orders",
+          "source_column": "order_id"
+        },
+        {
+          "name": "customer_id",
+          "type": "VARCHAR(32)",
+          "nullable": true,
+          "default": "unknown",
+          "description": "下单客户编号。",
+          "source_table": "ods_orders",
+          "source_column": "customer_id"
+        },
+        {
+          "name": "discount_amount",
+          "type": "DECIMAL(12, 2)",
+          "nullable": true,
+          "default": "0.00",
+          "source_expr": "COALESCE(SUM(discount), 0)"
+        }
+      ]
+    },
+    {
+      "name": "inventory_snapshot",
+      "description": "不应出现在导出中的其他模型。",
+      "fields": [
+        {
+          "name": "inventory_only_sentinel",
+          "type": "INTEGER"
+        }
+      ]
+    }
+  ]
+}
