@@ -162,6 +162,7 @@ def main() -> int:
     logs_directory = artifacts_root / "logs"
     temporary_directory = artifacts_root / "tmp"
     report_path = artifacts_root / "report" / "model_field_changes.json"
+    unchanged_report_path = artifacts_root / "report" / "model_no_changes.json"
     for directory in (
         build_source,
         wheelhouse,
@@ -173,17 +174,16 @@ def main() -> int:
     environment = clean_environment(temporary_directory, artifacts_root / "pip-cache")
     copy_build_sources(build_source)
 
+    build_command = [
+        sys.executable,
+        "-m",
+        "pip",
+        "wheel",
+        "--no-deps",
+    ]
+    build_command.extend(("--wheel-dir", str(wheelhouse), str(build_source)))
     run_checked(
-        [
-            sys.executable,
-            "-m",
-            "pip",
-            "wheel",
-            "--no-deps",
-            "--wheel-dir",
-            str(wheelhouse),
-            str(build_source),
-        ],
+        build_command,
         cwd=artifacts_root,
         environment=environment,
         logs_directory=logs_directory,
@@ -313,6 +313,37 @@ def main() -> int:
         *report["relationships"],
     ]
     assert not contains_value(all_changes, "order_id"), "未变字段 order_id 出现在变更项中"
+
+    unchanged_result = run_checked(
+        [
+            str(diff_cli),
+            str(smoke_before_path),
+            str(smoke_before_path),
+            "--output",
+            str(unchanged_report_path),
+        ],
+        cwd=workspace,
+        environment=environment,
+        logs_directory=logs_directory,
+        log_name="cli-model-no-changes",
+    )
+    assert str(unchanged_report_path.resolve()) in unchanged_result.stdout, unchanged_result.stdout
+    assert "文本编辑器" in unchanged_result.stdout, unchanged_result.stdout
+    assert unchanged_report_path.is_file(), f"CLI 没有生成无变化报告：{unchanged_report_path}"
+    unchanged_report = json.loads(unchanged_report_path.read_text(encoding="utf-8"))
+    unchanged_summary = unchanged_report["summary"]
+    zero_counts = dict.fromkeys(expected_summary, 0)
+    assert {key: unchanged_summary[key] for key in zero_counts} == zero_counts, unchanged_summary
+    assert unchanged_summary["before"] == unchanged_summary["after"], unchanged_summary
+    assert unchanged_summary["before"]["tables"] == 1, unchanged_summary
+    assert unchanged_summary["before"]["fields"] == 3, unchanged_summary
+    for kind in ("tables", "fields", "relationships"):
+        counts = unchanged_summary[kind]
+        assert {key: counts[key] for key in zero_counts} == zero_counts, counts
+        assert counts["before"] == counts["after"], counts
+        assert unchanged_report[kind] == [], unchanged_report[kind]
+    assert unchanged_report["field_contracts"] == [], unchanged_report["field_contracts"]
+
     assert (sha256(smoke_before_path), sha256(smoke_after_path)) == (before_hash, after_hash), (
         "输入文件 SHA256 在执行期间发生变化"
     )
@@ -326,6 +357,10 @@ def main() -> int:
     print(cli_result.stdout, end="")
     if cli_result.stderr:
         print(cli_result.stderr, end="", file=sys.stderr)
+    print("无变化场景 warehouse-model-diff 子进程输出：")
+    print(unchanged_result.stdout, end="")
+    if unchanged_result.stderr:
+        print(unchanged_result.stderr, end="", file=sys.stderr)
     print(f"通过：wheel 已安装到隔离 venv，模块来源为 {virtual_environment}")
     print("通过：CLI 正式输出报告路径并成功生成隔离 JSON 报告")
     print("通过：摘要变化数量为新增 1、删除 1、修改 1、总计 3")
@@ -334,11 +369,13 @@ def main() -> int:
     print(f"通过：订单.legacy_note 删除，原类型 {legacy['before']['type']}")
     print(f"通过：订单.currency 新增，类型 {currency['after']['type']}")
     print("通过：未变的 order_id 不在任何变更项中")
+    print("通过：相同模型生成独立无变化报告，各类变化计数为 0，字段及契约变更均为空")
     print(f"通过：临时输入 SHA256 未变（before={before_hash}, after={after_hash}）")
     print("通过：仓库中的模型样例未被修改")
     print("通过：真实报告与提交的 examples/model_field_changes/report.json 一致")
     print(f"临时证据目录：{artifacts_root}")
     print(f"真实 JSON 报告：{report_path}")
+    print(f"无变化 JSON 报告：{unchanged_report_path}")
     print(f"命令日志：{logs_directory}")
     return 0
 
