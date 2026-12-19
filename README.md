@@ -197,58 +197,77 @@ python3 -m pytest tests/test_sensitive_samples.py tests/test_sensitive_api_outpu
 
 ## 导出模型字段字典与建表 SQL
 
-`warehouse-model-export` 在本机读取模型定义 JSON，不调用模型服务或数据库；它不是 CSV 转换器。仓库根目录下可用 Python 模块直接运行，无需额外安装项目入口命令。下面先创建一个只含虚构字段的安全示例：
+`warehouse-model-export` 在本机读取模型定义 JSON，不调用模型服务或数据库，也不转换 CSV 行数据。仓库根目录下可用 Python 模块直接运行，无需额外安装项目入口命令。下面先创建一个只含虚构字段的安全示例：
 
 ```bash
-cat > /tmp/daily-orders-model.json <<'JSON'
+export TMPDIR="${TMPDIR:-/tmp}"
+cat > "$TMPDIR/daily-orders-model.json" <<'JSON'
 {
-  "name": "daily_orders",
-  "description": "虚构的每日订单汇总模型",
-  "fields": [
+  "models": [
     {
-      "name": "order_date",
-      "type": "DATE",
-      "comment": "订单日期",
-      "source_table": "orders",
-      "source_column": "created_at",
-      "nullable": false
+      "name": "daily_orders",
+      "description": "虚构的每日订单汇总模型",
+      "fields": [
+        {
+          "name": "order_date",
+          "type": "DATE",
+          "comment": "订单日期",
+          "source_table": "orders",
+          "source_column": "created_at",
+          "nullable": false
+        },
+        {
+          "name": "order_count",
+          "type": "INTEGER",
+          "source_expr": "COUNT(*)",
+          "nullable": false,
+          "default": 0
+        }
+      ],
+      "relationships": []
     },
     {
-      "name": "order_count",
-      "type": "INTEGER",
-      "comment": "订单数",
-      "source_expr": "COUNT(*)",
-      "nullable": false
-    },
-    {
-      "name": "gross_amount",
-      "type": "DECIMAL(12, 2)",
-      "comment": "订单总额",
-      "source_expr": "SUM(amount)",
-      "nullable": false
+      "name": "inventory_snapshot",
+      "description": "虚构的库存快照模型",
+      "fields": [
+        {
+          "name": "sku_count",
+          "type": "INTEGER",
+          "comment": "SKU 数量",
+          "nullable": false,
+          "default": 0
+        }
+      ]
     }
-  ],
-  "relationships": []
+  ]
 }
 JSON
 
-python3 -m warehouse_modeling_agent.model_export /tmp/daily-orders-model.json
-python3 -m warehouse_modeling_agent.model_export /tmp/daily-orders-model.json \
-  --format markdown --output /tmp/daily-orders-dictionary.md
-python3 -m warehouse_modeling_agent.model_export /tmp/daily-orders-model.json \
-  --format sql --output /tmp/daily-orders.sql
+python -m warehouse_modeling_agent.model_export "$TMPDIR/daily-orders-model.json" \
+  --model daily_orders --format markdown --output "$TMPDIR/daily-orders-dictionary.md"
+python -m warehouse_modeling_agent.model_export "$TMPDIR/daily-orders-model.json" \
+  --model daily_orders --format csv --output "$TMPDIR/daily-orders-dictionary.csv"
+python -m warehouse_modeling_agent.model_export "$TMPDIR/daily-orders-model.json" \
+  --model daily_orders --format sql --output "$TMPDIR/daily-orders.sql"
 ```
 
-省略 `--format` 时输出规范化字段字典 JSON 到终端；可选格式为 `json`、`markdown` 和 `sql`。`--output`（或 `--out`）将结果写入文件；省略它时写到标准输出。输入路径可用 `-` 从标准输入读取。字段可带类型、说明、来源、是否可空和主键标记，模型也可列出带关联键的关系。Markdown 会整理字段和关系；`sql` 只生成 SQLite 兼容的 `CREATE TABLE`，包含字段类型、非空约束和主键，不生成关联查询或外键关系。
+省略 `--format` 时输出规范化字段字典 JSON 到终端；可选格式为 `json`、`markdown`、`csv` 和 `sql`。输入可以是单个模型对象，或包含多个模型的 `models` 数组；多模型输入使用 `--model` 按名称选择，单模型输入可省略。`--output`（或 `--out`）将结果写入文件；省略它时写到标准输出。输入路径可用 `-` 从标准输入读取。字段可带类型、说明（`comment`，也接受 `description`）、来源、是否可空、默认值和主键标记；模型也可列出带关联键的关系。
+
+Markdown 字段表包含字段名、类型、可空性、默认值、说明和来源位置，并在有说明时显示模型说明及关联关系。CSV 每个字段一行，列为模型名、字段名、类型、可空、默认值、描述和来源位置；它适合在表格工具中筛选字段元数据，不包含模型说明或关联关系。缺失的字段说明和来源显示为 `（未提供）`，缺失默认值显示为 `（无默认值）`。来源位置可由来源表、来源列和来源表达式组成。
+
+默认值可用 `default_value` 或 `default` 声明；显式声明的 `null` 会显示为 `null`，与未声明默认值区分。两种导出均保持模型定义中的字段顺序，不推测缺失的说明或来源。
+
+`sql` 只生成 SQLite 兼容的 `CREATE TABLE`，包含字段类型、非空约束和主键，不生成关联查询或外键关系。
 
 若希望使用 `warehouse-model-export` 控制台命令而非 Python 模块入口，可在已准备好的 Python 环境中从仓库根目录安装项目：
 
 ```bash
 python3 -m pip install -e .
-warehouse-model-export /tmp/daily-orders-model.json --format sql --out /tmp/daily-orders.sql
+warehouse-model-export "$TMPDIR/daily-orders-model.json" --model daily_orders \
+  --format csv --output "$TMPDIR/daily-orders-dictionary.csv"
 ```
 
-运行 `python3 scripts/smoke_model_artifact_export.py` 可用临时 SQLite 表和合成数据实际验证三种输出及建表 SQL；脚本不访问外部服务，也不改动项目数据。
+运行 `python scripts/smoke_data_dictionary.py` 可用临时多模型定义调用正式 CLI，并检查终端输出、Markdown 与 CSV 文件内容。原有 `python3 scripts/smoke_model_artifact_export.py` 可继续验证 JSON、Markdown 和建表 SQL；两个脚本均不访问外部服务，也不改动项目数据。
 
 ## 模型版本差异
 

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import csv
 import json
+import math
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import date, datetime
 from decimal import Decimal
-from io import BytesIO
+from io import BytesIO, StringIO
 from typing import Any
 
 
@@ -182,6 +184,22 @@ def _optional_text(value: Any, label: str) -> str:
     return value.strip()
 
 
+def _json_safe_value(value: Any) -> Any:
+    if value is None or isinstance(value, (str, bool, int)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else str(value)
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    if isinstance(value, Mapping):
+        return {str(key): _json_safe_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe_value(item) for item in value]
+    return str(value)
+
+
 def _field_dictionary_field(field: Any, index: int) -> dict[str, Any]:
     if not isinstance(field, Mapping):
         raise ValueError(f"第 {index} 个字段格式无效")
@@ -196,8 +214,14 @@ def _field_dictionary_field(field: Any, index: int) -> dict[str, Any]:
     nullable = field.get("nullable", True)
     if not isinstance(primary_key, bool) or not isinstance(nullable, bool):
         raise ValueError(f"字段 {name} 的 nullable 和 primary_key 必须是布尔值")
+    default_value_present = field.get(
+        "default_value_present",
+        "default_value" in field or "default" in field,
+    )
+    if not isinstance(default_value_present, bool):
+        raise ValueError(f"字段 {name} 的 default_value_present 必须是布尔值")
 
-    return {
+    normalized = {
         "name": name,
         "type": data_type,
         "comment": _optional_text(comment, f"字段 {name} 的说明"),
@@ -207,6 +231,12 @@ def _field_dictionary_field(field: Any, index: int) -> dict[str, Any]:
         "nullable": nullable and not primary_key,
         "primary_key": primary_key,
     }
+    if default_value_present:
+        normalized["default_value_present"] = True
+        normalized["default_value"] = _json_safe_value(
+            field.get("default_value", field.get("default"))
+        )
+    return normalized
 
 
 def _field_dictionary_relationship(relationship: Any, index: int) -> dict[str, Any]:
@@ -248,7 +278,8 @@ def build_field_dictionary(model: Mapping[str, Any]) -> dict[str, Any]:
 
     The canonical input uses ``name``, ``description``, ``fields`` and
     ``relationships``. Each field has ``name`` and optional ``type`` (or
-    ``dtype``), ``comment``, lineage, nullability, and primary-key metadata.
+    ``dtype``), ``comment``, ``default_value`` (or ``default``), lineage,
+    nullability, and primary-key metadata.
     Relationship keys use ``left_table``, ``right_table``, ``join_type``,
     ``keys`` (with ``left_column`` and ``right_column``), and optional ``note``.
     """
@@ -288,7 +319,41 @@ def render_dictionary_json(model: Mapping[str, Any]) -> str:
 
 
 def _markdown_cell(value: Any) -> str:
-    return str(value).replace("\\", "\\\\").replace("|", "\\|").replace("\r\n", "<br>").replace("\n", "<br>").replace("\r", "<br>")
+    return (
+        str(value)
+        .replace("\\", "\\\\")
+        .replace("|", "\\|")
+        .replace("\r\n", "<br>")
+        .replace("\n", "<br>")
+        .replace("\r", "<br>")
+    )
+
+
+def _field_source(field: Mapping[str, Any]) -> str:
+    source_parts = []
+    if field["source_table"]:
+        source_parts.append(field["source_table"])
+    if field["source_column"]:
+        source_parts.append(field["source_column"])
+    source = ".".join(source_parts)
+    if field["source_expr"]:
+        source = (
+            f"{source}（{field['source_expr']}）"
+            if source
+            else field["source_expr"]
+        )
+    return source or "（未提供）"
+
+
+def _field_default_display(field: Mapping[str, Any]) -> str:
+    if not field.get("default_value_present", False):
+        return "（无默认值）"
+    value = field.get("default_value")
+    if value is None:
+        return "null"
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    return str(value)
 
 
 def render_dictionary_markdown(dictionary: Mapping[str, Any]) -> str:
@@ -301,26 +366,23 @@ def render_dictionary_markdown(dictionary: Mapping[str, Any]) -> str:
         "",
         "## 字段字典",
         "",
-        "| 字段名 | 类型 | 说明 | 来源 |",
-        "| --- | --- | --- | --- |",
+        "| 字段名 | 类型 | 可空 | 默认值 | 说明 | 来源位置 |",
+        "| --- | --- | --- | --- | --- | --- |",
     ])
     if normalized["fields"]:
         for field in normalized["fields"]:
-            source_parts = []
-            if field["source_table"]:
-                source_parts.append(field["source_table"])
-            if field["source_column"]:
-                source_parts.append(field["source_column"])
-            source = ".".join(source_parts)
-            if field["source_expr"]:
-                source = f"{source}（{field['source_expr']}）" if source else field["source_expr"]
             lines.append(
                 "| " + " | ".join(_markdown_cell(value) for value in (
-                    field["name"], field["type"], field["comment"], source
+                    field["name"],
+                    field["type"],
+                    "是" if field["nullable"] else "否",
+                    _field_default_display(field),
+                    field["comment"] or "（未提供）",
+                    _field_source(field),
                 )) + " |"
             )
     else:
-        lines.append("| （暂无字段） |  |  |  |")
+        lines.append("| （暂无字段） |  |  |  |  |  |")
 
     lines.extend(["", "## 关联关系"])
     relationships = normalized["relationships"]
@@ -339,6 +401,25 @@ def render_dictionary_markdown(dictionary: Mapping[str, Any]) -> str:
             line += f"；{relationship['note']}"
         lines.extend(["", _markdown_cell(line)])
     return "\n".join(lines) + "\n"
+
+
+def render_dictionary_csv(dictionary: Mapping[str, Any]) -> str:
+    """Render a canonical model or field dictionary as UTF-8 CSV text."""
+    normalized = build_field_dictionary(dictionary)
+    output = StringIO(newline="")
+    writer = csv.writer(output, lineterminator="\n")
+    writer.writerow(("模型名", "字段名", "类型", "可空", "默认值", "描述", "来源位置"))
+    for field in normalized["fields"]:
+        writer.writerow((
+            normalized["name"],
+            field["name"],
+            field["type"],
+            "是" if field["nullable"] else "否",
+            _field_default_display(field),
+            field["comment"] or "（未提供）",
+            _field_source(field),
+        ))
+    return output.getvalue()
 
 
 def _quote_sql_identifier(value: str) -> str:
