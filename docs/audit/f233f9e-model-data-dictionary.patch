@@ -1,0 +1,705 @@
+commit f233f9e887fa61d3910e8cf3f2f6e532d1c27c1b
+Author:     zhyzx35607 <zhyzx35607@users.noreply.github.com>
+AuthorDate: Sat Dec 19 01:40:10 2026 +0000
+Commit:     zhyzx35607 <zhyzx35607@users.noreply.github.com>
+CommitDate: Sat Dec 19 01:40:10 2026 +0000
+
+    feat(continuous_business_upgrades): 从模型定义生成可分享的数据字典
+
+diff --git a/.github/workflows/verify.yml b/.github/workflows/verify.yml
+index 142a54f..013c98a 100644
+--- a/.github/workflows/verify.yml
++++ b/.github/workflows/verify.yml
+@@ -30,6 +30,7 @@ jobs:
+       - run: python -m pytest tests -q
+       - run: python -m pytest tests/test_group_summary.py -q
+       - run: python scripts/smoke_query_presets.py
++      - run: python scripts/smoke_data_dictionary.py
+   dashboard:
+     runs-on: ubuntu-latest
+     defaults:
+diff --git a/README.md b/README.md
+index ca6cc31..7e856a9 100644
+--- a/README.md
++++ b/README.md
+@@ -197,58 +197,77 @@ python3 -m pytest tests/test_sensitive_samples.py tests/test_sensitive_api_outpu
+ 
+ ## 导出模型字段字典与建表 SQL
+ 
+-`warehouse-model-export` 在本机读取模型定义 JSON，不调用模型服务或数据库；它不是 CSV 转换器。仓库根目录下可用 Python 模块直接运行，无需额外安装项目入口命令。下面先创建一个只含虚构字段的安全示例：
++`warehouse-model-export` 在本机读取模型定义 JSON，不调用模型服务或数据库，也不转换 CSV 行数据。仓库根目录下可用 Python 模块直接运行，无需额外安装项目入口命令。下面先创建一个只含虚构字段的安全示例：
+ 
+ ```bash
+-cat > /tmp/daily-orders-model.json <<'JSON'
++export TMPDIR="${TMPDIR:-/tmp}"
++cat > "$TMPDIR/daily-orders-model.json" <<'JSON'
+ {
+-  "name": "daily_orders",
+-  "description": "虚构的每日订单汇总模型",
+-  "fields": [
+-    {
+-      "name": "order_date",
+-      "type": "DATE",
+-      "comment": "订单日期",
+-      "source_table": "orders",
+-      "source_column": "created_at",
+-      "nullable": false
+-    },
++  "models": [
+     {
+-      "name": "order_count",
+-      "type": "INTEGER",
+-      "comment": "订单数",
+-      "source_expr": "COUNT(*)",
+-      "nullable": false
++      "name": "daily_orders",
++      "description": "虚构的每日订单汇总模型",
++      "fields": [
++        {
++          "name": "order_date",
++          "type": "DATE",
++          "comment": "订单日期",
++          "source_table": "orders",
++          "source_column": "created_at",
++          "nullable": false
++        },
++        {
++          "name": "order_count",
++          "type": "INTEGER",
++          "source_expr": "COUNT(*)",
++          "nullable": false,
++          "default": 0
++        }
++      ],
++      "relationships": []
+     },
+     {
+-      "name": "gross_amount",
+-      "type": "DECIMAL(12, 2)",
+-      "comment": "订单总额",
+-      "source_expr": "SUM(amount)",
+-      "nullable": false
++      "name": "inventory_snapshot",
++      "description": "虚构的库存快照模型",
++      "fields": [
++        {
++          "name": "sku_count",
++          "type": "INTEGER",
++          "comment": "SKU 数量",
++          "nullable": false,
++          "default": 0
++        }
++      ]
+     }
+-  ],
+-  "relationships": []
++  ]
+ }
+ JSON
+ 
+-python3 -m warehouse_modeling_agent.model_export /tmp/daily-orders-model.json
+-python3 -m warehouse_modeling_agent.model_export /tmp/daily-orders-model.json \
+-  --format markdown --output /tmp/daily-orders-dictionary.md
+-python3 -m warehouse_modeling_agent.model_export /tmp/daily-orders-model.json \
+-  --format sql --output /tmp/daily-orders.sql
++python -m warehouse_modeling_agent.model_export "$TMPDIR/daily-orders-model.json" \
++  --model daily_orders --format markdown --output "$TMPDIR/daily-orders-dictionary.md"
++python -m warehouse_modeling_agent.model_export "$TMPDIR/daily-orders-model.json" \
++  --model daily_orders --format csv --output "$TMPDIR/daily-orders-dictionary.csv"
++python -m warehouse_modeling_agent.model_export "$TMPDIR/daily-orders-model.json" \
++  --model daily_orders --format sql --output "$TMPDIR/daily-orders.sql"
+ ```
+ 
+-省略 `--format` 时输出规范化字段字典 JSON 到终端；可选格式为 `json`、`markdown` 和 `sql`。`--output`（或 `--out`）将结果写入文件；省略它时写到标准输出。输入路径可用 `-` 从标准输入读取。字段可带类型、说明、来源、是否可空和主键标记，模型也可列出带关联键的关系。Markdown 会整理字段和关系；`sql` 只生成 SQLite 兼容的 `CREATE TABLE`，包含字段类型、非空约束和主键，不生成关联查询或外键关系。
++省略 `--format` 时输出规范化字段字典 JSON 到终端；可选格式为 `json`、`markdown`、`csv` 和 `sql`。输入可以是单个模型对象，或包含多个模型的 `models` 数组；多模型输入使用 `--model` 按名称选择，单模型输入可省略。`--output`（或 `--out`）将结果写入文件；省略它时写到标准输出。输入路径可用 `-` 从标准输入读取。字段可带类型、说明（`comment`，也接受 `description`）、来源、是否可空、默认值和主键标记；模型也可列出带关联键的关系。
++
++Markdown 字段表包含字段名、类型、可空性、默认值、说明和来源位置，并在有说明时显示模型说明及关联关系。CSV 每个字段一行，列为模型名、字段名、类型、可空、默认值、描述和来源位置；它适合在表格工具中筛选字段元数据，不包含模型说明或关联关系。缺失的字段说明和来源显示为 `（未提供）`，缺失默认值显示为 `（无默认值）`。来源位置可由来源表、来源列和来源表达式组成。
++
++默认值可用 `default_value` 或 `default` 声明；显式声明的 `null` 会显示为 `null`，与未声明默认值区分。两种导出均保持模型定义中的字段顺序，不推测缺失的说明或来源。
++
++`sql` 只生成 SQLite 兼容的 `CREATE TABLE`，包含字段类型、非空约束和主键，不生成关联查询或外键关系。
+ 
+ 若希望使用 `warehouse-model-export` 控制台命令而非 Python 模块入口，可在已准备好的 Python 环境中从仓库根目录安装项目：
+ 
+ ```bash
+ python3 -m pip install -e .
+-warehouse-model-export /tmp/daily-orders-model.json --format sql --out /tmp/daily-orders.sql
++warehouse-model-export "$TMPDIR/daily-orders-model.json" --model daily_orders \
++  --format csv --output "$TMPDIR/daily-orders-dictionary.csv"
+ ```
+ 
+-运行 `python3 scripts/smoke_model_artifact_export.py` 可用临时 SQLite 表和合成数据实际验证三种输出及建表 SQL；脚本不访问外部服务，也不改动项目数据。
++运行 `python scripts/smoke_data_dictionary.py` 可用临时多模型定义调用正式 CLI，并检查终端输出、Markdown 与 CSV 文件内容。原有 `python3 scripts/smoke_model_artifact_export.py` 可继续验证 JSON、Markdown 和建表 SQL；两个脚本均不访问外部服务，也不改动项目数据。
+ 
+ ## 模型版本差异
+ 
+diff --git a/scripts/smoke_data_dictionary.py b/scripts/smoke_data_dictionary.py
+new file mode 100644
+index 0000000..8818ca9
+--- /dev/null
++++ b/scripts/smoke_data_dictionary.py
+@@ -0,0 +1,161 @@
++#!/usr/bin/env python3
++"""通过真实 CLI 验证筛选模型并导出 Markdown 与 CSV 字段字典。"""
++from __future__ import annotations
++
++import csv
++import json
++import os
++from pathlib import Path
++import shlex
++import subprocess
++import sys
++import tempfile
++
++
++ROOT = Path(__file__).resolve().parents[1]
++MODEL_NAME = "orders_daily"
++MISSING_DESCRIPTION = "（未提供）"
++EXPECTED_ROWS = [
++    ["orders_daily", "order_id", "BIGINT", "否", "0", "订单唯一标识。", "ods_orders.order_id"],
++    ["orders_daily", "customer_id", "VARCHAR(32)", "是", "unknown", "下单客户编号。", "ods_orders.customer_id"],
++    [
++        "orders_daily",
++        "discount_amount",
++        "DECIMAL(12, 2)",
++        "是",
++        "0.00",
++        MISSING_DESCRIPTION,
++        "COALESCE(SUM(discount), 0)",
++    ],
++]
++
++
++def create_models() -> dict[str, object]:
++    return {
++        "models": [
++            {
++                "name": MODEL_NAME,
++                "description": "每日订单汇总。",
++                "fields": [
++                    {
++                        "name": "order_id",
++                        "type": "BIGINT",
++                        "nullable": False,
++                        "default": 0,
++                        "comment": "订单唯一标识。",
++                        "source_table": "ods_orders",
++                        "source_column": "order_id",
++                    },
++                    {
++                        "name": "customer_id",
++                        "type": "VARCHAR(32)",
++                        "nullable": True,
++                        "default": "unknown",
++                        "description": "下单客户编号。",
++                        "source_table": "ods_orders",
++                        "source_column": "customer_id",
++                    },
++                    {
++                        "name": "discount_amount",
++                        "type": "DECIMAL(12, 2)",
++                        "nullable": True,
++                        "default": "0.00",
++                        "source_expr": "COALESCE(SUM(discount), 0)",
++                    },
++                ],
++            },
++            {
++                "name": "inventory_snapshot",
++                "description": "不应出现在导出中的其他模型。",
++                "fields": [{"name": "inventory_only_sentinel", "type": "INTEGER"}],
++            },
++        ]
++    }
++
++
++def run_cli(input_path: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
++    command = [
++        sys.executable,
++        "-m",
++        "warehouse_modeling_agent.model_export",
++        str(input_path),
++        "--model",
++        MODEL_NAME,
++        *arguments,
++    ]
++    print(f"COMMAND: {shlex.join(command)}", flush=True)
++    result = subprocess.run(
++        command,
++        cwd=ROOT,
++        capture_output=True,
++        check=False,
++        encoding="utf-8",
++        text=True,
++    )
++    print(f"EXIT CODE: {result.returncode}", flush=True)
++    if result.stderr:
++        print(f"STDERR: {result.stderr.rstrip()}", flush=True)
++    if result.returncode != 0:
++        raise AssertionError(f"命令执行失败：{shlex.join(command)}")
++    if result.stderr:
++        raise AssertionError(f"CLI 不应输出错误信息：{result.stderr}")
++    return result
++
++
++def verify_csv_rows(rows: list[list[str]]) -> None:
++    expected_header = ["模型名", "字段名", "类型", "可空", "默认值", "描述", "来源位置"]
++    assert rows[0] == expected_header, f"CSV 表头错误：{rows[0]!r}"
++    assert rows[1:] == EXPECTED_ROWS, f"CSV 字段内容或顺序错误：{rows[1:]!r}"
++
++
++def main() -> int:
++    with tempfile.TemporaryDirectory(
++        prefix="data-dictionary-smoke-",
++        dir=os.environ.get("TMPDIR"),
++    ) as directory:
++        temporary_directory = Path(directory)
++        input_path = temporary_directory / "models.json"
++        markdown_path = temporary_directory / "orders-daily.md"
++        csv_path = temporary_directory / "orders-daily.csv"
++        input_path.write_text(
++            json.dumps(create_models(), ensure_ascii=False, indent=2),
++            encoding="utf-8",
++        )
++
++        terminal_result = run_cli(input_path, "--format", "csv")
++        print(f"STDOUT:\n{terminal_result.stdout.rstrip()}", flush=True)
++        verify_csv_rows(list(csv.reader(terminal_result.stdout.splitlines())))
++
++        markdown_result = run_cli(
++            input_path, "--format", "markdown", "--output", str(markdown_path)
++        )
++        csv_result = run_cli(input_path, "--format", "csv", "--output", str(csv_path))
++        assert not markdown_result.stdout and not csv_result.stdout
++        assert markdown_path.is_file() and csv_path.is_file()
++
++        csv_rows = list(csv.reader(csv_path.read_text(encoding="utf-8").splitlines()))
++        verify_csv_rows(csv_rows)
++        assert csv_path.read_text(encoding="utf-8") == terminal_result.stdout
++
++        markdown = markdown_path.read_text(encoding="utf-8")
++        assert markdown.startswith(f"# {MODEL_NAME}\n")
++        assert "inventory_snapshot" not in markdown
++        assert "inventory_only_sentinel" not in markdown
++        markdown_rows = [
++            line for line in markdown.splitlines()
++            if any(line.startswith(f"| {row[1]} |") for row in EXPECTED_ROWS)
++        ]
++        assert len(markdown_rows) == len(EXPECTED_ROWS)
++        for line, row in zip(markdown_rows, EXPECTED_ROWS, strict=True):
++            markdown_cells = [cell.strip() for cell in line.strip("|").split("|")]
++            assert markdown_cells == row[1:], (row[1], markdown_cells)
++
++    print(
++        "通过：真实 CLI 筛选 orders_daily；核对终端 CSV、Markdown 和 CSV 文件，"
++        "包含字段顺序、类型、可空、默认值、描述及来源位置。"
++    )
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/tests/test_model_data_dictionary_cli.py b/tests/test_model_data_dictionary_cli.py
+new file mode 100644
+index 0000000..9d6c3f0
+--- /dev/null
++++ b/tests/test_model_data_dictionary_cli.py
+@@ -0,0 +1,93 @@
++import csv
++import json
++
++from warehouse_modeling_agent.model_export.cli import main
++
++
++def _write_models(path):
++    models = {
++        "models": [
++            {
++                "name": "其他模型",
++                "fields": [{"name": "不应输出", "comment": "错误模型字段"}],
++            },
++            {
++                "name": "目标模型",
++                "fields": [
++                    {
++                        "name": "会员编号",
++                        "type": "BIGINT",
++                        "comment": "会员唯一编号",
++                        "source_table": "会员",
++                        "source_column": "id",
++                        "nullable": False,
++                    },
++                    {
++                        "name": "交易总额",
++                        "type": "DECIMAL(12, 2)",
++                        "source_expr": "SUM(amount)",
++                    },
++                    {
++                        "name": "显式空值默认",
++                        "type": "TEXT",
++                        "default_value": None,
++                    },
++                ],
++            },
++        ]
++    }
++    path.write_text(json.dumps(models, ensure_ascii=False), encoding="utf-8")
++
++
++def test_cli_filters_model_and_renders_markdown_fields_in_order(tmp_path, capsys):
++    input_path = tmp_path / "models.json"
++    _write_models(input_path)
++
++    assert main([str(input_path), "--model", "目标模型", "--format", "markdown"]) == 0
++
++    output = capsys.readouterr()
++    markdown = output.out
++    assert "# 目标模型" in markdown
++    assert "其他模型" not in markdown
++    assert "不应输出" not in markdown
++    assert markdown.index("| 会员编号 |") < markdown.index("| 交易总额 |")
++    assert markdown.index("| 交易总额 |") < markdown.index("| 显式空值默认 |")
++    assert "（未提供）" in markdown
++    assert "（无默认值）" in markdown
++    assert "| 显式空值默认 | TEXT | 是 | null |" in markdown
++    assert output.err == ""
++
++
++def test_cli_filters_model_and_renders_csv_fields_in_order(tmp_path, capsys):
++    input_path = tmp_path / "models.json"
++    _write_models(input_path)
++
++    assert main([str(input_path), "--model", "目标模型", "--format", "csv"]) == 0
++
++    output = capsys.readouterr()
++    rows = list(csv.reader(output.out.splitlines()))
++    assert rows[0] == ["模型名", "字段名", "类型", "可空", "默认值", "描述", "来源位置"]
++    assert [row[1] for row in rows[1:]] == ["会员编号", "交易总额", "显式空值默认"]
++    assert all(row[0] == "目标模型" for row in rows[1:])
++    assert rows[1][5] == "会员唯一编号"
++    assert rows[2][2] == "DECIMAL(12, 2)"
++    assert rows[1][4] == "（无默认值）"
++    assert rows[2][5] == "（未提供）"
++    assert rows[3][4] == "null"
++    assert "其他模型" not in output.out
++    assert output.err == ""
++
++
++def test_cli_reports_missing_model_and_requires_selection_for_multiple_models(tmp_path, capsys):
++    input_path = tmp_path / "models.json"
++    _write_models(input_path)
++
++    assert main([str(input_path), "--model", "不存在的模型"]) == 2
++    output = capsys.readouterr()
++    assert "未找到名称为“不存在的模型”的模型" in output.err
++    assert output.out == ""
++
++    assert main([str(input_path)]) == 2
++    output = capsys.readouterr()
++    assert "输入包含多个模型，请使用 --model 指定模型名称" in output.err
++    assert output.out == ""
+diff --git a/warehouse_modeling_agent/model_export/__init__.py b/warehouse_modeling_agent/model_export/__init__.py
+index 7c18ce5..6d54d58 100644
+--- a/warehouse_modeling_agent/model_export/__init__.py
++++ b/warehouse_modeling_agent/model_export/__init__.py
+@@ -4,6 +4,7 @@ from .core import (
+     build_field_dictionary,
+     export_results_xlsx,
+     render_create_table_sql,
++    render_dictionary_csv,
+     render_dictionary_json,
+     render_dictionary_markdown,
+ )
+@@ -12,6 +13,7 @@ __all__ = [
+     "build_field_dictionary",
+     "export_results_xlsx",
+     "render_create_table_sql",
++    "render_dictionary_csv",
+     "render_dictionary_json",
+     "render_dictionary_markdown",
+ ]
+diff --git a/warehouse_modeling_agent/model_export/cli.py b/warehouse_modeling_agent/model_export/cli.py
+index 6a54af8..bf85b7d 100644
+--- a/warehouse_modeling_agent/model_export/cli.py
++++ b/warehouse_modeling_agent/model_export/cli.py
+@@ -11,6 +11,7 @@ from typing import Any
+ from . import (
+     build_field_dictionary,
+     render_create_table_sql,
++    render_dictionary_csv,
+     render_dictionary_json,
+     render_dictionary_markdown,
+ )
+@@ -26,9 +27,10 @@ class ChineseHelpFormatter(argparse.HelpFormatter):
+ 
+ def _parser() -> argparse.ArgumentParser:
+     parser = argparse.ArgumentParser(
+-        description="读取 JSON 模型定义，导出字段字典或 CREATE TABLE SQL。",
++        description="读取 JSON 模型定义，导出字段字典、字段说明或 CREATE TABLE SQL。",
+         epilog=(
+             "示例：warehouse-model-export model.json --format markdown --output model.md；"
++            "多模型文件可使用 --model 指定模型名称；"
+             "也可将输入路径设为 -，从标准输入读取"
+         ),
+         formatter_class=ChineseHelpFormatter,
+@@ -45,9 +47,14 @@ def _parser() -> argparse.ArgumentParser:
+     )
+     parser.add_argument(
+         "--format",
+-        choices=("json", "markdown", "sql"),
++        choices=("json", "markdown", "csv", "sql"),
+         default="json",
+-        help="输出格式：json（字段字典，默认）、markdown（字段说明）或 sql（建表语句）",
++        help="输出格式：json（字段字典，默认）、markdown（字段说明）、csv（CSV 字段字典）或 sql（建表语句）",
++    )
++    parser.add_argument(
++        "--model",
++        metavar="模型名",
++        help="从含多个模型的 JSON 中按名称选择模型；单模型输入可省略",
+     )
+     parser.add_argument(
+         "--output",
+@@ -90,6 +97,38 @@ def _read_input(path: Path) -> str:
+     return path.read_text(encoding="utf-8-sig")
+ 
+ 
++def _select_model(value: Any, requested_name: str | None) -> Any:
++    if isinstance(value, dict) and "models" in value:
++        models = value["models"]
++        if not isinstance(models, list):
++            raise ValueError("JSON 中的 models 必须是数组")
++        if not models:
++            raise ValueError("JSON 中的 models 数组不能为空")
++    else:
++        models = [value]
++
++    if requested_name is None:
++        if len(models) > 1:
++            raise ValueError("输入包含多个模型，请使用 --model 指定模型名称")
++        return models[0]
++
++    requested_name = requested_name.strip()
++    if not requested_name:
++        raise ValueError("--model 模型名不能为空")
++    matches = [
++        model
++        for model in models
++        if isinstance(model, dict)
++        and isinstance(model.get("name"), str)
++        and model["name"].strip() == requested_name
++    ]
++    if not matches:
++        raise ValueError(f"未找到名称为“{requested_name}”的模型")
++    if len(matches) > 1:
++        raise ValueError(f"模型名称“{requested_name}”不唯一")
++    return matches[0]
++
++
+ def _write_output(content: str, output: Path | None) -> None:
+     if content and not content.endswith("\n"):
+         content += "\n"
+@@ -105,7 +144,7 @@ def main(argv: Sequence[str] | None = None) -> int:
+ 
+     args = _parser().parse_args(argv)
+     try:
+-        model = json.loads(_read_input(args.input))
++        model = _select_model(json.loads(_read_input(args.input)), args.model)
+         dictionary = build_field_dictionary(model)
+         if not dictionary["fields"]:
+             print(
+@@ -127,6 +166,7 @@ def main(argv: Sequence[str] | None = None) -> int:
+         renderers = {
+             "json": render_dictionary_json,
+             "markdown": render_dictionary_markdown,
++            "csv": render_dictionary_csv,
+             "sql": render_create_table_sql,
+         }
+         _write_output(renderers[args.format](dictionary), args.output)
+diff --git a/warehouse_modeling_agent/model_export/core.py b/warehouse_modeling_agent/model_export/core.py
+index 7a00a3c..0160985 100644
+--- a/warehouse_modeling_agent/model_export/core.py
++++ b/warehouse_modeling_agent/model_export/core.py
+@@ -2,12 +2,14 @@
+ 
+ from __future__ import annotations
+ 
++import csv
+ import json
++import math
+ import re
+ from collections.abc import Iterable, Mapping, Sequence
+ from datetime import date, datetime
+ from decimal import Decimal
+-from io import BytesIO
++from io import BytesIO, StringIO
+ from typing import Any
+ 
+ 
+@@ -182,6 +184,22 @@ def _optional_text(value: Any, label: str) -> str:
+     return value.strip()
+ 
+ 
++def _json_safe_value(value: Any) -> Any:
++    if value is None or isinstance(value, (str, bool, int)):
++        return value
++    if isinstance(value, float):
++        return value if math.isfinite(value) else str(value)
++    if isinstance(value, Decimal):
++        return str(value)
++    if isinstance(value, (datetime, date)):
++        return value.isoformat()
++    if isinstance(value, Mapping):
++        return {str(key): _json_safe_value(item) for key, item in value.items()}
++    if isinstance(value, (list, tuple)):
++        return [_json_safe_value(item) for item in value]
++    return str(value)
++
++
+ def _field_dictionary_field(field: Any, index: int) -> dict[str, Any]:
+     if not isinstance(field, Mapping):
+         raise ValueError(f"第 {index} 个字段格式无效")
+@@ -196,8 +214,14 @@ def _field_dictionary_field(field: Any, index: int) -> dict[str, Any]:
+     nullable = field.get("nullable", True)
+     if not isinstance(primary_key, bool) or not isinstance(nullable, bool):
+         raise ValueError(f"字段 {name} 的 nullable 和 primary_key 必须是布尔值")
++    default_value_present = field.get(
++        "default_value_present",
++        "default_value" in field or "default" in field,
++    )
++    if not isinstance(default_value_present, bool):
++        raise ValueError(f"字段 {name} 的 default_value_present 必须是布尔值")
+ 
+-    return {
++    normalized = {
+         "name": name,
+         "type": data_type,
+         "comment": _optional_text(comment, f"字段 {name} 的说明"),
+@@ -207,6 +231,12 @@ def _field_dictionary_field(field: Any, index: int) -> dict[str, Any]:
+         "nullable": nullable and not primary_key,
+         "primary_key": primary_key,
+     }
++    if default_value_present:
++        normalized["default_value_present"] = True
++        normalized["default_value"] = _json_safe_value(
++            field.get("default_value", field.get("default"))
++        )
++    return normalized
+ 
+ 
+ def _field_dictionary_relationship(relationship: Any, index: int) -> dict[str, Any]:
+@@ -248,7 +278,8 @@ def build_field_dictionary(model: Mapping[str, Any]) -> dict[str, Any]:
+ 
+     The canonical input uses ``name``, ``description``, ``fields`` and
+     ``relationships``. Each field has ``name`` and optional ``type`` (or
+-    ``dtype``), ``comment``, lineage, nullability, and primary-key metadata.
++    ``dtype``), ``comment``, ``default_value`` (or ``default``), lineage,
++    nullability, and primary-key metadata.
+     Relationship keys use ``left_table``, ``right_table``, ``join_type``,
+     ``keys`` (with ``left_column`` and ``right_column``), and optional ``note``.
+     """
+@@ -288,7 +319,41 @@ def render_dictionary_json(model: Mapping[str, Any]) -> str:
+ 
+ 
+ def _markdown_cell(value: Any) -> str:
+-    return str(value).replace("\\", "\\\\").replace("|", "\\|").replace("\r\n", "<br>").replace("\n", "<br>").replace("\r", "<br>")
++    return (
++        str(value)
++        .replace("\\", "\\\\")
++        .replace("|", "\\|")
++        .replace("\r\n", "<br>")
++        .replace("\n", "<br>")
++        .replace("\r", "<br>")
++    )
++
++
++def _field_source(field: Mapping[str, Any]) -> str:
++    source_parts = []
++    if field["source_table"]:
++        source_parts.append(field["source_table"])
++    if field["source_column"]:
++        source_parts.append(field["source_column"])
++    source = ".".join(source_parts)
++    if field["source_expr"]:
++        source = (
++            f"{source}（{field['source_expr']}）"
++            if source
++            else field["source_expr"]
++        )
++    return source or "（未提供）"
++
++
++def _field_default_display(field: Mapping[str, Any]) -> str:
++    if not field.get("default_value_present", False):
++        return "（无默认值）"
++    value = field.get("default_value")
++    if value is None:
++        return "null"
++    if isinstance(value, (dict, list)):
++        return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
++    return str(value)
+ 
+ 
+ def render_dictionary_markdown(dictionary: Mapping[str, Any]) -> str:
+@@ -301,26 +366,23 @@ def render_dictionary_markdown(dictionary: Mapping[str, Any]) -> str:
+         "",
+         "## 字段字典",
+         "",
+-        "| 字段名 | 类型 | 说明 | 来源 |",
+-        "| --- | --- | --- | --- |",
++        "| 字段名 | 类型 | 可空 | 默认值 | 说明 | 来源位置 |",
++        "| --- | --- | --- | --- | --- | --- |",
+     ])
+     if normalized["fields"]:
+         for field in normalized["fields"]:
+-            source_parts = []
+-            if field["source_table"]:
+-                source_parts.append(field["source_table"])
+-            if field["source_column"]:
+-                source_parts.append(field["source_column"])
+-            source = ".".join(source_parts)
+-            if field["source_expr"]:
+-                source = f"{source}（{field['source_expr']}）" if source else field["source_expr"]
+             lines.append(
+                 "| " + " | ".join(_markdown_cell(value) for value in (
+-                    field["name"], field["type"], field["comment"], source
++                    field["name"],
++                    field["type"],
++                    "是" if field["nullable"] else "否",
++                    _field_default_display(field),
++                    field["comment"] or "（未提供）",
++                    _field_source(field),
+                 )) + " |"
+             )
+     else:
+-        lines.append("| （暂无字段） |  |  |  |")
++        lines.append("| （暂无字段） |  |  |  |  |  |")
+ 
+     lines.extend(["", "## 关联关系"])
+     relationships = normalized["relationships"]
+@@ -341,6 +403,25 @@ def render_dictionary_markdown(dictionary: Mapping[str, Any]) -> str:
+     return "\n".join(lines) + "\n"
+ 
+ 
++def render_dictionary_csv(dictionary: Mapping[str, Any]) -> str:
++    """Render a canonical model or field dictionary as UTF-8 CSV text."""
++    normalized = build_field_dictionary(dictionary)
++    output = StringIO(newline="")
++    writer = csv.writer(output, lineterminator="\n")
++    writer.writerow(("模型名", "字段名", "类型", "可空", "默认值", "描述", "来源位置"))
++    for field in normalized["fields"]:
++        writer.writerow((
++            normalized["name"],
++            field["name"],
++            field["type"],
++            "是" if field["nullable"] else "否",
++            _field_default_display(field),
++            field["comment"] or "（未提供）",
++            _field_source(field),
++        ))
++    return output.getvalue()
++
++
+ def _quote_sql_identifier(value: str) -> str:
+     if not value or any(ord(character) < 32 for character in value):
+         raise ValueError("SQL 表名和字段名必须是有效标识符")
