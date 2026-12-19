@@ -20,10 +20,11 @@ class ChineseHelpFormatter(argparse.HelpFormatter):
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="比较两个 JSON 模型定义，导出字段、表和关系的结构变更报告。",
+        description="比较两个 JSON 模型定义，导出结构差异报告或迁移 SQL 草稿。",
         epilog=(
             "示例：warehouse-model-diff before.json after.json "
-            "--output model-diff.json；输入为含 tables 和 relationships 的模型定义"
+            "--output model-diff.json；迁移 SQL：warehouse-model-diff "
+            "before.json after.json --migration [--output migration.sql]"
         ),
         formatter_class=ChineseHelpFormatter,
     )
@@ -32,12 +33,17 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("before", type=Path, metavar="变更前模型JSON", help="基准模型定义文件")
     parser.add_argument("after", type=Path, metavar="变更后模型JSON", help="目标模型定义文件")
     parser.add_argument(
+        "--migration",
+        action="store_true",
+        help="生成迁移 SQL 草稿；默认输出到标准输出",
+    )
+    parser.add_argument(
         "--output",
         "--out",
         dest="output",
         type=Path,
         metavar="文件",
-        help="差异报告 JSON 文件；省略时写到标准输出",
+        help="差异报告 JSON 文件，或迁移 SQL 模式下的 SQL 文件；省略时写到标准输出",
     )
     return parser
 
@@ -131,21 +137,73 @@ def _render_field_changes(report: dict, width: int) -> str:
     return "\n".join(lines)
 
 
+def _build_migration_preview(report: dict) -> dict:
+    from .model_migration_preview import build_migration_preview
+
+    return build_migration_preview(report)
+
+
+def _prepare_migration_sql(sql: str, destructive_operations: list[str]) -> str:
+    if not sql:
+        return ""
+    if destructive_operations and not sql.lstrip().startswith("-- ⚠️ 破坏性操作"):
+        sql = "-- ⚠️ 破坏性操作：请在执行前人工审查以下迁移。\n" + sql
+    if not sql.endswith("\n"):
+        sql += "\n"
+    return sql
+
+
+def _print_migration_status(preview: dict, report: dict, sql: str) -> None:
+    summary_text = json.dumps(report["summary"], ensure_ascii=False, sort_keys=True)
+    print(f"迁移预览摘要：{summary_text}", file=sys.stderr)
+
+    destructive = preview["destructive_operations"]
+    if destructive:
+        print("⚠️ 破坏性操作：以下迁移可能删除或不可逆地修改数据结构。", file=sys.stderr)
+        for operation in destructive:
+            print(f"  - {operation}", file=sys.stderr)
+
+    for warning in preview["warnings"]:
+        print(f"警告：{warning}", file=sys.stderr)
+
+    if not sql.strip():
+        print("没有可生成的迁移 SQL。", file=sys.stderr)
+
+
+def _write_migration_preview(preview: dict, report: dict, output: Path | None) -> None:
+    sql = preview["sql"]
+    if not isinstance(sql, str):
+        raise TypeError("migration preview sql must be a string")
+    destructive = preview["destructive_operations"]
+    content = _prepare_migration_sql(sql, destructive)
+    if output is None:
+        sys.stdout.write(content)
+    else:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(content, encoding="utf-8", newline="")
+    _print_migration_status(preview, report, sql)
+    if output is not None:
+        print(f"已导出到：{output.resolve()}", file=sys.stderr)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         report = compare_models(_read_model(args.before), _read_model(args.after))
-        content = serialize_report(report, indent=2)
-        if args.output is None:
-            print(content)
+        if args.migration:
+            _write_migration_preview(_build_migration_preview(report), report, args.output)
         else:
-            args.output.parent.mkdir(parents=True, exist_ok=True)
-            args.output.write_text(content + "\n", encoding="utf-8", newline="")
-            if sys.stdout.isatty():
-                terminal_width = shutil.get_terminal_size(fallback=(80, 24)).columns
-                print(_render_field_changes(report, terminal_width))
-            print(f"已导出到：{args.output.resolve()}")
-            print("下一步：使用文本编辑器打开该 JSON 文件查看模型结构变更。")
+            content = serialize_report(report, indent=2)
+            if args.output is None:
+                print(content)
+            else:
+                args.output.parent.mkdir(parents=True, exist_ok=True)
+                args.output.write_text(content + "\n", encoding="utf-8", newline="")
+                if sys.stdout.isatty():
+                    terminal_width = shutil.get_terminal_size(fallback=(80, 24)).columns
+                    print(_render_field_changes(report, terminal_width))
+                print(f"已导出到：{args.output.resolve()}")
+                print("下一步：使用文本编辑器打开该 JSON 文件查看模型结构变更。")
     except json.JSONDecodeError as exc:
         print(
             f"错误：JSON 格式无效（第 {exc.lineno} 行，第 {exc.colno} 列）：{exc.msg}",
