@@ -179,7 +179,6 @@ def main() -> int:
             "-m",
             "pip",
             "wheel",
-            "--no-build-isolation",
             "--no-deps",
             "--wheel-dir",
             str(wheelhouse),
