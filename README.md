@@ -316,11 +316,11 @@ warehouse-model-diff before.json after.json --migration --output migration.sql
 
 `--output migration.sql` 会将草稿保存到指定文件。迁移 SQL 仅供预览和人工审阅；该 CLI 不连接数据库，也不会执行 SQL 或修改数据库。运行 `python3 scripts/smoke_model_migration_preview.py` 可冒烟验证迁移草稿的生成和预览行为。
 
-本地复验时，在仓库根目录激活 Python 3.11+ 虚拟环境，安装项目后运行与 CI 相同的冒烟脚本：
+本地复验时，在仓库根目录激活 Python 3.11+ 虚拟环境，安装项目以注册 `warehouse-model-diff` 命令，并让冒烟脚本使用仓库之外的临时目录：
 
 ```bash
 python3 -m pip install -e .
-python3 scripts/smoke_model_migration_preview.py
+TMPDIR=/tmp python3 scripts/smoke_model_migration_preview.py
 ```
 
 脚本调用已安装的 `warehouse-model-diff`，检查终端预览、`--output` 文件以及新增、类型变更和删除提示；不会修改输入模型或数据库。

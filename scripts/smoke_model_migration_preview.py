@@ -9,6 +9,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sysconfig
 import sys
 import tempfile
 
@@ -50,17 +51,35 @@ def assert_read_only_fixture(fixture: Path, paths: tuple[Path, ...]) -> None:
         assert stat.S_IMODE(path.stat().st_mode) == 0o444, f"临时输入文件不是只读权限：{path}"
 
 
+def find_cli() -> Path:
+    """定位当前 Python 环境注册的正式 CLI，避免误用其他解释器的 PATH。"""
+    name = "warehouse-model-diff.exe" if os.name == "nt" else "warehouse-model-diff"
+    candidates: list[Path] = []
+    scripts_directory = sysconfig.get_path("scripts")
+    if scripts_directory:
+        candidates.append(Path(scripts_directory) / name)
+    path_cli = shutil.which(name)
+    if path_cli:
+        candidates.append(Path(path_cli))
+
+    seen: set[Path] = set()
+    for candidate in candidates:
+        resolved = candidate.resolve()
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        if resolved.is_file():
+            return resolved
+    raise RuntimeError(
+        "未找到正式 CLI warehouse-model-diff；请先使用当前 Python 执行 "
+        "python -m pip install -e '.[live,dev]'"
+    )
+
+
 def main() -> int:
     before = ROOT / "examples/model_field_changes/before.json"
     after = ROOT / "examples/model_field_changes/after.json"
-    cli = shutil.which("warehouse-model-diff")
-    if cli is None:
-        raise RuntimeError(
-            "未找到正式 CLI warehouse-model-diff；请先执行 CI 中的 pip install -e '.[live,dev]'"
-        )
-    cli_path = Path(cli).resolve()
-    if not cli_path.is_file():
-        raise RuntimeError(f"正式 CLI 路径不存在：{cli_path}")
+    cli_path = find_cli()
 
     source_hashes = tuple(hashlib.sha256(path.read_bytes()).hexdigest() for path in (before, after))
     temporary_base = Path(tempfile.gettempdir()).resolve()
