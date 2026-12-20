@@ -107,12 +107,17 @@ def main() -> int:
         "command": shlex.join(command),
         "exit_code": result.returncode,
         "sql_file": str(sql_path),
+        "generated_sql": sql,
+        "generated_sql_sha256": hashlib.sha256(sql.encode("utf-8")).hexdigest(),
+        "sqlite_executescript_succeeded": True,
         "tables_and_fields": table_fields,
-        "foreign_key": {
+        "foreign_key_relationship": {
+            "verified": True,
             "source_table": "orders",
-            "source_column": foreign_key[3],
+            "source_columns": [foreign_key[3]],
             "target_table": foreign_key[2],
-            "target_column": foreign_key[4],
+            "target_columns": [foreign_key[4]],
+            "sqlite_foreign_key_rows": [list(row) for row in foreign_key_rows],
         },
         "source_model_unchanged": True,
         "stdout": result.stdout,
@@ -120,8 +125,10 @@ def main() -> int:
     }
     summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"SQL 文件：{sql_path}")
+    print("实际导出 SQL：")
+    print(sql, end="" if sql.endswith("\n") else "\n")
     print(f"验证摘要：{summary_path}")
-    print(json.dumps({key: value for key, value in summary.items() if key not in ("stdout", "stderr")}, ensure_ascii=False, indent=2))
+    print(json.dumps({key: value for key, value in summary.items() if key not in ("stdout", "stderr", "generated_sql")}, ensure_ascii=False, indent=2))
     return 0
 
 
