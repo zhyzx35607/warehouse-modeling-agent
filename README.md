@@ -278,9 +278,13 @@ warehouse-model-export "$PWD/模型 输入/每日订单 模型.json" --model dai
 warehouse-model-export "$PWD/模型 输入/每日订单 模型.json" --model daily_orders \
   --format sql --output "$PWD/每日订单 建表.sql"
 cat "$PWD/每日订单 建表.sql"
+cd "$warehouse_repo"
+python scripts/smoke_warehouse_current_head_recovery.py
 ```
 
 `python -m pip install .` 必须在仓库根目录执行；它会构建并安装项目分发包。安装后只要虚拟环境保持启用，就可在其他工作目录调用 `warehouse-model-export`，不需要设置 `PYTHONPATH`。示例中的 `pwd` 用于确认当前目录已离开仓库；若本机将 `TMPDIR` 配置在仓库内，请改用仓库之外的临时目录。输出目录若尚不存在，命令会自动创建。写入文件成功后，命令会显示完整输出路径及打开文件查看的提示。
+
+真实命令行冒烟会调用已安装的 `warehouse-model-export`，将 SQLite SQL、退出码和结构校验摘要保留在 `$TMPDIR` 下；它会执行 SQL 并核对两张表的字段、蓝图外键及输入模型未被修改。
 
 ### 按蓝图依赖顺序导出 SQLite DDL
 
