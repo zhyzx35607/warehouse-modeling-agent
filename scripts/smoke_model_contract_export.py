@@ -132,6 +132,7 @@ def main() -> int:
                 )
                 amount_column["type"] = "text"
                 amount_column["nullable"] = False
+                amount_column["description"] = "Normalized amount"
                 changed_table["columns"].append({
                     "name": "segment",
                     "type": "text",

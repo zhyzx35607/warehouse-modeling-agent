@@ -160,7 +160,7 @@ try {
   const contracts = report.diff.field_contracts
   assert.equal(contracts.length, 4, contracts)
   assert.deepEqual(contracts.map(row => row.field), ['amount', 'category', 'id', 'segment'])
-  assert.deepEqual(contracts.find(row => row.field === 'amount').change_types, ['type', 'nullable'])
+  assert.deepEqual(contracts.find(row => row.field === 'amount').change_types, ['type', 'nullable', 'description'])
   assert.deepEqual(contracts.find(row => row.field === 'category').change_types, ['removed'])
   assert.deepEqual(contracts.find(row => row.field === 'id').change_types, ['source'])
   assert.deepEqual(contracts.find(row => row.field === 'segment').change_types, ['added'])
@@ -179,8 +179,8 @@ try {
   assert.match(await contractReport.getByRole('status').textContent(), /4 \/ 4 项/)
   const amountCells = await table.locator('tbody tr').filter({ has: page.getByRole('cell', { name: 'amount', exact: true }) }).locator('td').allTextContents()
   assert.deepEqual(amountCells, [
-    'ods_records', 'amount', '修改', '类型、可空性', 'INTEGER', '是', '—',
-    '{"source_table":"records"}', 'TEXT', '否', '—', '{"source_table":"records"}',
+    'ods_records', 'amount', '修改', '类型、可空性、描述', 'INTEGER', '是', '—',
+    '{"source_table":"records"}', 'TEXT', '否', 'Normalized amount', '{"source_table":"records"}',
   ])
 
   const expectedFilters = new Map([
@@ -188,7 +188,7 @@ try {
     ['removed', ['category']],
     ['type', ['amount']],
     ['nullability', ['amount']],
-    ['description', []],
+    ['description', ['amount']],
     ['source', ['id']],
   ])
   for (const [value, fields] of expectedFilters) {
