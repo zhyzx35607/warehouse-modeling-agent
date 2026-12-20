@@ -83,3 +83,53 @@ def test_cli_reads_json_from_standard_input(monkeypatch, capsys):
     assert main(["-", "--format", "markdown"]) == 0
 
     assert "# 销售模型" in capsys.readouterr().out
+
+
+def test_cli_exports_multiple_sql_models_in_dependency_order(tmp_path, capsys):
+    input_path = tmp_path / "models.json"
+    input_path.write_text(json.dumps({"models": [
+        {"name": "sales", "depends_on": ["customer"], "fields": [{"name": "id"}]},
+        {"name": "independent", "fields": [{"name": "id"}]},
+        {"name": "customer", "fields": [{"name": "id"}]},
+    ]}), encoding="utf-8")
+    output_path = tmp_path / "ordered.sql"
+
+    assert main([str(input_path), "--format", "sql", "--output", str(output_path)]) == 0
+
+    output = output_path.read_text(encoding="utf-8")
+    names = ['"independent"', '"customer"', '"sales"']
+    assert [output.index(name) for name in names] == sorted(output.index(name) for name in names)
+    assert capsys.readouterr().out
+
+
+def test_cli_model_selection_still_exports_a_single_model_from_bundle(tmp_path, capsys):
+    input_path = tmp_path / "models.json"
+    input_path.write_text(json.dumps({"models": [
+        {"name": "first", "fields": [{"name": "id"}]},
+        {"name": "second", "fields": [{"name": "id"}]},
+    ]}), encoding="utf-8")
+    output_path = tmp_path / "selected.sql"
+
+    assert main([
+        str(input_path), "--model", "second", "--format", "sql", "--output", str(output_path)
+    ]) == 0
+
+    output = output_path.read_text(encoding="utf-8")
+    assert 'CREATE TABLE IF NOT EXISTS "second"' in output
+    assert 'CREATE TABLE IF NOT EXISTS "first"' not in output
+    assert capsys.readouterr().out
+
+
+def test_cli_cycle_error_does_not_overwrite_output_file(tmp_path, capsys):
+    input_path = tmp_path / "models.json"
+    input_path.write_text(json.dumps({"models": [
+        {"name": "alpha", "depends_on": ["beta"], "fields": [{"name": "id"}]},
+        {"name": "beta", "depends_on": ["alpha"], "fields": [{"name": "id"}]},
+    ]}), encoding="utf-8")
+    output_path = tmp_path / "ordered.sql"
+    output_path.write_text("existing output", encoding="utf-8")
+
+    assert main([str(input_path), "--format", "sql", "--output", str(output_path)]) == 2
+
+    assert output_path.read_text(encoding="utf-8") == "existing output"
+    assert "模型依赖形成循环" in capsys.readouterr().err

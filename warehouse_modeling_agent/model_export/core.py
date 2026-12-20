@@ -453,3 +453,5 @@ def render_create_table_sql(model: Mapping[str, Any]) -> str:
         + ",\n".join(definitions)
         + "\n);"
     )
+
+

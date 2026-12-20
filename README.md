@@ -258,7 +258,7 @@ Markdown 字段表包含字段名、类型、可空性、默认值、说明和�
 
 默认值可用 `default_value` 或 `default` 声明；显式声明的 `null` 会显示为 `null`，与未声明默认值区分。两种导出均保持模型定义中的字段顺序，不推测缺失的说明或来源。
 
-`sql` 只生成 SQLite 兼容的 `CREATE TABLE`，包含字段类型、非空约束和主键，不生成关联查询或外键关系。
+对上面的字段模型（`name` / `fields` 或 `models`）输入，`sql` 生成 SQLite 兼容的单表 `CREATE TABLE`，包含字段类型、非空约束和主键。即使字段模型含有 `relationships`，此导出路径也不会生成外键或根据关系排序多表 DDL；如需导出蓝图中的多表 DDL，请使用下方顶层 `tables` / `relationships` 输入。
 
 ### 首次安装后从仓库外导出
 
@@ -281,6 +281,60 @@ cat "$PWD/每日订单 建表.sql"
 ```
 
 `python -m pip install .` 必须在仓库根目录执行；它会构建并安装项目分发包。安装后只要虚拟环境保持启用，就可在其他工作目录调用 `warehouse-model-export`，不需要设置 `PYTHONPATH`。示例中的 `pwd` 用于确认当前目录已离开仓库；若本机将 `TMPDIR` 配置在仓库内，请改用仓库之外的临时目录。输出目录若尚不存在，命令会自动创建。写入文件成功后，命令会显示完整输出路径及打开文件查看的提示。
+
+### 按蓝图依赖顺序导出 SQLite DDL
+
+有序多表导出使用顶层 `tables` 和 `relationships`，不是字段字典的 `models[]`。下面的虚构蓝图故意先声明子表 `orders`，再声明父表 `customers`；启用的关系依赖会让导出 SQL 将父表排在子表之前，并在子表上生成外键。此示例沿用上面已安装并激活的虚拟环境，当前目录为临时示例目录：
+
+```bash
+cat > "$PWD/orders-blueprint.json" <<'JSON'
+{
+  "tables": [
+    {
+      "name": "orders",
+      "layer": "ODS",
+      "source": "orders_source",
+      "columns": [
+        {"name": "order_id", "type": "integer", "nullable": false},
+        {"name": "customer_id", "type": "integer", "nullable": false}
+      ]
+    },
+    {
+      "name": "customers",
+      "layer": "ODS",
+      "source": "customers_source",
+      "columns": [
+        {"name": "customer_id", "type": "integer", "nullable": false},
+        {"name": "customer_name", "type": "text"}
+      ],
+      "primary_key": ["customer_id"]
+    }
+  ],
+  "relationships": [
+    {
+      "source_table": "orders",
+      "source_columns": ["customer_id"],
+      "target_table": "customers",
+      "target_columns": ["customer_id"],
+      "enforce": true
+    }
+  ]
+}
+JSON
+
+warehouse-model-export "$PWD/orders-blueprint.json" --format sql --dialect sqlite \
+  --output "$PWD/orders-schema.sql"
+grep -n '^CREATE TABLE' "$PWD/orders-schema.sql"
+{
+  printf 'PRAGMA foreign_keys = ON;\n'
+  cat "$PWD/orders-schema.sql"
+  printf 'PRAGMA foreign_keys;\n'
+  printf 'PRAGMA foreign_key_list("orders");\n'
+  printf '.schema\n'
+} | sqlite3 "$PWD/orders-demo.sqlite"
+```
+
+`sqlite3` 是本地命令行客户端，需已安装。第一条检查会显示实际 `CREATE TABLE` 顺序；执行脚本在创建表前启用当前连接的外键检查，随后输出 `1` 和 `orders` 的外键映射，并显示表结构。未设置 `"enforce": true` 的关系不会生成外键，也不参与依赖排序；关系两端必须是蓝图中已声明的表，表依赖成环或使用外部关系端点都会使导出失败。若有多个表同轮可创建，则按 `tables` 中的声明顺序输出。SQLite 应用程序也需在各自连接上启用 `PRAGMA foreign_keys = ON`，外键约束才会实际执行。
 
 以下命令先回到仓库根目录，再依次验证多模型字段字典、JSON 与建表 SQL，以及隔离安装后的四种导出格式和模型差异报告。导出与比较过程仅处理本地文件，安装验证需要从已配置的 Python 包索引获取构建工具和基础依赖。脚本使用临时模型，不改动项目数据。
 

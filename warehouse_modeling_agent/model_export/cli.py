@@ -8,6 +8,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from warehouse_demo.dialects import render_blueprint
+
 from . import (
     build_field_dictionary,
     render_create_table_sql,
@@ -31,6 +33,7 @@ def _parser() -> argparse.ArgumentParser:
         epilog=(
             "示例：warehouse-model-export model.json --format markdown --output model.md；"
             "多模型文件可使用 --model 指定模型名称；"
+            "多表蓝图可使用 --format sql --dialect sqlite 导出有序建表语句；"
             "也可将输入路径设为 -，从标准输入读取"
         ),
         formatter_class=ChineseHelpFormatter,
@@ -55,6 +58,12 @@ def _parser() -> argparse.ArgumentParser:
         "--model",
         metavar="模型名",
         help="从含多个模型的 JSON 中按名称选择模型；单模型输入可省略",
+    )
+    parser.add_argument(
+        "--dialect",
+        choices=("sqlite", "postgresql", "doris", "duckdb"),
+        metavar="方言",
+        help="蓝图 SQL 方言：sqlite（默认）、postgresql、doris 或 duckdb",
     )
     parser.add_argument(
         "--output",
@@ -98,14 +107,7 @@ def _read_input(path: Path) -> str:
 
 
 def _select_model(value: Any, requested_name: str | None) -> Any:
-    if isinstance(value, dict) and "models" in value:
-        models = value["models"]
-        if not isinstance(models, list):
-            raise ValueError("JSON 中的 models 必须是数组")
-        if not models:
-            raise ValueError("JSON 中的 models 数组不能为空")
-    else:
-        models = [value]
+    models = _model_list(value)
 
     if requested_name is None:
         if len(models) > 1:
@@ -129,6 +131,18 @@ def _select_model(value: Any, requested_name: str | None) -> Any:
     return matches[0]
 
 
+def _model_list(value: Any) -> list[Any]:
+    if isinstance(value, dict) and "models" in value:
+        models = value["models"]
+        if not isinstance(models, list):
+            raise ValueError("JSON 中的 models 必须是数组")
+        if not models:
+            raise ValueError("JSON 中的 models 数组不能为空")
+    else:
+        models = [value]
+    return models
+
+
 def _write_output(content: str, output: Path | None) -> None:
     if content and not content.endswith("\n"):
         content += "\n"
@@ -139,37 +153,63 @@ def _write_output(content: str, output: Path | None) -> None:
     output.write_text(content, encoding="utf-8", newline="")
 
 
+def _render_blueprint_sql(blueprint: dict[str, Any], dialect: str) -> str:
+    try:
+        parts = render_blueprint(blueprint, dialect)
+    except ValueError as exc:
+        messages = {
+            "Blueprint contains a dependency cycle": "蓝图表依赖形成循环，无法生成有序建表 SQL",
+            "Relationship endpoints must be blueprint tables": "关系引用了当前蓝图之外的表，无法生成有序建表 SQL",
+        }
+        raise ValueError(messages.get(str(exc), str(exc))) from None
+    return "\n\n".join(
+        statement.rstrip()
+        for _, create_table, extras, _ in parts
+        for statement in (create_table, *extras)
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """执行模型制品导出，返回适合 shell 的退出码。"""
 
     args = _parser().parse_args(argv)
     try:
-        model = _select_model(json.loads(_read_input(args.input)), args.model)
-        dictionary = build_field_dictionary(model)
-        if not dictionary["fields"]:
-            print(
-                "提示：模型没有字段；字段字典仍可导出，但无法生成建表 SQL。",
-                file=sys.stderr,
-            )
-        duplicate_count = _duplicate_relationship_count(dictionary)
-        if duplicate_count:
-            export_note = (
-                "字段字典会保留重复项，SQL 不包含关联关系"
-                if args.format == "sql"
-                else "导出结果会保留重复项"
-            )
-            print(
-                f"提示：发现 {duplicate_count} 个重复关联；{export_note}。",
-                file=sys.stderr,
-            )
-
         renderers = {
             "json": render_dictionary_json,
             "markdown": render_dictionary_markdown,
             "csv": render_dictionary_csv,
             "sql": render_create_table_sql,
         }
-        _write_output(renderers[args.format](dictionary), args.output)
+        input_value = json.loads(_read_input(args.input))
+        if isinstance(input_value, dict) and "tables" in input_value:
+            if args.format != "sql":
+                raise ValueError("顶层 tables 蓝图仅支持 --format sql 导出")
+            if args.model is not None:
+                raise ValueError("顶层 tables 蓝图不使用 --model 选择模型")
+            content = _render_blueprint_sql(input_value, args.dialect or "sqlite")
+        else:
+            if args.dialect is not None:
+                raise ValueError("--dialect 仅适用于顶层 tables 蓝图的 SQL 导出")
+            model = _select_model(input_value, args.model)
+            dictionary = build_field_dictionary(model)
+            if not dictionary["fields"]:
+                print(
+                    "提示：模型没有字段；字段字典仍可导出，但无法生成建表 SQL。",
+                    file=sys.stderr,
+                )
+            duplicate_count = _duplicate_relationship_count(dictionary)
+            if duplicate_count:
+                export_note = (
+                    "字段字典会保留重复项，SQL 不包含关联关系"
+                    if args.format == "sql"
+                    else "导出结果会保留重复项"
+                )
+                print(
+                    f"提示：发现 {duplicate_count} 个重复关联；{export_note}。",
+                    file=sys.stderr,
+                )
+            content = renderers[args.format](dictionary)
+        _write_output(content, args.output)
         if args.output is not None:
             print(f"已导出到：{args.output.resolve()}")
             print("下一步：使用文本编辑器打开该文件查看。")
