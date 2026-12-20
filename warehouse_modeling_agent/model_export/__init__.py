@@ -7,6 +7,7 @@ from .core import (
     render_dictionary_csv,
     render_dictionary_json,
     render_dictionary_markdown,
+    render_ordered_create_table_sql,
 )
 
 __all__ = [
@@ -16,4 +17,5 @@ __all__ = [
     "render_dictionary_csv",
     "render_dictionary_json",
     "render_dictionary_markdown",
+    "render_ordered_create_table_sql",
 ]

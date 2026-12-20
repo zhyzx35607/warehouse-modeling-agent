@@ -32,6 +32,7 @@ jobs:
       - run: python scripts/smoke_query_presets.py
       - run: python scripts/smoke_data_dictionary.py
       - run: python3 scripts/smoke_installed_model_exports.py
+      - run: python3 scripts/smoke_ordered_ddl_export.py
       - run: python3 scripts/smoke_model_field_changes.py
       - run: python3 scripts/smoke_model_migration_preview.py
       - run: python3 scripts/smoke_narrow_terminal_review.py

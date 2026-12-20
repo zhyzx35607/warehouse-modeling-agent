@@ -252,13 +252,13 @@ python -m warehouse_modeling_agent.model_export "$TMPDIR/warehouse-model-export-
   --model daily_orders --format sql --output "$TMPDIR/warehouse-model-export-demo/每日订单 建表.sql"
 ```
 
-省略 `--format` 时输出规范化字段字典 JSON 到终端；可选格式为 `json`、`markdown`、`csv` 和 `sql`。输入可以是单个模型对象，或包含多个模型的 `models` 数组；多模型输入使用 `--model` 按名称选择，单模型输入可省略。`--output`（或 `--out`）将结果写入文件；省略它时写到标准输出。输入路径可用 `-` 从标准输入读取。字段可带类型、说明（`comment`，也接受 `description`）、来源、是否可空、默认值和主键标记；模型也可列出带关联键的关系。
+省略 `--format` 时输出规范化字段字典 JSON 到终端；可选格式为 `json`、`markdown`、`csv` 和 `sql`。输入可以是单个模型对象，或包含多个模型的 `models` 数组；多模型的字典导出使用 `--model` 按名称选择。对 `models` 数组执行 SQL 导出时，省略 `--model` 会导出全部模型，并按各模型的 `depends_on` 声明稳定排序；模型间循环依赖会明确报错，数组外数据源依赖不生成建表语句。单模型输入可省略 `--model`。`--output`（或 `--out`）将结果写入文件；省略它时写到标准输出。输入路径可用 `-` 从标准输入读取。字段可带类型、说明（`comment`，也接受 `description`）、来源、是否可空、默认值和主键标记；模型也可列出带关联键的关系。
 
 Markdown 字段表包含字段名、类型、可空性、默认值、说明和来源位置，并在有说明时显示模型说明及关联关系。CSV 每个字段一行，列为模型名、字段名、类型、可空、默认值、描述和来源位置；它适合在表格工具中筛选字段元数据，不包含模型说明或关联关系。缺失的字段说明和来源显示为 `（未提供）`，缺失默认值显示为 `（无默认值）`。来源位置可由来源表、来源列和来源表达式组成。
 
 默认值可用 `default_value` 或 `default` 声明；显式声明的 `null` 会显示为 `null`，与未声明默认值区分。两种导出均保持模型定义中的字段顺序，不推测缺失的说明或来源。
 
-`sql` 只生成 SQLite 兼容的 `CREATE TABLE`，包含字段类型、非空约束和主键，不生成关联查询或外键关系。
+对上面的字段模型（`name` / `fields` 或 `models`）输入，`sql` 生成 SQLite 兼容的 `CREATE TABLE`，包含字段类型、非空约束和主键。`models` 数组在未指定 `--model` 时按 `depends_on` 输出多表 SQL；指定 `--model` 时只输出选定模型。即使字段模型含有 `relationships`，此导出路径也不会生成外键或根据关系排序；如需依据启用的外键关系生成蓝图 DDL，请使用下方顶层 `tables` / `relationships` 输入。
 
 ### 首次安装后从仓库外导出
 
@@ -282,13 +282,68 @@ cat "$PWD/每日订单 建表.sql"
 
 `python -m pip install .` 必须在仓库根目录执行；它会构建并安装项目分发包。安装后只要虚拟环境保持启用，就可在其他工作目录调用 `warehouse-model-export`，不需要设置 `PYTHONPATH`。示例中的 `pwd` 用于确认当前目录已离开仓库；若本机将 `TMPDIR` 配置在仓库内，请改用仓库之外的临时目录。输出目录若尚不存在，命令会自动创建。写入文件成功后，命令会显示完整输出路径及打开文件查看的提示。
 
-以下命令先回到仓库根目录，再依次验证多模型字段字典、JSON 与建表 SQL，以及隔离安装后的四种导出格式和模型差异报告。导出与比较过程仅处理本地文件，安装验证需要从已配置的 Python 包索引获取构建工具和基础依赖。脚本使用临时模型，不改动项目数据。
+### 按蓝图依赖顺序导出 SQLite DDL
+
+有序多表导出使用顶层 `tables` 和 `relationships`，不是字段字典的 `models[]`。下面的虚构蓝图故意先声明子表 `orders`，再声明父表 `customers`；启用的关系依赖会让导出 SQL 将父表排在子表之前，并在子表上生成外键。此示例沿用上面已安装并激活的虚拟环境，当前目录为临时示例目录：
+
+```bash
+cat > "$PWD/orders-blueprint.json" <<'JSON'
+{
+  "tables": [
+    {
+      "name": "orders",
+      "layer": "ODS",
+      "source": "orders_source",
+      "columns": [
+        {"name": "order_id", "type": "integer", "nullable": false},
+        {"name": "customer_id", "type": "integer", "nullable": false}
+      ]
+    },
+    {
+      "name": "customers",
+      "layer": "ODS",
+      "source": "customers_source",
+      "columns": [
+        {"name": "customer_id", "type": "integer", "nullable": false},
+        {"name": "customer_name", "type": "text"}
+      ],
+      "primary_key": ["customer_id"]
+    }
+  ],
+  "relationships": [
+    {
+      "source_table": "orders",
+      "source_columns": ["customer_id"],
+      "target_table": "customers",
+      "target_columns": ["customer_id"],
+      "enforce": true
+    }
+  ]
+}
+JSON
+
+warehouse-model-export "$PWD/orders-blueprint.json" --format sql --dialect sqlite \
+  --output "$PWD/orders-schema.sql"
+grep -n '^CREATE TABLE' "$PWD/orders-schema.sql"
+{
+  printf 'PRAGMA foreign_keys = ON;\n'
+  cat "$PWD/orders-schema.sql"
+  printf 'PRAGMA foreign_keys;\n'
+  printf 'PRAGMA foreign_key_list("orders");\n'
+  printf '.schema\n'
+} | sqlite3 "$PWD/orders-demo.sqlite"
+```
+
+`sqlite3` 是本地命令行客户端，需已安装。第一条检查会显示实际 `CREATE TABLE` 顺序；执行脚本在创建表前启用当前连接的外键检查，随后输出 `1` 和 `orders` 的外键映射，并显示表结构。未设置 `"enforce": true` 的关系不会生成外键，也不参与依赖排序；关系两端必须是蓝图中已声明的表，表依赖成环或使用外部关系端点都会使导出失败。外部端点会以 `错误：关系引用了当前蓝图之外的表，无法生成有序建表 SQL` 提示并返回非零状态；有效 SQL 为每条建表语句添加终止符，可直接交给 SQLite 执行。若有多个表同轮可创建，则按 `tables` 中的声明顺序输出。SQLite 应用程序也需在各自连接上启用 `PRAGMA foreign_keys = ON`，外键约束才会实际执行。
+
+以下命令先回到仓库根目录，再依次验证多模型字段字典、JSON 与建表 SQL、隔离安装后的四种导出格式、依赖有序 SQLite DDL 和模型差异报告。导出与比较过程仅处理本地文件，安装验证需要从已配置的 Python 包索引获取构建工具和基础依赖。脚本使用临时模型，不改动项目数据。
 
 ```bash
 cd "$warehouse_repo"
 python scripts/smoke_data_dictionary.py
 python3 scripts/smoke_model_artifact_export.py
 python3 scripts/smoke_installed_model_exports.py
+python3 scripts/smoke_ordered_ddl_export.py
 ```
 
 ## 模型版本差异

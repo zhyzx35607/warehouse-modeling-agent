@@ -6,6 +6,7 @@ import pytest
 from warehouse_modeling_agent.model_export import (
     build_field_dictionary,
     render_create_table_sql,
+    render_ordered_create_table_sql,
     render_dictionary_json,
     render_dictionary_markdown,
 )
@@ -130,6 +131,68 @@ def test_create_table_sql_treats_dots_as_literal_identifier_characters():
         connection.execute(sql)
         connection.execute('INSERT INTO "sales.daily" ("customer.id") VALUES (?)', ("c1",))
         assert connection.execute('SELECT "customer.id" FROM "sales.daily"').fetchone() == ("c1",)
+
+
+def test_ordered_create_table_sql_orders_dependencies_and_keeps_ready_input_order():
+    models = [
+        {"name": "dependent", "depends_on": ["base"], "fields": [{"name": "id"}]},
+        {"name": "independent", "fields": [{"name": "id"}]},
+        {"name": "base", "depends_on": ["external_source"], "fields": [{"name": "id"}]},
+    ]
+
+    sql = render_ordered_create_table_sql(models)
+
+    names = [
+        '"independent"',
+        '"base"',
+        '"dependent"',
+    ]
+    assert [sql.index(name) for name in names] == sorted(sql.index(name) for name in names)
+    assert sql.count("CREATE TABLE IF NOT EXISTS") == 3
+    assert "FOREIGN KEY" not in sql
+
+
+def test_ordered_create_table_sql_ignores_join_relationships_for_ordering():
+    models = [
+        {
+            "name": "first",
+            "fields": [{"name": "id"}],
+            "relationships": [
+                {
+                    "left_table": "first",
+                    "right_table": "second",
+                    "keys": [{"left_column": "id", "right_column": "id"}],
+                }
+            ],
+        },
+        {"name": "second", "fields": [{"name": "id"}]},
+    ]
+
+    sql = render_ordered_create_table_sql(models)
+
+    assert sql.index('"first"') < sql.index('"second"')
+
+
+def test_ordered_create_table_sql_reports_dependency_cycles_by_model_name():
+    models = [
+        {"name": "alpha", "depends_on": ["beta"], "fields": [{"name": "id"}]},
+        {"name": "beta", "depends_on": ["alpha"], "fields": [{"name": "id"}]},
+    ]
+
+    with pytest.raises(ValueError, match="模型依赖形成循环.*alpha.*beta.*alpha"):
+        render_ordered_create_table_sql(models)
+
+
+@pytest.mark.parametrize(
+    ("models", "message"),
+    [
+        ([{"name": "same", "fields": [{"name": "id"}]}, {"name": "SAME", "fields": [{"name": "id"}]}], "重复"),
+        ([{"name": "bad", "depends_on": "base", "fields": [{"name": "id"}]}], "depends_on"),
+    ],
+)
+def test_ordered_create_table_sql_rejects_ambiguous_or_invalid_dependencies(models, message):
+    with pytest.raises(ValueError, match=message):
+        render_ordered_create_table_sql(models)
 
 
 @pytest.mark.parametrize(
