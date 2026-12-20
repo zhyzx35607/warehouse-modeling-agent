@@ -16,6 +16,7 @@ from . import (
     render_dictionary_csv,
     render_dictionary_json,
     render_dictionary_markdown,
+    render_ordered_create_table_sql,
 )
 
 
@@ -187,6 +188,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.model is not None:
                 raise ValueError("顶层 tables 蓝图不使用 --model 选择模型")
             content = _render_blueprint_sql(input_value, args.dialect or "sqlite")
+        elif (
+            isinstance(input_value, dict)
+            and "models" in input_value
+            and args.format == "sql"
+            and args.model is None
+        ):
+            if args.dialect is not None:
+                raise ValueError("--dialect 仅适用于顶层 tables 蓝图的 SQL 导出")
+            content = render_ordered_create_table_sql(_model_list(input_value))
         else:
             if args.dialect is not None:
                 raise ValueError("--dialect 仅适用于顶层 tables 蓝图的 SQL 导出")

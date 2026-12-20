@@ -252,13 +252,13 @@ python -m warehouse_modeling_agent.model_export "$TMPDIR/warehouse-model-export-
   --model daily_orders --format sql --output "$TMPDIR/warehouse-model-export-demo/每日订单 建表.sql"
 ```
 
-省略 `--format` 时输出规范化字段字典 JSON 到终端；可选格式为 `json`、`markdown`、`csv` 和 `sql`。输入可以是单个模型对象，或包含多个模型的 `models` 数组；多模型输入使用 `--model` 按名称选择，单模型输入可省略。`--output`（或 `--out`）将结果写入文件；省略它时写到标准输出。输入路径可用 `-` 从标准输入读取。字段可带类型、说明（`comment`，也接受 `description`）、来源、是否可空、默认值和主键标记；模型也可列出带关联键的关系。
+省略 `--format` 时输出规范化字段字典 JSON 到终端；可选格式为 `json`、`markdown`、`csv` 和 `sql`。输入可以是单个模型对象，或包含多个模型的 `models` 数组；多模型的字典导出使用 `--model` 按名称选择。对 `models` 数组执行 SQL 导出时，省略 `--model` 会导出全部模型，并按各模型的 `depends_on` 声明稳定排序；模型间循环依赖会明确报错，数组外数据源依赖不生成建表语句。单模型输入可省略 `--model`。`--output`（或 `--out`）将结果写入文件；省略它时写到标准输出。输入路径可用 `-` 从标准输入读取。字段可带类型、说明（`comment`，也接受 `description`）、来源、是否可空、默认值和主键标记；模型也可列出带关联键的关系。
 
 Markdown 字段表包含字段名、类型、可空性、默认值、说明和来源位置，并在有说明时显示模型说明及关联关系。CSV 每个字段一行，列为模型名、字段名、类型、可空、默认值、描述和来源位置；它适合在表格工具中筛选字段元数据，不包含模型说明或关联关系。缺失的字段说明和来源显示为 `（未提供）`，缺失默认值显示为 `（无默认值）`。来源位置可由来源表、来源列和来源表达式组成。
 
 默认值可用 `default_value` 或 `default` 声明；显式声明的 `null` 会显示为 `null`，与未声明默认值区分。两种导出均保持模型定义中的字段顺序，不推测缺失的说明或来源。
 
-对上面的字段模型（`name` / `fields` 或 `models`）输入，`sql` 生成 SQLite 兼容的单表 `CREATE TABLE`，包含字段类型、非空约束和主键。即使字段模型含有 `relationships`，此导出路径也不会生成外键或根据关系排序多表 DDL；如需导出蓝图中的多表 DDL，请使用下方顶层 `tables` / `relationships` 输入。
+对上面的字段模型（`name` / `fields` 或 `models`）输入，`sql` 生成 SQLite 兼容的 `CREATE TABLE`，包含字段类型、非空约束和主键。`models` 数组在未指定 `--model` 时按 `depends_on` 输出多表 SQL；指定 `--model` 时只输出选定模型。即使字段模型含有 `relationships`，此导出路径也不会生成外键或根据关系排序；如需依据启用的外键关系生成蓝图 DDL，请使用下方顶层 `tables` / `relationships` 输入。
 
 ### 首次安装后从仓库外导出
 

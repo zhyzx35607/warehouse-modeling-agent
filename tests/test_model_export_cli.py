@@ -133,3 +133,35 @@ def test_cli_cycle_error_does_not_overwrite_output_file(tmp_path, capsys):
 
     assert output_path.read_text(encoding="utf-8") == "existing output"
     assert "模型依赖形成循环" in capsys.readouterr().err
+
+
+def test_cli_rejects_relationship_endpoint_outside_blueprint_without_overwriting_output(
+    tmp_path, capsys
+):
+    input_path = tmp_path / "blueprint.json"
+    input_path.write_text(json.dumps({
+        "tables": [
+            {
+                "name": "sales",
+                "layer": "ODS",
+                "source": "sales_source",
+                "columns": [{"name": "customer_id", "type": "integer"}],
+            },
+        ],
+        "relationships": [{
+            "source_table": "sales",
+            "source_columns": ["customer_id"],
+            "target_table": "missing",
+            "target_columns": ["id"],
+            "enforce": True,
+        }],
+    }), encoding="utf-8")
+    output_path = tmp_path / "blueprint.sql"
+    output_path.write_text("existing output", encoding="utf-8")
+
+    assert main([
+        str(input_path), "--format", "sql", "--dialect", "sqlite", "--output", str(output_path)
+    ]) == 2
+
+    assert output_path.read_text(encoding="utf-8") == "existing output"
+    assert "当前蓝图之外的表" in capsys.readouterr().err

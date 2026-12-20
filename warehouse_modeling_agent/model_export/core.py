@@ -455,3 +455,77 @@ def render_create_table_sql(model: Mapping[str, Any]) -> str:
     )
 
 
+def render_ordered_create_table_sql(models: Sequence[Mapping[str, Any]]) -> str:
+    """Render model CREATE TABLE statements in stable dependency order."""
+    if not isinstance(models, Sequence) or isinstance(models, (str, bytes)):
+        raise ValueError("模型列表必须是对象列表")
+    if not models:
+        raise ValueError("至少需要一个模型")
+
+    normalized_models = [build_field_dictionary(model) for model in models]
+    indexes_by_name = {}
+    for index, model in enumerate(normalized_models):
+        key = model["name"].casefold()
+        if key in indexes_by_name:
+            raise ValueError(f"模型名称重复：{model['name']}")
+        indexes_by_name[key] = index
+
+    dependencies = []
+    for index, model in enumerate(models):
+        model_dependencies = model.get("depends_on", [])
+        if not isinstance(model_dependencies, Sequence) or isinstance(
+            model_dependencies, (str, bytes)
+        ):
+            raise ValueError(f"模型 {normalized_models[index]['name']} 的 depends_on 必须是列表")
+        model_name = normalized_models[index]["name"]
+        model_dependency_indexes = set()
+        for value in model_dependencies:
+            dependency = _required_text(value, f"模型 {model_name} 的依赖")
+            dependency_key = dependency.casefold()
+            if dependency_key not in indexes_by_name:
+                continue
+            model_dependency_indexes.add(indexes_by_name[dependency_key])
+        dependencies.append(model_dependency_indexes)
+
+    remaining = set(range(len(models)))
+    ordered_indexes = []
+    while remaining:
+        ready = [
+            index
+            for index in range(len(models))
+            if index in remaining and not dependencies[index] & remaining
+        ]
+        if not ready:
+            states = [0] * len(models)
+            stack = []
+
+            def find_cycle(index: int) -> list[int] | None:
+                states[index] = 1
+                stack.append(index)
+                for dependency in sorted(dependencies[index]):
+                    if dependency not in remaining:
+                        continue
+                    if states[dependency] == 0:
+                        cycle = find_cycle(dependency)
+                        if cycle is not None:
+                            return cycle
+                    elif states[dependency] == 1:
+                        start = stack.index(dependency)
+                        return [*stack[start:], dependency]
+                stack.pop()
+                states[index] = 2
+                return None
+
+            cycle = next(
+                (cycle for index in sorted(remaining) if states[index] == 0
+                 if (cycle := find_cycle(index)) is not None),
+                [],
+            )
+            names = " → ".join(normalized_models[index]["name"] for index in cycle)
+            raise ValueError(f"模型依赖形成循环：{names}")
+        ordered_indexes.extend(ready)
+        remaining.difference_update(ready)
+
+    return "\n\n".join(render_create_table_sql(models[index]) for index in ordered_indexes)
+
+

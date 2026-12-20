@@ -433,6 +433,17 @@ def main() -> int:
         log_name="cli-ordered-export",
         **run_options,
     )
+    repeated_sql_path = output_directory / "ordered-schema-repeat.sql"
+    verify_sql(
+        cli,
+        healthy_path,
+        repeated_sql_path,
+        log_name="cli-ordered-export-repeat",
+        **run_options,
+    )
+    assert repeated_sql_path.read_bytes() == sql_path.read_bytes(), (
+        "同一输入重复导出时，无依赖表的稳定顺序发生变化"
+    )
     cycle_error = verify_expected_cli_error(
         cli,
         cycle_path,
@@ -446,7 +457,7 @@ def main() -> int:
         endpoint_path,
         output_directory / "external-endpoint.sql",
         log_name="cli-external-endpoint-error",
-        message="Relationship endpoints must be blueprint tables",
+        message="当前蓝图之外的表",
         **run_options,
     )
 
@@ -462,6 +473,8 @@ def main() -> int:
         "workspace": str(workspace),
         "installed_command": str(cli),
         "sql_output": str(sql_path),
+        "repeat_sql_output": str(repeated_sql_path),
+        "repeat_export_identical": True,
         "sqlite_check": sqlite_check,
         "expected_errors": {
             "cycle": cycle_error,
