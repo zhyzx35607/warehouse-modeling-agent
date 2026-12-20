@@ -1461,8 +1461,7 @@ function changeLabel(change) {
 }
 
 function diffChangeLabel(section, change) {
-  const label = changeLabel(change)
-  return section === 'relationships' ? `${label}关系` : label
+  return changeLabel(change)
 }
 
 function formatDiffValue(value) {

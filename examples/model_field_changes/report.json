@@ -2,11 +2,13 @@
   "field_contracts": [
     {
       "after": {
+        "description": null,
         "nullable": null,
         "source": null,
         "type": "STRING"
       },
       "before": {
+        "description": null,
         "nullable": null,
         "source": null,
         "type": "DECIMAL"
@@ -20,6 +22,7 @@
     },
     {
       "after": {
+        "description": null,
         "nullable": null,
         "source": null,
         "type": "STRING"
@@ -35,6 +38,7 @@
     {
       "after": null,
       "before": {
+        "description": null,
         "nullable": null,
         "source": null,
         "type": "STRING"

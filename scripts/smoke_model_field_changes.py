@@ -180,6 +180,7 @@ def main() -> int:
         "pip",
         "wheel",
         "--no-deps",
+        "--no-build-isolation",
     ]
     build_command.extend(("--wheel-dir", str(wheelhouse), str(build_source)))
     run_checked(
