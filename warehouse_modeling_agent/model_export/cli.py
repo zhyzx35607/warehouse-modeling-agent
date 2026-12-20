@@ -164,7 +164,7 @@ def _render_blueprint_sql(blueprint: dict[str, Any], dialect: str) -> str:
         }
         raise ValueError(messages.get(str(exc), str(exc))) from None
     return "\n\n".join(
-        statement.rstrip()
+        statement.rstrip() + ";"
         for _, create_table, extras, _ in parts
         for statement in (create_table, *extras)
     )

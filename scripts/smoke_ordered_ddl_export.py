@@ -449,7 +449,7 @@ def main() -> int:
         cycle_path,
         output_directory / "cycle.sql",
         log_name="cli-cycle-error",
-        message="dependency cycle",
+        message="错误：蓝图表依赖形成循环，无法生成有序建表 SQL",
         **run_options,
     )
     endpoint_error = verify_expected_cli_error(
@@ -457,7 +457,7 @@ def main() -> int:
         endpoint_path,
         output_directory / "external-endpoint.sql",
         log_name="cli-external-endpoint-error",
-        message="当前蓝图之外的表",
+        message="错误：关系引用了当前蓝图之外的表，无法生成有序建表 SQL",
         **run_options,
     )
 

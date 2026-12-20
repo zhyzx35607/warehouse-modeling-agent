@@ -1,4 +1,5 @@
 import json
+import sqlite3
 
 from warehouse_modeling_agent.model_export.cli import main
 
@@ -102,6 +103,49 @@ def test_cli_exports_multiple_sql_models_in_dependency_order(tmp_path, capsys):
     assert capsys.readouterr().out
 
 
+def test_cli_exports_executable_blueprint_sql_in_dependency_order(tmp_path, capsys):
+    input_path = tmp_path / "blueprint.json"
+    input_path.write_text(json.dumps({
+        "tables": [
+            {
+                "name": "orders",
+                "layer": "ODS",
+                "source": "orders_source",
+                "columns": [{"name": "customer_id", "type": "integer"}],
+            },
+            {
+                "name": "customers",
+                "layer": "ODS",
+                "source": "customers_source",
+                "columns": [{"name": "customer_id", "type": "integer"}],
+                "primary_key": ["customer_id"],
+            },
+        ],
+        "relationships": [{
+            "source_table": "orders",
+            "source_columns": ["customer_id"],
+            "target_table": "customers",
+            "target_columns": ["customer_id"],
+            "enforce": True,
+        }],
+    }), encoding="utf-8")
+    output_path = tmp_path / "blueprint.sql"
+
+    assert main([
+        str(input_path), "--format", "sql", "--dialect", "sqlite", "--output", str(output_path)
+    ]) == 0
+
+    sql = output_path.read_text(encoding="utf-8")
+    assert sql.index('CREATE TABLE "customers"') < sql.index('CREATE TABLE "orders"')
+    with sqlite3.connect(":memory:") as connection:
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.executescript(sql)
+        assert connection.execute('PRAGMA foreign_key_list("orders")').fetchone()[2:5] == (
+            "customers", "customer_id", "customer_id"
+        )
+    assert capsys.readouterr().out
+
+
 def test_cli_model_selection_still_exports_a_single_model_from_bundle(tmp_path, capsys):
     input_path = tmp_path / "models.json"
     input_path.write_text(json.dumps({"models": [
@@ -164,4 +208,4 @@ def test_cli_rejects_relationship_endpoint_outside_blueprint_without_overwriting
     ]) == 2
 
     assert output_path.read_text(encoding="utf-8") == "existing output"
-    assert "当前蓝图之外的表" in capsys.readouterr().err
+    assert "错误：关系引用了当前蓝图之外的表，无法生成有序建表 SQL" in capsys.readouterr().err

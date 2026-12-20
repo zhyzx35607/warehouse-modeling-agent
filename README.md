@@ -334,15 +334,16 @@ grep -n '^CREATE TABLE' "$PWD/orders-schema.sql"
 } | sqlite3 "$PWD/orders-demo.sqlite"
 ```
 
-`sqlite3` 是本地命令行客户端，需已安装。第一条检查会显示实际 `CREATE TABLE` 顺序；执行脚本在创建表前启用当前连接的外键检查，随后输出 `1` 和 `orders` 的外键映射，并显示表结构。未设置 `"enforce": true` 的关系不会生成外键，也不参与依赖排序；关系两端必须是蓝图中已声明的表，表依赖成环或使用外部关系端点都会使导出失败。若有多个表同轮可创建，则按 `tables` 中的声明顺序输出。SQLite 应用程序也需在各自连接上启用 `PRAGMA foreign_keys = ON`，外键约束才会实际执行。
+`sqlite3` 是本地命令行客户端，需已安装。第一条检查会显示实际 `CREATE TABLE` 顺序；执行脚本在创建表前启用当前连接的外键检查，随后输出 `1` 和 `orders` 的外键映射，并显示表结构。未设置 `"enforce": true` 的关系不会生成外键，也不参与依赖排序；关系两端必须是蓝图中已声明的表，表依赖成环或使用外部关系端点都会使导出失败。外部端点会以 `错误：关系引用了当前蓝图之外的表，无法生成有序建表 SQL` 提示并返回非零状态；有效 SQL 为每条建表语句添加终止符，可直接交给 SQLite 执行。若有多个表同轮可创建，则按 `tables` 中的声明顺序输出。SQLite 应用程序也需在各自连接上启用 `PRAGMA foreign_keys = ON`，外键约束才会实际执行。
 
-以下命令先回到仓库根目录，再依次验证多模型字段字典、JSON 与建表 SQL，以及隔离安装后的四种导出格式和模型差异报告。导出与比较过程仅处理本地文件，安装验证需要从已配置的 Python 包索引获取构建工具和基础依赖。脚本使用临时模型，不改动项目数据。
+以下命令先回到仓库根目录，再依次验证多模型字段字典、JSON 与建表 SQL、隔离安装后的四种导出格式、依赖有序 SQLite DDL 和模型差异报告。导出与比较过程仅处理本地文件，安装验证需要从已配置的 Python 包索引获取构建工具和基础依赖。脚本使用临时模型，不改动项目数据。
 
 ```bash
 cd "$warehouse_repo"
 python scripts/smoke_data_dictionary.py
 python3 scripts/smoke_model_artifact_export.py
 python3 scripts/smoke_installed_model_exports.py
+python3 scripts/smoke_ordered_ddl_export.py
 ```
 
 ## 模型版本差异
