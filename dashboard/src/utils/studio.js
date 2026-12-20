@@ -4,7 +4,7 @@ export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
 const FIELD_CONTRACT_CHANGE_LABELS = Object.freeze({
   added: '新增', add: '新增', removed: '删除', remove: '删除', modified: '修改',
-  type: '类型', nullable: '可空性', nullability: '可空性', source: '来源',
+  type: '类型', nullable: '可空性', nullability: '可空性', description: '描述', source: '来源',
 })
 
 export function fieldContractChangeLabel(change) {
@@ -28,7 +28,7 @@ export function filterFieldContracts(rows, filter = 'all') {
   if (filter === 'all') return contracts
   if (filter === 'added' || filter === 'add') return contracts.filter(row => ['added', 'add'].includes(row?.change))
   if (filter === 'removed' || filter === 'remove') return contracts.filter(row => ['removed', 'remove'].includes(row?.change))
-  const changeType = ({type: 'type', nullability: 'nullability', nullable: 'nullability', source: 'source'})[filter]
+  const changeType = ({type: 'type', nullability: 'nullability', nullable: 'nullability', description: 'description', source: 'source'})[filter]
   if (!changeType) return contracts
   return contracts.filter(row => Array.isArray(row?.change_types) && row.change_types.some(change =>
     change === changeType || (changeType === 'nullability' && change === 'nullable')))
@@ -40,10 +40,12 @@ function fieldContractReportVersion(version) {
   return {label: String(version.label || version.name || `版本 ${id}`), id}
 }
 
-function fieldContractReportModelName(rows, modelName) {
+function fieldContractReportModelName(rows, relationships, modelName) {
   if (modelName) return String(modelName)
-  const names = [...new Set((Array.isArray(rows) ? rows : [])
-    .map(row => row?.table).filter(name => typeof name === 'string' && name))].sort((left, right) => left.localeCompare(right))
+  const names = [...new Set([
+    ...(Array.isArray(rows) ? rows : []).map(row => row?.table),
+    ...(Array.isArray(relationships) ? relationships : []).flatMap(row => [row?.source_table, row?.target_table]),
+  ].filter(name => typeof name === 'string' && name))].sort((left, right) => left.localeCompare(right))
   return names.join('、') || '—'
 }
 
@@ -59,54 +61,130 @@ function fieldContractReportRows(rows) {
     changeTypes: fieldContractChangeTypes(row).join('、') || '—',
     beforeType: fieldContractValue(row?.before, 'type'),
     beforeNullable: fieldContractValue(row?.before, 'nullable'),
+    beforeDescription: fieldContractValue(row?.before, 'description'),
     beforeSource: fieldContractValue(row?.before, 'source'),
     afterType: fieldContractValue(row?.after, 'type'),
     afterNullable: fieldContractValue(row?.after, 'nullable'),
+    afterDescription: fieldContractValue(row?.after, 'description'),
     afterSource: fieldContractValue(row?.after, 'source'),
   }))
 }
 
-export function formatFieldContractMarkdown({rows = [], modelName, beforeVersion, afterVersion} = {}) {
+function reportJsonValue(value) {
+  if (value === undefined || value === null || value === '') return '—'
+  return typeof value === 'object' ? JSON.stringify(value) : String(value)
+}
+
+function relationshipIdentity(value) {
+  if (!value || typeof value !== 'object') return null
+  const first = (...keys) => keys.map(key => value[key]).find(item => item !== undefined && item !== null)
+  const columns = value => Array.isArray(value) ? value : value === undefined || value === null || value === '' ? [] : [value]
+  return {
+    name: first('name'),
+    sourceTable: first('source_table', 'from_table', 'source', 'from', 'sourceTable'),
+    sourceColumns: columns(first('source_columns', 'source_column', 'from_columns', 'from_column', 'sourceColumns')),
+    targetTable: first('target_table', 'to_table', 'target', 'to', 'targetTable'),
+    targetColumns: columns(first('target_columns', 'target_column', 'to_columns', 'to_column', 'targetColumns')),
+  }
+}
+
+function relationshipEndpoint(value, fallback) {
+  const identity = relationshipIdentity(value) || fallback
+  if (!identity) return '—'
+  const endpoint = (table, columns) => [table, (columns || []).join(', ')].filter(Boolean).join('.') || '—'
+  return `${endpoint(identity.sourceTable, identity.sourceColumns)} → ${endpoint(identity.targetTable, identity.targetColumns)}`
+}
+
+function relationshipReportRows(relationships) {
+  return (Array.isArray(relationships) ? relationships : []).map(row => {
+    const beforeIdentity = relationshipIdentity(row?.before_identity) || relationshipIdentity(row?.before)
+    const afterIdentity = relationshipIdentity(row?.after_identity) || relationshipIdentity(row?.after)
+    const identity = relationshipIdentity(row)
+    const name = afterIdentity?.name ?? beforeIdentity?.name ?? identity?.name
+    const before = row?.before ?? null
+    const after = row?.after ?? null
+    const fallback = identity || afterIdentity || beforeIdentity
+    const changedProperties = Array.isArray(row?.changed_properties) ? row.changed_properties.join('、') : ''
+    return {
+      name: reportJsonValue(name),
+      change: fieldContractChangeLabel(row?.change),
+      changedProperties: changedProperties || '—',
+      beforeEndpoint: before === null ? '—' : relationshipEndpoint(beforeIdentity || before || fallback, fallback),
+      afterEndpoint: after === null ? '—' : relationshipEndpoint(afterIdentity || after || fallback, fallback),
+      beforeSnapshot: reportJsonValue(before),
+      afterSnapshot: reportJsonValue(after),
+    }
+  })
+}
+
+export function formatFieldContractMarkdown({rows = [], relationships = [], modelName, beforeVersion, afterVersion} = {}) {
   const left = fieldContractReportVersion(beforeVersion)
   const right = fieldContractReportVersion(afterVersion)
   const reportRows = fieldContractReportRows(rows)
-  const name = fieldContractReportModelName(rows, modelName)
-  const headers = ['模型/表', '字段', '变更', '变更内容', '变更前类型', '变更前可空', '变更前来源', '变更后类型', '变更后可空', '变更后来源']
+  const relationRows = relationshipReportRows(relationships)
+  const name = fieldContractReportModelName(rows, relationships, modelName)
+  const headers = ['模型/表', '字段', '变更', '变更内容', '变更前类型', '变更前可空', '变更前描述', '变更前来源', '变更后类型', '变更后可空', '变更后描述', '变更后来源']
+  const relationshipHeaders = ['关系名称', '变更', '变更属性', '变更前端点', '变更后端点', '变更前关系快照', '变更后关系快照']
   return [
-    '# 字段契约差异报告',
+    '# 模型结构差异报告',
     '',
     `- 模型名称：${fieldContractMarkdownCell(name)}`,
     `- 变更前版本：${fieldContractMarkdownCell(left.label)}（ID：${fieldContractMarkdownCell(left.id)}）`,
     `- 变更后版本：${fieldContractMarkdownCell(right.label)}（ID：${fieldContractMarkdownCell(right.id)}）`,
     `- 字段契约差异：${reportRows.length} 项`,
+    `- 关系差异：${relationRows.length} 项`,
+    '',
+    '## 字段契约差异',
     '',
     `| ${headers.join(' | ')} |`,
     `| ${headers.map(() => '---').join(' | ')} |`,
     ...reportRows.map(row => `| ${[
       row.table, row.field, row.change, row.changeTypes,
-      row.beforeType, row.beforeNullable, row.beforeSource,
-      row.afterType, row.afterNullable, row.afterSource,
+      row.beforeType, row.beforeNullable, row.beforeDescription, row.beforeSource,
+      row.afterType, row.afterNullable, row.afterDescription, row.afterSource,
+    ].map(fieldContractMarkdownCell).join(' | ')} |`),
+    '',
+    '## 关系差异',
+    '',
+    `| ${relationshipHeaders.join(' | ')} |`,
+    `| ${relationshipHeaders.map(() => '---').join(' | ')} |`,
+    ...relationRows.map(row => `| ${[
+      row.name, row.change, row.changedProperties, row.beforeEndpoint, row.afterEndpoint,
+      row.beforeSnapshot, row.afterSnapshot,
     ].map(fieldContractMarkdownCell).join(' | ')} |`),
     '',
   ].join('\n')
 }
 
-export function formatFieldContractCsv({rows = [], modelName, beforeVersion, afterVersion} = {}) {
+export function formatFieldContractCsv({rows = [], relationships = [], modelName, beforeVersion, afterVersion} = {}) {
   const left = fieldContractReportVersion(beforeVersion)
   const right = fieldContractReportVersion(afterVersion)
-  const name = fieldContractReportModelName(rows, modelName)
+  const name = fieldContractReportModelName(rows, relationships, modelName)
   const headers = [
     '模型名称', '变更前版本标签', '变更前版本ID', '变更后版本标签', '变更后版本ID',
-    '模型/表', '字段', '变更', '变更内容', '变更前类型', '变更前可空', '变更前来源',
-    '变更后类型', '变更后可空', '变更后来源',
+    '类型', '模型/表', '字段', '关系名称', '变更', '变更内容',
+    '变更前类型', '变更前可空', '变更前描述', '变更前来源',
+    '变更后类型', '变更后可空', '变更后描述', '变更后来源',
+    '变更前端点', '变更后端点', '变更前关系快照', '变更后关系快照',
   ]
   const reportRows = fieldContractReportRows(rows)
-  const records = reportRows.length ? reportRows.map(row => [
+  const relationRows = relationshipReportRows(relationships)
+  const records = [
+    ...reportRows.map(row => [
     name, left.label, left.id, right.label, right.id,
-    row.table, row.field, row.change, row.changeTypes,
-    row.beforeType, row.beforeNullable, row.beforeSource,
-    row.afterType, row.afterNullable, row.afterSource,
-  ]) : [[name, left.label, left.id, right.label, right.id, ...Array(headers.length - 5).fill('')]]
+    '字段', row.table, row.field, '', row.change, row.changeTypes,
+    row.beforeType, row.beforeNullable, row.beforeDescription, row.beforeSource,
+    row.afterType, row.afterNullable, row.afterDescription, row.afterSource,
+    '', '', '', '',
+    ]),
+    ...relationRows.map(row => [
+      name, left.label, left.id, right.label, right.id,
+      '关系', '', '', row.name, row.change, row.changedProperties,
+      '', '', '', '', '', '', '', '',
+      row.beforeEndpoint, row.afterEndpoint, row.beforeSnapshot, row.afterSnapshot,
+    ]),
+  ]
+  if (!records.length) records.push([name, left.label, left.id, right.label, right.id, ...Array(headers.length - 5).fill('')])
   const escape = value => `"${String(value ?? '').replace(/"/g, '""')}"`
   return [headers, ...records].map(record => record.map(escape).join(',')).join('\r\n') + '\r\n'
 }

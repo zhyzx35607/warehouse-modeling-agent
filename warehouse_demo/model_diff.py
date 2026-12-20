@@ -40,7 +40,7 @@ def compare_models(before: Any, after: Any) -> dict[str, Any]:
     The report has five top-level keys.  ``tables``, ``fields`` and
     ``relationships`` contain only added, removed or modified entries.
     ``field_contracts`` contains a normalized, field-level view of additions,
-    removals, and type/nullability/source changes.  ``summary`` contains
+    removals, and type/nullability/description/source changes.  ``summary`` contains
     aggregate counts and the same counts by entity kind.  Every change
     includes ``before`` and ``after`` snapshots.  A modified change also
     includes ``changed_properties`` and a ``changes`` mapping with the old and
@@ -208,6 +208,7 @@ def _field_contract_records(
         records[(table_name, field_name)] = {
             "type": _normalised_contract_type(_first_present(field, ("type", "data_type"))),
             "nullable": _normalised_nullable(_first_present(field, ("nullable", "is_nullable"))),
+            "description": _normalised_contract_description(field.get("description")),
             "source": _normalised_field_source(table, field),
         }
     return records
@@ -244,7 +245,7 @@ def _diff_field_contracts(
             continue
 
         change_types = [
-            name for name in ("type", "nullable", "source") if old[name] != new[name]
+            name for name in ("type", "nullable", "description", "source") if old[name] != new[name]
         ]
         if change_types:
             changes.append({
@@ -276,6 +277,12 @@ def _normalised_nullable(value: Any) -> Any:
             return True
         if normalised in {"false", "no", "n", "0"}:
             return False
+        return value.strip() or None
+    return _json_value(value)
+
+
+def _normalised_contract_description(value: Any) -> Any:
+    if isinstance(value, str):
         return value.strip() or None
     return _json_value(value)
 

@@ -32,6 +32,8 @@ test('filters field contracts by addition, removal, and changed property', () =>
   assert.deepEqual(filterFieldContracts(contracts, 'type'), [contracts[2]])
   assert.deepEqual(filterFieldContracts(contracts, 'nullability'), [contracts[3]])
   assert.deepEqual(filterFieldContracts(contracts, 'source'), [contracts[4]])
+  const described = {field: 'description_field', change: 'modified', change_types: ['description']}
+  assert.deepEqual(filterFieldContracts([...contracts, described], 'description'), [described])
   assert.deepEqual(filterFieldContracts(contracts), contracts)
 })
 test('renders nested field contract metadata as readable JSON', () => {
@@ -52,6 +54,24 @@ test('formats Markdown reports with model/version metadata and escaped cells', (
   assert.match(report, /变更后版本：版本 5（ID：5）/)
   assert.match(report, /\| dwd_orders \| gross\\\|amount \| 修改 \| 类型 \|/)
 })
+test('formats field descriptions in Markdown and CSV', () => {
+  const options = {
+    modelName: 'dwd_orders',
+    beforeVersion: {id: 4, label: '版本 4'},
+    afterVersion: {id: 5, label: '版本 5'},
+    rows: [{
+      table: 'dwd_orders', field: 'note', change: 'modified', change_types: ['description'],
+      before: {description: '旧说明'}, after: {description: '新说明'},
+    }],
+  }
+  const markdown = formatFieldContractMarkdown(options)
+  const csvReport = formatFieldContractCsv(options)
+  assert.match(markdown, /\| dwd_orders \| note \| 修改 \| 描述 \| — \| — \| 旧说明 \| — \| — \| — \| 新说明 \| — \|/)
+  const csvFieldRow = csvReport.split('\r\n').find(line => line.startsWith('"dwd_orders","版本 4","4","版本 5","5","字段"'))
+  assert.ok(csvFieldRow)
+  assert.ok(csvFieldRow.includes('"旧说明"'))
+  assert.ok(csvFieldRow.includes('"新说明"'))
+})
 test('formats CSV reports with model/version metadata and escaped values', () => {
   const report = formatFieldContractCsv({
     modelName: 'dwd_orders,dim_users',
@@ -63,19 +83,73 @@ test('formats CSV reports with model/version metadata and escaped values', () =>
     }],
   })
   assert.match(report, /"dwd_orders,dim_users","old ""stable""","1","new","2"/)
-  assert.match(report, /"dwd_orders","gross,""total""","修改","类型","TEXT"/)
+  assert.match(report, /"字段","dwd_orders","gross,""total""","","修改","类型","TEXT"/)
 })
-test('keeps model and version metadata in empty field contract reports', () => {
-  const report = formatFieldContractMarkdown({
+test('keeps model and version metadata in empty field and relationship reports', () => {
+  const options = {
     modelName: 'dwd_orders、dim_users',
     beforeVersion: {id: 1, label: '版本 1'},
     afterVersion: {id: 2, label: '版本 2'},
     rows: [],
-  })
+    relationships: [],
+  }
+  const report = formatFieldContractMarkdown(options)
+  const csvReport = formatFieldContractCsv(options)
   assert.match(report, /模型名称：dwd_orders、dim_users/)
   assert.match(report, /变更前版本：版本 1（ID：1）/)
   assert.match(report, /变更后版本：版本 2（ID：2）/)
   assert.match(report, /字段契约差异：0 项/)
+  assert.match(report, /关系差异：0 项/)
+  assert.match(csvReport, /"模型名称","变更前版本标签","变更前版本ID","变更后版本标签","变更后版本ID"/)
+  assert.match(csvReport, /"dwd_orders、dim_users","版本 1","1","版本 2","2"/)
+})
+test('exports added, removed, and modified relationship diffs in Markdown and CSV', () => {
+  const relationships = [
+    {
+      change: 'added', name: 'fk_orders_customer', source_table: 'orders', source_columns: ['customer_id'],
+      target_table: 'customers', target_columns: ['id'], before: null,
+      after: {name: 'fk_orders_customer', source_table: 'orders', source_columns: ['customer_id'], target_table: 'customers', target_columns: ['id'], on_delete: 'CASCADE'},
+    },
+    {
+      change: 'removed', name: 'fk_old_account', source_table: 'orders', source_columns: ['account_id'],
+      target_table: 'accounts', target_columns: ['id'],
+      before: {name: 'fk_old_account', source_table: 'orders', source_columns: ['account_id'], target_table: 'accounts', target_columns: ['id'], on_delete: 'RESTRICT'}, after: null,
+    },
+    {
+      change: 'modified', name: 'fk_customer', source_table: 'orders', source_columns: ['customer_id'],
+      target_table: 'customers_v2', target_columns: ['id'],
+      before_identity: {name: 'fk_customer', source_table: 'orders', source_columns: ['customer_id'], target_table: 'customers', target_columns: ['id']},
+      after_identity: {name: 'fk_customer', source_table: 'orders', source_columns: ['customer_id'], target_table: 'customers_v2', target_columns: ['id']},
+      before: {name: 'fk_customer', source_table: 'orders', source_columns: ['customer_id'], target_table: 'customers', target_columns: ['id'], on_delete: 'RESTRICT'},
+      after: {name: 'fk_customer', source_table: 'orders', source_columns: ['customer_id'], target_table: 'customers_v2', target_columns: ['id'], on_delete: 'CASCADE'},
+      changed_properties: ['on_delete'], changes: {on_delete: {before: 'RESTRICT', after: 'CASCADE'}},
+    },
+  ]
+  const options = {
+    modelName: 'warehouse', beforeVersion: {id: 7, label: '版本 7'}, afterVersion: {id: 8, label: '版本 8'},
+    rows: [], relationships,
+  }
+  const markdown = formatFieldContractMarkdown(options)
+  const csvReport = formatFieldContractCsv(options)
+  assert.match(markdown, /模型名称：warehouse/)
+  assert.match(markdown, /变更前版本：版本 7（ID：7）/)
+  assert.match(markdown, /变更后版本：版本 8（ID：8）/)
+  assert.match(markdown, /关系差异：3 项/)
+  assert.match(markdown, /fk_orders_customer.*新增.*orders\.customer_id → customers\.id/)
+  assert.match(markdown, /fk_old_account.*删除.*orders\.account_id → accounts\.id/)
+  assert.match(markdown, /fk_customer.*修改.*on_delete.*orders\.customer_id → customers\.id.*orders\.customer_id → customers_v2\.id/)
+  const markdownRelationshipRows = markdown.split('\n').filter(line => /^\| fk_/.test(line))
+  assert.equal(markdownRelationshipRows.length, 3)
+  assert.ok(markdownRelationshipRows[0].endsWith(`| — | ${JSON.stringify(relationships[0].after)} |`))
+  assert.ok(markdownRelationshipRows[1].endsWith(`| ${JSON.stringify(relationships[1].before)} | — |`))
+  assert.ok(markdownRelationshipRows[2].endsWith(`| ${JSON.stringify(relationships[2].before)} | ${JSON.stringify(relationships[2].after)} |`))
+  assert.match(csvReport, /"warehouse","版本 7","7","版本 8","8","关系"/)
+  const csvRelationshipRows = csvReport.split('\r\n').filter(line => line.startsWith('"warehouse","版本 7","7","版本 8","8","关系"'))
+  assert.equal(csvRelationshipRows.length, 3)
+  assert.ok(csvRelationshipRows[0].includes(JSON.stringify(relationships[0].after).replace(/"/g, '""')))
+  assert.ok(csvRelationshipRows[1].includes(JSON.stringify(relationships[1].before).replace(/"/g, '""')))
+  assert.ok(csvRelationshipRows[2].includes(JSON.stringify(relationships[2].before).replace(/"/g, '""')))
+  assert.ok(csvRelationshipRows[2].includes(JSON.stringify(relationships[2].after).replace(/"/g, '""')))
 })
 test('accepts multiple safe CSV tables', () => assert.equal(csvFiles([csv('orders.csv'), csv('users.csv')]).length, 2))
 test('rejects an empty CSV selection', () => assert.throws(() => csvFiles([]), /至少一份/))

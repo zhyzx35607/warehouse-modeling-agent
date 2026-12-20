@@ -484,6 +484,7 @@
                 <option value="removed">删除字段</option>
                 <option value="type">类型变更</option>
                 <option value="nullability">可空性变更</option>
+                <option value="description">描述变更</option>
                 <option value="source">来源变更</option>
               </select>
             </label>
@@ -493,9 +494,9 @@
           <p v-else-if="!filteredFieldContracts.length" class="note" role="status">此筛选条件下没有字段契约差异。</p>
           <div v-else class="table-wrap">
             <table data-testid="field-contract-table">
-              <caption class="sr-only">字段契约变更前后类型、可空性和来源对比</caption>
+              <caption class="sr-only">字段契约变更前后类型、可空性、描述和来源对比</caption>
               <thead>
-                <tr><th scope="col">模型表</th><th scope="col">字段</th><th scope="col">变更</th><th scope="col">变更内容</th><th scope="col">变更前类型</th><th scope="col">变更前可空</th><th scope="col">变更前来源</th><th scope="col">变更后类型</th><th scope="col">变更后可空</th><th scope="col">变更后来源</th></tr>
+                <tr><th scope="col">模型表</th><th scope="col">字段</th><th scope="col">变更</th><th scope="col">变更内容</th><th scope="col">变更前类型</th><th scope="col">变更前可空</th><th scope="col">变更前描述</th><th scope="col">变更前来源</th><th scope="col">变更后类型</th><th scope="col">变更后可空</th><th scope="col">变更后描述</th><th scope="col">变更后来源</th></tr>
               </thead>
               <tbody>
                 <tr v-for="row in filteredFieldContracts" :key="`${row.table}.${row.field}`">
@@ -505,9 +506,11 @@
                   <td>{{ fieldContractChangeTypes(row).join('、') || '—' }}</td>
                   <td>{{ fieldContractValue(row.before, 'type') }}</td>
                   <td>{{ fieldContractValue(row.before, 'nullable') }}</td>
+                  <td>{{ fieldContractValue(row.before, 'description') }}</td>
                   <td>{{ fieldContractValue(row.before, 'source') }}</td>
                   <td>{{ fieldContractValue(row.after, 'type') }}</td>
                   <td>{{ fieldContractValue(row.after, 'nullable') }}</td>
+                  <td>{{ fieldContractValue(row.after, 'description') }}</td>
                   <td>{{ fieldContractValue(row.after, 'source') }}</td>
                 </tr>
               </tbody>
@@ -520,7 +523,7 @@
               <h3>{{ section.label }}</h3>
               <ul>
                 <li v-for="(item, index) in section.items" :key="diffItemKey(section.key, item)">
-                  <a :href="'#' + diffItemId(section.key, index)" @click.prevent="locateDiffItem(section.key, index)">{{ changeLabel(item.change) }} · {{ diffIdentity(item) }}</a>
+                  <a :href="'#' + diffItemId(section.key, index)" @click.prevent="locateDiffItem(section.key, index)">{{ diffChangeLabel(section.key, item.change) }} · {{ diffIdentity(item) }}</a>
                 </li>
               </ul>
             </div>
@@ -530,9 +533,9 @@
           <article v-for="section in modelDiffSections" :key="section.key" class="diff-group">
             <h3>{{ section.label }} <small>({{ section.items.length }})</small></h3>
             <p v-if="!section.items.length" class="note">没有差异。</p>
-            <div v-for="(item, index) in section.items" :id="diffItemId(section.key, index)" :key="diffItemKey(section.key, item)" class="diff-item" tabindex="-1" role="group" :aria-label="changeLabel(item.change) + ' · ' + diffIdentity(item)">
+            <div v-for="(item, index) in section.items" :id="diffItemId(section.key, index)" :key="diffItemKey(section.key, item)" class="diff-item" tabindex="-1" role="group" :aria-label="diffChangeLabel(section.key, item.change) + ' · ' + diffIdentity(item)">
               <div class="diff-item-heading">
-                <span class="change-badge" :class="'change-' + item.change">{{ changeLabel(item.change) }}</span>
+                <span class="change-badge" :class="'change-' + item.change">{{ diffChangeLabel(section.key, item.change) }}</span>
                 <strong>{{ diffIdentity(item) }}</strong>
               </div>
               <p v-if="item.changed_properties?.length" class="note">变更字段：{{ item.changed_properties.join('、') }}</p>
@@ -1360,6 +1363,7 @@ function downloadFieldContractReport(format) {
   if (!modelDiffResult.value) return
   const reportOptions = {
     rows: modelDiffFieldContracts.value,
+    relationships: modelDiffResult.value?.diff?.relationships || [],
     modelName: modelDiffModels.value.join('、') || undefined,
     beforeVersion: {id: modelDiffLeftId.value, label: modelDiffVersionLabel(modelDiffLeftId.value)},
     afterVersion: {id: modelDiffRightId.value, label: modelDiffVersionLabel(modelDiffRightId.value)},
@@ -1454,6 +1458,11 @@ function downloadSavedModelDictionary() {
 
 function changeLabel(change) {
   return {added: '新增', removed: '删除', modified: '修改'}[change] || change || '未知'
+}
+
+function diffChangeLabel(section, change) {
+  const label = changeLabel(change)
+  return section === 'relationships' ? `${label}关系` : label
 }
 
 function formatDiffValue(value) {

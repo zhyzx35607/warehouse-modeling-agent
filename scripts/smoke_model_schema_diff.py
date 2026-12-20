@@ -109,7 +109,14 @@ def main() -> int:
                             )
                         time.sleep(0.1)
 
-                tables = {"records": "id,amount,category\n1,10,alpha\n2,20,beta\n"}
+                input_directory = Path(data_directory) / "model-input"
+                input_directory.mkdir(parents=True)
+                input_file = input_directory / "records.csv"
+                input_file.write_text(
+                    "id,amount,category\n1,10,alpha\n2,20,beta\n",
+                    encoding="utf-8",
+                )
+                tables = {input_file.stem: input_file.read_text(encoding="utf-8")}
                 profiled = request_json(f"{base_url}/api/demo/v2/profile", {"tables": tables})
                 blueprint = profiled["blueprint"]
                 ods_table = next(
@@ -130,6 +137,11 @@ def main() -> int:
                     {"tables": tables, "blueprint": original_blueprint},
                 )["model_version"]
 
+                unchanged = request_json(
+                    f"{base_url}/api/demo/v2/compile",
+                    {"tables": tables, "blueprint": deepcopy(original_blueprint)},
+                )["model_version"]
+
                 changed_blueprint = deepcopy(original_blueprint)
                 changed_table = changed_blueprint["tables"][0]
                 changed_table["columns"] = [
@@ -143,6 +155,7 @@ def main() -> int:
                 )
                 amount_column["type"] = "text"
                 amount_column["nullable"] = False
+                amount_column["description"] = "Normalized amount"
                 changed_table["columns"].append({
                     "name": "segment",
                     "type": "text",
@@ -153,9 +166,9 @@ def main() -> int:
                     {"tables": tables, "blueprint": changed_blueprint},
                 )["model_version"]
 
-                assert first["id"] != second["id"]
-                assert first["table_count"] == second["table_count"] == 1
-                assert first["field_count"] == second["field_count"] == 3
+                assert len({first["id"], unchanged["id"], second["id"]}) == 3
+                assert first["table_count"] == unchanged["table_count"] == second["table_count"] == 1
+                assert first["field_count"] == unchanged["field_count"] == second["field_count"] == 3
                 command = [
                     "node",
                     str(ROOT / "scripts" / "smoke_model_contract_export_browser.mjs"),
@@ -163,6 +176,7 @@ def main() -> int:
                     str(screenshots),
                     first["id"],
                     second["id"],
+                    unchanged["id"],
                 ]
                 browser = subprocess.run(
                     command,
@@ -184,11 +198,12 @@ def main() -> int:
                 assert "字段契约浏览器校验通过" in browser.stdout, browser.stdout
                 assert f"MODEL_CONTRACT_EXPORT_SCREENSHOT=" in browser.stdout, browser.stdout
                 print(f"MODEL_CONTRACT_EXPORT_VERSIONS={first['id']},{second['id']}")
+                print(f"MODEL_SCHEMA_DIFF_UNCHANGED_VERSION={unchanged['id']}")
                 print(f"MODEL_CONTRACT_EXPORT_SCREENSHOT_DIR={screenshots}")
                 print(f"MODEL_CONTRACT_EXPORT_SERVER_STDOUT={server_stdout_path}")
                 print(f"MODEL_CONTRACT_EXPORT_SERVER_STDERR={server_stderr_path}")
                 print(
-                    "浏览器实跑通过：新增、删除、类型、可空性和来源变更筛选，"
+                    "浏览器实跑通过：无变化、字段新增/删除、类型/描述/可空性/来源变更，"
                     "Markdown/CSV 全量下载及浏览器错误检查均符合预期。"
                 )
                 return 0

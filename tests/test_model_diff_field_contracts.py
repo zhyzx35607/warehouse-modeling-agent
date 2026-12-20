@@ -30,14 +30,14 @@ def test_field_contracts_report_added_and_removed_fields_in_stable_order():
             "change": "added",
             "change_types": ["added"],
             "before": None,
-            "after": {"type": "BOOLEAN", "nullable": False, "source": None},
+            "after": {"type": "BOOLEAN", "nullable": False, "description": None, "source": None},
         },
         {
             "table": "orders",
             "field": "z_removed",
             "change": "removed",
             "change_types": ["removed"],
-            "before": {"type": "TEXT", "nullable": None, "source": None},
+            "before": {"type": "TEXT", "nullable": None, "description": None, "source": None},
             "after": None,
         },
     ]
@@ -87,6 +87,7 @@ def test_field_contracts_normalize_type_nullable_aliases_and_source_metadata():
         "before": {
             "type": "DECIMAL(12, 2)",
             "nullable": True,
+            "description": None,
             "source": {
                 "source": "lineage:v1",
                 "source_table": "ods_orders",
@@ -97,6 +98,7 @@ def test_field_contracts_normalize_type_nullable_aliases_and_source_metadata():
         "after": {
             "type": "DECIMAL(18, 2)",
             "nullable": False,
+            "description": None,
             "source": {
                 "source": "lineage:v2",
                 "source_table": "ods_orders_v2",
@@ -124,6 +126,53 @@ def test_field_contracts_inherit_table_source_and_ignore_equivalent_aliases():
     assert report["field_contracts"] == []
     assert report["fields"][0]["change"] == "modified"
     assert report["fields"][0]["changed_properties"] == ["data_type", "is_nullable", "nullable", "type"]
+
+
+def test_field_contracts_report_trimmed_description_changes():
+    before = model({
+        "name": "orders",
+        "columns": [{"name": "amount", "type": "integer", "description": "  Order total  "}],
+    })
+    after = model({
+        "name": "orders",
+        "columns": [{"name": "amount", "type": "integer", "description": "  Net amount  "}],
+    })
+
+    report = compare_models(before, after)
+
+    assert report["field_contracts"] == [{
+        "table": "orders",
+        "field": "amount",
+        "change": "modified",
+        "change_types": ["description"],
+        "before": {
+            "type": "INTEGER",
+            "nullable": None,
+            "description": "Order total",
+            "source": None,
+        },
+        "after": {
+            "type": "INTEGER",
+            "nullable": None,
+            "description": "Net amount",
+            "source": None,
+        },
+    }]
+
+
+def test_field_contracts_treat_blank_and_absent_descriptions_as_equivalent():
+    before = model({
+        "name": "orders",
+        "columns": [{"name": "amount", "type": "integer", "description": " \t "}],
+    })
+    after = model({
+        "name": "orders",
+        "columns": [{"name": "amount", "type": "integer"}],
+    })
+
+    report = compare_models(before, after)
+
+    assert report["field_contracts"] == []
 
 
 def test_schema_diff_reports_table_relationship_changes_and_summary_counts():
