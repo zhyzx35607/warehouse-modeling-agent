@@ -282,6 +282,23 @@ def main() -> int:
             assert first["table_count"] == 2 and second["table_count"] == 2
             assert first["field_count"] == 6
             assert second["field_count"] == 6 and third["field_count"] == 6
+            snapshots = [
+                request_json(f"{base_url}/api/demo/v2/model-versions/{version_id}")
+                for version_id in version_ids
+            ]
+            for snapshot, metadata, blueprint in zip(
+                snapshots,
+                (first, second, third),
+                (original_blueprint, changed_blueprint, sorted_blueprint),
+                strict=True,
+            ):
+                assert snapshot["version"] == metadata, snapshot
+                assert snapshot["blueprint"] == blueprint, snapshot
+            (screenshots / "temporary-models.json").write_text(
+                json.dumps({"tables": tables, "versions": snapshots}, ensure_ascii=False, indent=2)
+                + "\n",
+                encoding="utf-8",
+            )
 
             run_browser_phase(
                 base_url,
@@ -298,6 +315,16 @@ def main() -> int:
                     "same-version",
                 ),
             )
+            assert [
+                request_json(f"{base_url}/api/demo/v2/model-versions/{version_id}")
+                for version_id in version_ids
+            ] == snapshots, "比较、SQL 预览与下载不得修改已保存版本"
+            assert request_json(f"{base_url}/api/demo/v2/model-versions")["versions"] == sorted(
+                (first, second, third),
+                key=lambda version: (version["created_at"], version["id"]),
+                reverse=True,
+            ), "浏览器不得新增或删除模型版本"
+            print("通过：比较、SQL 预览、复制与下载前后，三份版本快照及版本列表完全不变。")
             print(f"MODEL_VERSION_COMPARE_VERSIONS={','.join(version_ids)}")
             print(f"MODEL_VERSION_COMPARE_SCREENSHOT_DIR={screenshots}")
             print(f"MODEL_VERSION_COMPARE_SERVER_STDOUT={server_stdout_path}")

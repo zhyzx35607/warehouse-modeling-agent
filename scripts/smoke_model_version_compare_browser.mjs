@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 
@@ -156,7 +156,9 @@ try {
     await sqlPreview.getByTestId('saved-model-sql-download').click()
     const download = await downloadPromise
     assert.equal(download.suggestedFilename(), `${modelName}-v${versionId}-sqlite.sql`)
-    assert.equal(await readFile(await download.path(), 'utf8'), previewResult.sql)
+    const sqlDownloadPath = join(screenshotDirectory, 'saved-model.sql')
+    await download.saveAs(sqlDownloadPath)
+    assert.equal(await readFile(sqlDownloadPath, 'utf8'), previewResult.sql)
 
     assert.equal(apiRequests.filter(request => request.method === 'POST' && request.path === '/api/demo/v2/preview').length, 1, apiRequests)
     assert.ok(apiRequests.some(request => request.method === 'GET' && request.path === versionPath), apiRequests)
@@ -285,6 +287,8 @@ try {
     assert.equal(await afterSelect.inputValue(), changedId, '右侧应为变更后版本')
     await assertSummary([5, 6, 1, 12])
     await assertDefinitions(forward)
+    await writeFile(join(screenshotDirectory, 'forward-api.json'), `${JSON.stringify(forward, null, 2)}\n`)
+    await writeFile(join(screenshotDirectory, 'forward-page.txt'), await diffPanel.innerText())
     const removedTable = forward.diff.tables.find(item => item.name === 'dim_records')
     assert.deepEqual(removedTable.before.columns.map(column => column.name), ['id', 'amount', 'category'])
     const amountChange = forward.diff.fields.find(item => item.table === 'ods_records' && item.name === 'amount')
@@ -354,7 +358,9 @@ try {
     assert.equal(download.suggestedFilename(), 'model-diff.json')
     assert.equal(downloadUrl.origin, baseUrl)
     assert.equal(downloadUrl.pathname, `/api/demo/v2/model-diff/${encodeURIComponent(firstId)}/${encodeURIComponent(changedId)}.json`)
-    assert.deepEqual(JSON.parse(await readFile(await download.path(), 'utf8')), forward)
+    const jsonDownloadPath = join(screenshotDirectory, 'model-diff.json')
+    await download.saveAs(jsonDownloadPath)
+    assert.deepEqual(JSON.parse(await readFile(jsonDownloadPath, 'utf8')), forward)
 
     await locate('删除 · dim_records')
     await locate('删除 · ods_records.category', true)
@@ -371,6 +377,8 @@ try {
     assert.equal(await afterSelect.inputValue(), firstId, '反向比较右侧应为原版')
     await assertSummary([6, 5, 1, 12])
     await assertDefinitions(reverse)
+    await writeFile(join(screenshotDirectory, 'reverse-api.json'), `${JSON.stringify(reverse, null, 2)}\n`)
+    await writeFile(join(screenshotDirectory, 'reverse-page.txt'), await diffPanel.innerText())
     const reverseAmountChange = reverse.diff.fields.find(item => item.table === 'ods_records' && item.name === 'amount')
     assert.equal(reverseAmountChange.before.type, 'text')
     assert.equal(reverseAmountChange.after.type, 'integer')
@@ -406,8 +414,12 @@ try {
     assert.ok(reverseRemovedLines.length > 0, '反向 SQL 差异应包含删除行')
     assert.deepEqual(normalizeSqlDiffLines(reverseAddedLines), normalizeSqlDiffLines(forwardRemovedLines))
     assert.deepEqual(normalizeSqlDiffLines(reverseRemovedLines), normalizeSqlDiffLines(forwardAddedLines))
+    await writeFile(join(screenshotDirectory, 'sql-line-diff.json'), `${JSON.stringify({
+      forward: { added: forwardAddedLines, removed: forwardRemovedLines },
+      reverse: { added: reverseAddedLines, removed: reverseRemovedLines },
+    }, null, 2)}\n`)
 
-    await compareVersions(changedId, sortedId)
+    const sortedOnly = await compareVersions(changedId, sortedId)
     await assertSummary([0, 0, 0, 0])
     assert.equal(await index.count(), 0, '零差异时不显示空定位索引')
     assert.equal(await groups.count(), 3)
@@ -419,6 +431,8 @@ try {
     await diffPanel.getByText('无 SQL 差异。', { exact: true }).waitFor()
     await diffPanel.getByText('两个版本无变化。', { exact: true }).waitFor()
     assert.equal(await diffPanel.locator('[aria-label="SQL 按行差异"]').count(), 0)
+    await writeFile(join(screenshotDirectory, 'sorted-only-api.json'), `${JSON.stringify(sortedOnly, null, 2)}\n`)
+    await writeFile(join(screenshotDirectory, 'sorted-only-page.txt'), await diffPanel.innerText())
     const sortedScreenshot = join(screenshotDirectory, 'model-version-compare-sorted-only.png')
     await diffPanel.screenshot({ path: sortedScreenshot })
     console.log(`MODEL_VERSION_COMPARE_SCREENSHOT_SORTED_ONLY=${sortedScreenshot}`)
@@ -442,6 +456,17 @@ try {
   assert.deepEqual(pageErrors, [], `看板页面发生脚本错误：${pageErrors.join('；')}`)
   assert.deepEqual(consoleErrors, [], `看板页面发生 console.error：${consoleErrors.join('；')}`)
   assert.deepEqual(failedResponses, [], `看板请求发生 HTTP 5xx：${failedResponses.join('；')}`)
+  await writeFile(join(screenshotDirectory, `verification-${phase}.json`), `${JSON.stringify({
+    phase,
+    versionIds: phaseArguments,
+    chromium: browser.version(),
+    apiRequests,
+    pageErrors,
+    consoleErrors,
+    failedResponses,
+    forbiddenApiRequests: apiRequests.filter(request => forbiddenApiRequest.test(request.path)),
+    passed: true,
+  }, null, 2)}\n`)
   console.log(`CHROMIUM_VERSION=${browser.version()}`)
   console.log(`MODEL_VERSION_COMPARE_API_REQUESTS_${phase.toUpperCase()}=${JSON.stringify(apiRequests)}`)
   console.log(`浏览器 ${phase} 阶段通过；编译/执行/查询请求、页面错误、console.error 和 HTTP 5xx 均为 0。`)
