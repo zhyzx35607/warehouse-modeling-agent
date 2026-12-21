@@ -199,6 +199,24 @@ printf '报告：%s/report.json\n校验 SQL：%s/verify.sql\n' "$impact_dir" "$i
 
 报告核心字段包括 `measure`、`join_type`、`key_pairs`、`left`、`right`、`joined`、`delta`、`ratio`、`match_count_distribution`、`duplicate_keys`、`duplicate_key_count`、`unmatched_left_rows`、`expanded_left_rows`、`impact_breakdown` 和 `verification_sql`。`left`、`right` 与 `joined` 均包含 `row_count` 和 `sum`；未选作指标来源的表，其 `sum` 为 `null`。匹配倍数项使用 `matches`、`left_rows`，重复键项包含 `key`、`left_count`、`right_count` 和 `output_rows`。CLI 还会补充输入文件名、输出文件名、`scope` 和 `summary`。生成的只读验证 SQL 可在 SQLite 中独立执行：本例需将两份 CSV 分别导入模型关系指定的 `orders`、`customers` 表并保留原字段名，而不是按 `fanout_` 文件名建表；查询会核对关联行数和指标总和。
 
+### 模型恢复核验
+
+排查失败 run `50823004288`（提交 `09fb29e59be1096de8d7b81a77c379be6b1382bd`）时，在该提交的本地重放中首先复现了 `tests/test_join_metric_impact.py::test_one_to_one_join_preserves_measure_total` 失败：`_measure_expression` 调用未定义的 `_quote_identifier`，抛出 `NameError`。当前实现已对齐 SQLite 标识符引用函数的导入别名。此结论来自本地重放，不等同于取得该 run 的原始 GitHub traceback。
+
+从仓库根目录执行下列恢复检查，需要 Python 3.11+、可用的 `pip` 和 `venv`，并确保 `pip` 能取得项目构建依赖；不需要浏览器、大模型凭证或业务数据库。脚本复制样例和源码，在仓库外构建并安装 wheel，再调用正式 CLI，不修改仓库样例。
+
+```bash
+python3 scripts/smoke_warehouse_model_recovery.py
+```
+
+人工核对预期：`normal_orders.csv` 的三笔金额为 `100 + 150 + 80 = 330`；`report.json` 的 `left`、`joined` 都应为 `row_count: 3`、`sum: 330`，`delta` 为 `0`、`ratio` 为 `1`。脚本还会将导出的 `verify.sql` 在独立 SQLite 只读连接中执行，`sqlite-result.json` 应为 `{"joined_row_count": 3, "joined_sum": 330}`。
+
+脚本会打印证据目录，默认保留在 `$TMPDIR/warehouse-model-recovery-artifacts-*`（未设置 `TMPDIR` 时使用系统临时目录），也可用 `--artifacts-dir 目录` 指定。成功或失败都会保留已有的报告、SQL、输入副本及 `command-logs/`；检查失败时先看 `verification.json` 和命令的 `stderr` 日志。临时安装环境会自动清理。
+
+本轮本地验证（2026 年 12 月 21 日，Python 3.12.3）：`python -m pytest tests -q` 得到 `1263 passed, 669 warnings`。该记录只表示本地测试结果，不代表远端 Verify workflow 的全部 job 已通过。
+
+### 网页端关联恢复核验
+
 仓库提供了包含跨租户同号客户、重复关联键、空关联键、未下单客户和孤儿订单的示例：[订单与客户 CSV 说明](examples/join-workbench/README.md)。公开样例中的客户、订单、姓名、编号和金额均为虚构数据。点击“载入订单与客户示例”后，页面会自动以 `tenant_id` 和 `customer_id` 两列组成复合键。按复合键关联时，客户表左连接订单表得到 11 行，内连接得到 8 行；其中有 3 条客户记录、2 笔订单未匹配，空关联键不会互相匹配，北区重复客户键展开为 4 行。只按 `customer_id` 关联会把不同租户混在一起，左连接变为 19 行、内连接变为 16 行。
 
 “执行 SQL 并查看结果”会从已保存的两份 CSV 在内存 SQLite 中建表，运行服务端按当前关联配置生成的 SQL，只允许查询，并显示实际行数和最多 100 行结果。下载的 SQL 可在其他 SQLite 执行环境运行：表名取上传 CSV 文件名并去掉 `.csv` 后缀，例如 `customers.csv` 对应 `"customers"`、`orders.csv` 对应 `"orders"`；需先将相同 CSV 导入这些同名表并保留原字段名。SQL 会保留连接方式、关联字段和勾选的输出列，输出别名与下载 CSV 的表头一致。运行 `python3 scripts/smoke_join_preview.py` 会经网页入口导入订单与客户示例 CSV，预览并实际执行生成的 SQL，核对执行结果与完整 CSV；同时检查导出 SQL 在只读 SQLite 数据库中的完整结果。输入文件、各场景结果 CSV、SQL 和预览 JSON 保存在 `$TMPDIR/join-preview-smoke-artifacts.*`（未设置 `TMPDIR` 时使用系统临时目录），脚本会打印实际目录。
