@@ -1,0 +1,35 @@
+{
+  "tables": [
+    {
+      "name": "orders",
+      "layer": "ODS",
+      "source": "orders",
+      "columns": [
+        {"name": "order_id", "type": "text"},
+        {"name": "customer_id", "type": "text"},
+        {"name": "order_date", "type": "date"},
+        {"name": "region", "type": "text"},
+        {"name": "amount", "type": "integer"}
+      ]
+    },
+    {
+      "name": "customers",
+      "layer": "ODS",
+      "source": "customers",
+      "columns": [
+        {"name": "customer_id", "type": "text"},
+        {"name": "customer_name", "type": "text"},
+        {"name": "segment", "type": "text"}
+      ]
+    }
+  ],
+  "relationships": [
+    {
+      "name": "orders_customers",
+      "source_table": "orders",
+      "source_columns": ["customer_id"],
+      "target_table": "customers",
+      "target_columns": ["customer_id"]
+    }
+  ]
+}

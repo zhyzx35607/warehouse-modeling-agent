@@ -36,6 +36,7 @@ jobs:
       - run: python3 scripts/smoke_model_field_changes.py
       - run: python3 scripts/smoke_model_migration_preview.py
       - run: python3 scripts/smoke_narrow_terminal_review.py
+      - run: python scripts/smoke_warehouse_model_recovery.py
       - run: python3 scripts/smoke_warehouse_join_impact.py --artifacts-dir "${TMPDIR}/warehouse-join-impact-artifacts"
         env:
           TMPDIR: ${{ runner.temp }}
