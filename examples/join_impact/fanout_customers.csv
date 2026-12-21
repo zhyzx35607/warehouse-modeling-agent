@@ -1,0 +1,5 @@
+customer_id,customer_name,segment
+C201,客户甲-记录1,standard
+C201,客户甲-记录2,priority
+C202,客户乙,premium
+C203,客户丙,standard
