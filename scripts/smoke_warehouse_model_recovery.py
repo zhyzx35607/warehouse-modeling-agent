@@ -50,6 +50,10 @@ def smoke(workspace: Path, artifacts: Path) -> dict[str, Any]:
     }
     for source in originals:
         shutil.copy2(source, inputs / source.name)
+    preserved_inputs = artifacts / "inputs"
+    preserved_inputs.mkdir(parents=True, exist_ok=True)
+    for source in originals:
+        shutil.copy2(inputs / source.name, preserved_inputs / source.name)
     left_csv = inputs / "normal_orders.csv"
     right_csv = inputs / "normal_customers.csv"
     with left_csv.open(encoding="utf-8-sig", newline="") as stream:
@@ -85,12 +89,9 @@ def smoke(workspace: Path, artifacts: Path) -> dict[str, Any]:
     assert sql_result == {"joined_row_count": 3, "joined_sum": 330}, sql_result
     write_json(artifacts / "sqlite-result.json", sql_result)
 
-    preserved_inputs = artifacts / "inputs"
-    preserved_inputs.mkdir(exist_ok=True)
     for source, original in originals.items():
         copied = inputs / source.name
         assert source.read_bytes() == original == copied.read_bytes(), source
-        shutil.copy2(copied, preserved_inputs / source.name)
     return {
         "status": "passed",
         "artifacts_directory": str(artifacts),

@@ -203,6 +203,8 @@ printf '报告：%s/report.json\n校验 SQL：%s/verify.sql\n' "$impact_dir" "$i
 
 排查失败 run `50823004288`（提交 `09fb29e59be1096de8d7b81a77c379be6b1382bd`）时，在该提交的本地重放中首先复现了 `tests/test_join_metric_impact.py::test_one_to_one_join_preserves_measure_total` 失败：`_measure_expression` 调用未定义的 `_quote_identifier`，抛出 `NameError`。当前实现已对齐 SQLite 标识符引用函数的导入别名。此结论来自本地重放，不等同于取得该 run 的原始 GitHub traceback。
 
+本地复现使用该完整提交的临时归档，命令为 `python -m pytest tests/test_join_metric_impact.py::test_one_to_one_join_preserves_measure_total -q --tb=short`。失败输出定位到 `warehouse_modeling_agent/join_metric_impact/core.py:235` 的 `_quote_identifier(column)` 调用，并以 `NameError: name '_quote_identifier' is not defined` 结束；pytest 汇总为 `1 failed`。修复后的当前提交运行同一用例通过。
+
 从仓库根目录执行下列恢复检查，需要 Python 3.11+、可用的 `pip` 和 `venv`，并确保 `pip` 能取得项目构建依赖；不需要浏览器、大模型凭证或业务数据库。脚本复制样例和源码，在仓库外构建并安装 wheel，再调用正式 CLI，不修改仓库样例。
 
 ```bash
@@ -213,7 +215,9 @@ python3 scripts/smoke_warehouse_model_recovery.py
 
 脚本会打印证据目录，默认保留在 `$TMPDIR/warehouse-model-recovery-artifacts-*`（未设置 `TMPDIR` 时使用系统临时目录），也可用 `--artifacts-dir 目录` 指定。成功或失败都会保留已有的报告、SQL、输入副本及 `command-logs/`；检查失败时先看 `verification.json` 和命令的 `stderr` 日志。临时安装环境会自动清理。
 
-本轮本地验证（2026 年 12 月 21 日，Python 3.12.3）：`python -m pytest tests -q` 得到 `1263 passed, 669 warnings`。该记录只表示本地测试结果，不代表远端 Verify workflow 的全部 job 已通过。
+本轮实跑记录（2026 年 12 月 21 日，Python 3.12.3）：正式 CLI 安装到临时虚拟环境后，`python scripts/smoke_warehouse_model_recovery.py` 输出 `status: passed`、`source_amounts: [100, 150, 80]`、`joined_rows: 3`、`joined_sum: 330`、`delta: 0`、`ratio: 1.0`；独立 SQLite 查询得到 `{"joined_row_count": 3, "joined_sum": 330}`，stderr 为空，输入副本与仓库样例一致。逐条命令及返回码记录在 [烟测执行记录](docs/ci-recovery/join-metric-impact-2026-12-21/artifacts/command-logs/commands.jsonl)，最终报告和 SQLite 结果也保存在同目录的 `artifacts/` 下。
+
+当前工作区的 `python -m pytest tests -q` 得到 `1263 passed, 670 warnings`。该记录只表示本地测试结果，不代表远端 Verify workflow 的全部 job 已通过。
 
 ### 网页端关联恢复核验
 
