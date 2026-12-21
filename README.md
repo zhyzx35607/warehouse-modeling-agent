@@ -483,17 +483,17 @@ python scripts/smoke_model_version_compare.py --screenshots-dir "${TMPDIR:-/tmp}
 
 验证正式命令行报告时，在已安装项目的同一 Python 环境中运行 `python scripts/smoke_warehouse_version_ci_recovery.py`。该脚本通过 `warehouse-model-diff` 正式入口比较隔离的临时模型，读取并核对新增、删除、类型修改和无变化报告，同时确认输入模型未被改写；模型、报告及命令日志均保留在系统临时目录下，不读取或覆盖仓库及用户数据。
 
-历史 Verify 运行 `50213870093` 的 dashboard 作业 `154864709145` 在步骤 `Run python scripts/smoke_model_version_compare.py --screenshots-dir "${TMPDIR}/model-version-compare-screenshots"` 失败，GitHub 步骤注解为 `Process completed with exit code 1.`。失败根因是当时 Python 入口把版本 ID 直接作为 Node 浏览器脚本第三个参数，而该参数要求 `empty`、`insufficient`、`single` 或 `compare` 阶段名，浏览器启动前因此触发参数断言。修复差异位于 `scripts/smoke_model_version_compare.py`：改为经 `run_browser_phase` 显式传入阶段名和阶段参数，并在 `scripts/smoke_model_version_compare_browser.mjs` 导航前注册版本列表响应监听；差异见 [根因修复提交](https://github.com/zhyzx35607/warehouse-modeling-agent/compare/f608b3817c101040b7286d46bb6ae40d5e737ae5...8b6d059)。
+历史 Verify 运行 `50213870093` 的 dashboard 作业 `154864709145` 在步骤 `Run python scripts/smoke_model_version_compare.py --screenshots-dir "${TMPDIR}/model-version-compare-screenshots"` 失败，GitHub 步骤注解为 `Process completed with exit code 1.`。代码差异显示，当时 Python 入口把版本 ID 直接作为 Node 浏览器脚本第三个参数，而该参数要求 `empty`、`insufficient`、`single` 或 `compare` 阶段名；这个不匹配可解释该失败，但由于未取得原始 Actions 日志，无法确认它是否就是该次运行的实际首个失败原因。修复差异位于 `scripts/smoke_model_version_compare.py`：改为经 `run_browser_phase` 显式传入阶段名和阶段参数，并在 `scripts/smoke_model_version_compare_browser.mjs` 导航前注册版本列表响应监听；差异见 [修复提交差异](https://github.com/zhyzx35607/warehouse-modeling-agent/compare/f608b3817c101040b7286d46bb6ae40d5e737ae5...8b6d059)。
 
-原始 Actions job 日志应从 [失败运行](https://github.com/zhyzx35607/warehouse-modeling-agent/actions/runs/50213870093) 下载；本地匿名 API 下载因 GitHub API 返回 `403 rate limit exceeded`，且 `gh auth status` 无可用登录凭据，未能取得原始日志压缩包。失败运行页面目前可核验步骤名和退出码，但它不是原始 stdout/stderr，不能替代原始日志。复验时完整运行以下命令，确认四个阶段均通过、生成十张截图（包含同版本提示），且页面错误、`console.error` 与 HTTP 5xx 均为零。[失败运行](https://github.com/zhyzx35607/warehouse-modeling-agent/actions/runs/50213870093) · [根因修复差异](https://github.com/zhyzx35607/warehouse-modeling-agent/compare/f608b3817c101040b7286d46bb6ae40d5e737ae5...8b6d059)
+原始 Actions job 日志应从 [失败运行](https://github.com/zhyzx35607/warehouse-modeling-agent/actions/runs/50213870093) 下载；本地匿名 API 下载因 GitHub API 返回 `403 rate limit exceeded`，且 `gh auth status` 无可用登录凭据，未能取得原始日志压缩包。失败运行页面可核验 workflow 步骤配置、步骤名和退出码，但不能替代原始 stdout/stderr。以下本地复验只证明本机脚本验收通过；上述历史验收记录也不证明远程 CI 已恢复。要确认 CI 恢复，需查看修复后的新 Actions 运行及对应步骤结果。复验时完整运行以下命令，确认四个阶段均通过、生成十张截图（包含同版本提示），且页面错误、`console.error` 与 HTTP 5xx 均为零。[失败运行](https://github.com/zhyzx35607/warehouse-modeling-agent/actions/runs/50213870093) · [修复差异](https://github.com/zhyzx35607/warehouse-modeling-agent/compare/f608b3817c101040b7286d46bb6ae40d5e737ae5...8b6d059)
 
 ```bash
 npm --prefix dashboard ci --ignore-scripts --include=optional
-(cd dashboard && npx playwright install --with-deps chromium)
+(cd dashboard && npm run build)
 python scripts/smoke_model_version_compare.py --screenshots-dir "${TMPDIR:-/tmp}/model-version-compare-screenshots"
 ```
 
-若 Chromium 已安装但 Linux 缺少共享库，可单独执行以下系统依赖安装命令后重试冒烟脚本：
+以上恢复步骤复用已有 Chromium 缓存，不下载浏览器。先按[本地看板恢复说明](#studio-模型详情与依赖影响)检查现有浏览器；只有首次安装、没有浏览器缓存且允许下载的新环境才安装 Chromium。若 Chromium 已安装但 Linux 缺少共享库，且环境允许安装系统依赖，可单独执行以下命令后重试冒烟脚本：
 
 ```bash
 (cd dashboard && npx playwright install-deps chromium)
