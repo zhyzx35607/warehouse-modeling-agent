@@ -126,7 +126,7 @@ def install_cli(workspace: Path, environment: dict[str, str], logs: Path) -> tup
     scripts = virtual_environment / ("Scripts" if os.name == "nt" else "bin")
     python = scripts / ("python.exe" if os.name == "nt" else "python")
     run_logged(
-        [str(python), "-m", "pip", "install", str(wheel_files[0])],
+        [str(python), "-m", "pip", "install", "--no-deps", str(wheel_files[0])],
         cwd=workspace,
         environment=environment,
         logs=logs,
@@ -201,18 +201,22 @@ def check_report(
     assert report["delta"] == joined_sum - expected["source_sum"], report
     assert math.isclose(report["ratio"], joined_sum / expected["source_sum"]), report
 
-    distribution = {
-        entry["matches"]: entry["left_rows"] for entry in report["match_count_distribution"]
-    }
-    expected_distribution = {1: 3}
+    distribution = report["match_count_distribution"]
+    expected_distribution = [{"matches": 1, "left_rows": 3}]
     expected_duplicates = []
     if scenario == "fanout":
-        expected_distribution = {1: 2, 2: 1}
+        expected_distribution = [
+            {"matches": 1, "left_rows": 2},
+            {"matches": 2, "left_rows": 1},
+        ]
         expected_duplicates = [
             {"key": {"customer_id": "C201"}, "left_count": 1, "right_count": 2, "output_rows": 2}
         ]
     if scenario == "unmatched":
-        expected_distribution = {0: 1, 1: 2}
+        expected_distribution = [
+            {"matches": 0, "left_rows": 1},
+            {"matches": 1, "left_rows": 2},
+        ]
     assert distribution == expected_distribution, distribution
     assert report["duplicate_keys"] == expected_duplicates, report["duplicate_keys"]
     assert report["duplicate_key_count"] == len(expected_duplicates), report
@@ -323,12 +327,19 @@ def smoke(workspace: Path, artifacts: Path) -> dict[str, Any]:
             report = json.loads(report_path.read_bytes())
             assert json.loads(result.stdout) == report, label
             check = check_report(report, scenario, join_type, left_csv)
-            assert sql_path.read_text(encoding="utf-8").strip() == report["verification_sql"].strip(), label
+            generated_sql = sql_path.read_text(encoding="utf-8")
+            assert generated_sql.strip() == report["verification_sql"].strip(), label
             sql_result = execute_sql(sql_path, left_csv, right_csv, workspace / f"{label}.sqlite")
             assert sql_result == {
                 "joined_row_count": check["joined_rows"], "joined_sum": check["joined_sum"]
             }, (label, sql_result)
             check["sqlite_result"] = sql_result
+            check["report_path"] = str(report_path)
+            check["report"] = report
+            check["report_sha256"] = hashlib.sha256(report_path.read_bytes()).hexdigest()
+            check["sql_path"] = str(sql_path)
+            check["sql"] = generated_sql
+            check["sql_sha256"] = hashlib.sha256(generated_sql.encode("utf-8")).hexdigest()
             write_json(artifacts / f"{label}-sqlite.json", sql_result)
             checks.append(check)
 
@@ -354,10 +365,14 @@ def smoke(workspace: Path, artifacts: Path) -> dict[str, Any]:
     for path in inputs.iterdir():
         shutil.copy2(path, preserved_inputs / path.name)
     write_json(artifacts / "input-hashes.json", hashes)
+    with (logs / "commands.jsonl").open(encoding="utf-8") as stream:
+        command_records = [json.loads(line) for line in stream if line.strip()]
     return {
         "status": "passed",
         "artifacts_directory": str(artifacts),
         "installed_module": str(installed_module),
+        "command_log": str(logs / "commands.jsonl"),
+        "command_records": command_records,
         "checks": checks,
         "input_hashes": hashes,
         "sqlite_execution_count": len(checks),
@@ -380,7 +395,21 @@ def main() -> int:
         with tempfile.TemporaryDirectory(prefix="warehouse-join-impact-smoke-", dir=temporary_root) as temporary:
             evidence = smoke(Path(temporary), artifacts)
     except Exception as error:
-        write_json(artifacts / "verification.json", {"status": "failed", "error": str(error)})
+        command_log = artifacts / "command-logs" / "commands.jsonl"
+        if command_log.is_file():
+            with command_log.open(encoding="utf-8") as stream:
+                command_records = [json.loads(line) for line in stream if line.strip()]
+        else:
+            command_records = []
+        write_json(
+            artifacts / "verification.json",
+            {
+                "status": "failed",
+                "error": str(error),
+                "command_log": str(command_log),
+                "command_records": command_records,
+            },
+        )
         print(f"验证失败，原始日志与已有报告保存在 {artifacts}", file=sys.stderr)
         raise
     write_json(artifacts / "verification.json", evidence)

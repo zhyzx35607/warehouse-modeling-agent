@@ -1,16 +1,16 @@
 # 关联指标影响示例
 
-本目录提供三组使用虚构记录的 UTF-8 CSV。三组数据共用同一个模型。模型中的 `orders_customers` 关系以订单 `orders` 为左表、客户 `customers` 为右表，使用 `customer_id` 关联。命令指定左表的 `amount` 为待核对指标。[模型定义](model.json)
+本目录提供三组使用虚构记录的 UTF-8 CSV。三组数据共用同一个模型。模型中的 `orders_customers` 关系以订单 `orders` 为左表、客户 `customers` 为右表，使用单键 `customer_id` 等值关联。命令指定左表的 `orders.amount` 为待核对指标，支持 `left` 和 `inner`。[模型定义](model.json)
 
 | 场景 | 左表 | 右表 | 需要观察的问题 |
 | --- | --- | --- | --- |
 | 一对一关联 | [`normal_orders.csv`](normal_orders.csv) | [`normal_customers.csv`](normal_customers.csv) | 每个客户键在两侧最多一行，关联不改变金额 |
 | 维度键重复造成扇出 | [`fanout_orders.csv`](fanout_orders.csv) | [`fanout_customers.csv`](fanout_customers.csv) | `C201` 在客户表有两行，一笔订单展开成两行 |
-| 未匹配键 | [`unmatched_orders.csv`](unmatched_orders.csv) | [`unmatched_customers.csv`](unmatched_customers.csv) | 订单 `C399` 没有客户，客户 `C303` 没有订单 |
+| 未匹配键 | [`unmatched_orders.csv`](unmatched_orders.csv) | [`unmatched_customers.csv`](unmatched_customers.csv) | 客户键为 `C399` 的订单 `U-3003` 没有匹配客户，客户 `C303` 没有订单 |
 
 ## 预期结果
 
-结果金额为关联后的左表 `amount` 总和，结果行数包含匹配重复客户所展开的行。`left` 保留所有订单，`inner` 只保留匹配到客户的订单。
+结果金额为关联后的左表 `amount` 总和，来源与结果均按行计数，不按业务键去重；结果行数包含匹配重复客户所展开的行。工具会在内存 SQLite 中执行生成的只读查询，真实计算关联行数和金额总和。`left` 保留所有订单，`inner` 只保留匹配到客户的订单。
 
 | 场景 | 左表行数 / 金额 | 右表行数 | left 输出行数 / 金额 | inner 输出行数 / 金额 | 重复或未匹配键 |
 | --- | ---: | ---: | ---: | ---: | --- |
@@ -26,10 +26,10 @@
 
 ## 运行扇出示例
 
-安装项目并设置 `TMPDIR` 后，从仓库根目录执行以下命令。[快速开始](../../README.md#快速开始)
+安装项目后，从仓库根目录执行以下命令；未设置 `TMPDIR` 时使用 `/tmp`。[快速开始](../../README.md#快速开始)
 
 ```bash
-impact_dir="$(mktemp -d "$TMPDIR/join-metric-impact.XXXXXX")"
+impact_dir="$(mktemp -d "${TMPDIR:-/tmp}/warehouse-join-metric-impact.XXXXXX")"
 warehouse-join-metric-impact \
   examples/join_impact/fanout_orders.csv \
   examples/join_impact/fanout_customers.csv \

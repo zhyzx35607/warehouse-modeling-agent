@@ -1,6 +1,7 @@
 """Measure how an equality join changes a numeric metric."""
 from __future__ import annotations
 
+import math
 import re
 import sqlite3
 from collections.abc import Mapping, Sequence
@@ -10,8 +11,8 @@ from typing import Any
 from warehouse_demo.join_workbench import (
     _SQLITE_WHITESPACE,
     _populate_sqlite_sources,
-    _quote_sqlite_identifier,
-    _sqlite_key_expression,
+    _quote_sqlite_identifier as _quote_identifier,
+    _sqlite_key_expression as _key_expression,
 )
 from warehouse_modeling_agent.join_workbench.core import MAX_JOIN_ROWS, _read_csv, join_csv
 
@@ -111,6 +112,7 @@ def analyze_join_metric_impact(
         right_row_count, right_sum = _source_totals(
             connection, right_table, measure_column if measure_side == "right" else None
         )
+        _require_finite_numbers(joined_sum, left_sum, right_sum)
         distribution = _match_count_distribution(
             connection, left_table, right_table, normalized_pairs
         )
@@ -137,6 +139,7 @@ def analyze_join_metric_impact(
             delta = joined_sum - source_sum
             if source_sum != 0:
                 ratio = joined_sum / source_sum
+        _require_finite_numbers(delta, ratio)
 
         return {
             "measure": {"side": measure_side, "column": measure_column},
@@ -163,6 +166,10 @@ def analyze_join_metric_impact(
             "impact_breakdown": impact_breakdown,
             "verification_sql": verification_sql,
         }
+    except sqlite3.OperationalError as exc:
+        if "integer overflow" in str(exc).casefold():
+            raise ValueError("指标合计超出 SQLite 整数范围") from exc
+        raise
     finally:
         connection.close()
 
@@ -215,13 +222,29 @@ def _validate_measure(
             raise ValueError(
                 f"{side_label}指标字段 {column!r} 第 {row_number} 行含有非有限数值或非数值 {value!r}"
             ) from exc
-        if not number.is_finite() or not _NUMERIC_TEXT.fullmatch(value):
+        try:
+            numeric_value = float(number)
+            representable = math.isfinite(numeric_value) and (
+                number.is_zero() or numeric_value != 0.0
+            )
+        except (OverflowError, ValueError):
+            representable = False
+        if (
+            not number.is_finite()
+            or not representable
+            or not _NUMERIC_TEXT.fullmatch(value)
+        ):
             raise ValueError(
                 f"{side_label}指标字段 {column!r} 第 {row_number} 行含有非有限数值或非数值 {value!r}"
             )
         has_number = True
     if not has_number:
         raise ValueError(f"{side_label}指标字段 {column!r} 没有数值")
+
+
+def _require_finite_numbers(*values: int | float | None) -> None:
+    if any(value is not None and not math.isfinite(value) for value in values):
+        raise ValueError("指标计算结果超出 SQLite 支持的有限数值范围")
 
 
 def _source_name(value: str, fallback: str) -> str:
@@ -364,6 +387,7 @@ def _impact_breakdown(
     repeated_rows, additional_rows, repeated_delta, unmatched_rows, unmatched_sum = (
         connection.execute(query).fetchone()
     )
+    _require_finite_numbers(repeated_delta, unmatched_sum)
     removes_unmatched = join_type == "inner" or measure_side == "right"
     return {
         "duplicate_matches": {
@@ -379,12 +403,40 @@ def _impact_breakdown(
     }
 
 
+def _expanded_left_examples(
+    connection: sqlite3.Connection,
+    left_table: str,
+    right_table: str,
+    key_pairs: Sequence[Mapping[str, str]],
+    left_columns: Sequence[str],
+) -> list[dict[str, Any]]:
+    right_group = _grouped_key_query(
+        right_table, "r", key_pairs, "right", "right_count"
+    )
+    conditions = " AND ".join(
+        f"{_key_expression('l', pair['left'])} = rg.{_quote_identifier(f'key_{index}')}"
+        for index, pair in enumerate(key_pairs)
+    )
+    columns = ", ".join(f"l.{_quote_identifier(column)}" for column in left_columns)
+    query = (
+        f'SELECT {columns}, rg."right_count"\n'
+        f"FROM {_quote_identifier(left_table)} AS l\n"
+        f"INNER JOIN ({right_group}) AS rg ON {conditions}\n"
+        'WHERE rg."right_count" > 1\n'
+        f"ORDER BY l.rowid LIMIT {_REPORT_EXAMPLE_LIMIT}"
+    )
+    return [
+        {"values": dict(zip(left_columns, values[:-1])), "matches": values[-1]}
+        for values in connection.execute(query)
+    ]
+
+
 def _duplicate_keys(
     connection: sqlite3.Connection,
     left_table: str,
     right_table: str,
     key_pairs: Sequence[Mapping[str, str]],
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], int]:
     left_group = _grouped_key_query(left_table, "l", key_pairs, "left", "left_count")
     right_group = _grouped_key_query(right_table, "r", key_pairs, "right", "right_count")
     key_aliases = [_quote_identifier(f"key_{index}") for index in range(len(key_pairs))]
@@ -395,15 +447,18 @@ def _duplicate_keys(
     query = (
         "WITH left_groups AS (" + left_group + "), right_groups AS (" + right_group + ")\n"
         f"SELECT {selected_keys}, lg.\"left_count\", rg.\"right_count\", "
-        "lg.\"left_count\" * rg.\"right_count\" AS output_rows\n"
+        "lg.\"left_count\" * rg.\"right_count\" AS output_rows, "
+        "COUNT(*) OVER () AS duplicate_key_count\n"
         "FROM left_groups AS lg INNER JOIN right_groups AS rg ON " + conditions + "\n"
         "WHERE lg.\"left_count\" > 1 OR rg.\"right_count\" > 1\n"
-        "ORDER BY output_rows DESC LIMIT 100"
+        f"ORDER BY output_rows DESC, {selected_keys}\n"
+        f"LIMIT {_REPORT_EXAMPLE_LIMIT}"
     )
     summaries = []
+    duplicate_key_count = 0
     for values in connection.execute(query):
         key_values = values[:len(key_pairs)]
-        left_count, right_count, output_rows = values[len(key_pairs):]
+        left_count, right_count, output_rows, duplicate_key_count = values[len(key_pairs):]
         summaries.append({
             "key": {
                 pair["left"]: value
@@ -413,7 +468,7 @@ def _duplicate_keys(
             "right_count": right_count,
             "output_rows": output_rows,
         })
-    return summaries
+    return summaries, duplicate_key_count
 
 
 __all__ = ["analyze_join_metric_impact"]

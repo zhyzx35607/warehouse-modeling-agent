@@ -87,6 +87,19 @@ def test_duplicate_right_key_fanout_increases_joined_measure_total():
     assert result["duplicate_keys"] == [
         {"key": {"customer_id": "C201"}, "left_count": 1, "right_count": 2, "output_rows": 2}
     ]
+    assert result["duplicate_key_count"] == 1
+    assert result["expanded_left_rows"] == {
+        "row_count": 1,
+        "additional_rows": 1,
+        "examples": [
+            {"values": {"order_id": "F-2001", "customer_id": "C201", "amount": "100"}, "matches": 2}
+        ],
+    }
+    assert result["impact_breakdown"]["duplicate_matches"] == {
+        "source_rows": 1,
+        "additional_rows": 1,
+        "sum_delta": 100,
+    }
 
 
 def test_right_measure_is_summed_from_expanded_join_rows():
@@ -140,3 +153,47 @@ def test_invalid_non_finite_measure_is_rejected():
 
     with pytest.raises(ValueError):
         _analyze(orders, NORMAL_CUSTOMERS)
+
+
+@pytest.mark.parametrize("value", ["1e309", "-1e309"])
+def test_measure_outside_finite_sqlite_range_is_rejected(value: str):
+    orders = f"order_id,customer_id,amount\n1,C101,{value}\n"
+
+    with pytest.raises(ValueError):
+        _analyze(orders, NORMAL_CUSTOMERS)
+
+
+@pytest.mark.parametrize("value", ["1e-400", "-1e-400"])
+def test_measure_underflowing_in_sqlite_numeric_range_is_rejected(value: str):
+    orders = f"order_id,customer_id,amount\n1,C101,{value}\n"
+
+    with pytest.raises(ValueError, match="非有限数值或非数值"):
+        _analyze(orders, NORMAL_CUSTOMERS)
+
+
+def test_integer_sum_overflow_returns_clear_analysis_error():
+    orders = (
+        "order_id,customer_id,amount\n"
+        "1,C101,9000000000000000000\n"
+        "2,C101,9000000000000000000\n"
+    )
+
+    with pytest.raises(ValueError, match="指标合计超出 SQLite 整数范围"):
+        _analyze(orders, NORMAL_CUSTOMERS)
+
+
+def test_duplicate_key_count_covers_groups_beyond_report_example_limit():
+    left = "order_id,customer_id,amount\n" + "".join(
+        f"{index},C{index:03},1\n" for index in range(12)
+    )
+    right = "customer_id,label\n" + "".join(
+        f"C{index:03},first\nC{index:03},second\n" for index in range(12)
+    )
+
+    result = _analyze(left, right)
+
+    assert result["joined"] == {"row_count": 24, "sum": 24}
+    assert result["duplicate_key_count"] == 12
+    assert len(result["duplicate_keys"]) == 10
+    assert result["expanded_left_rows"]["row_count"] == 12
+    assert len(result["expanded_left_rows"]["examples"]) == 10

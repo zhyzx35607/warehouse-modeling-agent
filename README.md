@@ -166,61 +166,38 @@ python3 scripts/smoke_query_presets.py
 
 ### 指标口径
 
-- 来源表行数和指标总和来自选择的度量来源表。
+- 来源表行数和指标总和来自选择的度量来源表；来源与关联结果均按行计数，不按业务键去重。
 - 关联结果行数是连接结果的 `COUNT(*)`，指标总和按展开后的关联结果重新求和。
 - 影响差值为“关联结果总和 - 来源表总和”。
 - 放大比例为“关联结果总和 / 来源表总和”，以倍数表示，例如 `1.666…` 表示约 `1.666` 倍；来源总和为零时比例为空。
-- 匹配倍数按每条左表记录匹配到的右表行数统计。重复键清单列出键值、两侧行数和展开后的行数，验证 SQL 可复制到 SQLite 复核。
+- 匹配倍数按每条左表记录匹配到的右表行数统计，未匹配记录计为 0 倍。重复键清单列出键值、两侧行数和展开后的行数。
+- `impact_breakdown` 分别核算重复匹配增加的行数与金额、未匹配记录被丢弃造成的行数与金额变化；`left` 会保留未匹配左表行，`inner` 会丢弃它们。
 
 ### 功能范围
 
-支持本地 UTF-8 CSV、一个左右字段相等的关联键、`inner` 和 `left` 连接，以及左表或右表的单个数值字段。分析报告以 JSON 写到标准输出，也可保存报告 JSON 和 SQLite 校验 SQL。分析过程离线运行，不调用模型或外部数据库，也不会自动改写业务 SQL 或替用户判断业务根因。输入表、关联字段和度量字段由调用者明确指定。
+使用本地 UTF-8 CSV 和模型 JSON 中指定的关系（或兼容旧模式的 `--key 左字段=右字段`）进行单键等值关联，支持 `inner` 和 `left`。模型模式要求同时提供 `--model`、`--relation`，且只核对左表的一个数值字段；旧模式支持选择左表或右表的一个数值字段。报告以 JSON 写到标准输出，也可保存报告 JSON 和 SQLite 校验 SQL。工具将 CSV 导入内存 SQLite 并执行生成的只读查询，真实计算关联行数与指标总和；分析离线运行，不调用大模型服务或外部数据库，不会自动改写业务 SQL，也不替用户判断业务根因。输入文件、关系和度量字段由调用者明确指定。
 
 ### 复制即跑
 
-下面的样例让客户 `A` 在右表出现两次，因此订单 `A` 会展开成两行。命令从仓库根目录执行，若已经按“快速开始”安装项目即可使用模块入口；结果文件会写入临时目录。
+下面使用仓库提供的扇出样例：右表中的 `C201` 出现两次，使一笔订单展开成两行。命令从仓库根目录执行；若已按“快速开始”安装项目，可直接使用正式命令入口。
 
 ```bash
-impact_dir="${TMPDIR:-/tmp}/warehouse-join-metric-impact"
-mkdir -p "$impact_dir"
-cat > "$impact_dir/orders.csv" <<'CSV'
-order_id,customer_id,amount
-A,C001,100
-B,C002,50
-CSV
-cat > "$impact_dir/customers.csv" <<'CSV'
-customer_id,segment
-C001,standard
-C001,priority
-C002,standard
-CSV
-
-python3 -m warehouse_modeling_agent.join_metric_impact \
-  "$impact_dir/orders.csv" "$impact_dir/customers.csv" \
-  --key customer_id=customer_id \
-  --join-type inner \
+impact_dir="$(mktemp -d "${TMPDIR:-/tmp}/warehouse-join-metric-impact.XXXXXX")"
+warehouse-join-metric-impact \
+  examples/join_impact/fanout_orders.csv \
+  examples/join_impact/fanout_customers.csv \
+  --model examples/join_impact/model.json \
+  --relation orders_customers \
+  --join-type left \
   --measure left:amount \
   --report-out "$impact_dir/report.json" \
   --sql-out "$impact_dir/verify.sql"
-cat "$impact_dir/report.json"
+printf '报告：%s/report.json\n校验 SQL：%s/verify.sql\n' "$impact_dir" "$impact_dir"
 ```
 
-预期报告至少包含以下数值和证据。字段的完整结构以 JSON 报告为准。
+本例核对左表 `orders.amount`：来源订单为 3 行、金额合计 230；`C201` 的重复客户记录使关联结果变为 4 行、金额合计 330，差值为 100、比例约为 1.4348。改用 `--join-type inner` 时本例数值相同，因为三笔订单都有匹配客户。切换到 `normal_` 文件可验证一对一场景保持 3 行 / 330；切换到 `unmatched_` 文件后，左连接为 3 行 / 260，内连接为 2 行 / 200（丢弃客户键为 `C399` 的订单 `U-3003`，金额为 60）。完整样例说明见 [关联指标影响示例](examples/join_impact/README.md)。
 
-| 项目 | 预期值 |
-|---|---:|
-| 来源表行数 | 2 |
-| 来源表指标总和 | 150 |
-| 关联结果行数 | 3 |
-| 关联结果指标总和 | 250 |
-| 影响差值 | 100 |
-| 放大比例 | 1.6667（约） |
-| 匹配倍数分布 | `1` 倍 1 条、`2` 倍 1 条 |
-| 重复键 | `C001`，左侧 1 条、右侧 2 条、展开 2 行 |
-
-报告还会附带只读验证 SQL。把该 SQL 放入已导入同名 CSV 表的 SQLite 环境，可以独立核对关联结果行数和指标总和。
-
-报告 JSON 的主要字段是 `measure`、`left`、`right`、`joined`、`delta`、`ratio`、`match_count_distribution`、`duplicate_keys` 和 `verification_sql`。`left`、`right` 与 `joined` 都含 `row_count` 和 `sum`；未被选为度量来源的输入表的 `sum` 为 `null`。匹配倍数分布项使用 `matches` 和 `left_rows`，重复键项使用键值、`left_count`、`right_count` 和 `output_rows`。CLI 另外写入输入路径以及 `report_out`、`sql_out` 字段。
+报告核心字段包括 `measure`、`join_type`、`key_pairs`、`left`、`right`、`joined`、`delta`、`ratio`、`match_count_distribution`、`duplicate_keys`、`duplicate_key_count`、`unmatched_left_rows`、`expanded_left_rows`、`impact_breakdown` 和 `verification_sql`。`left`、`right` 与 `joined` 均包含 `row_count` 和 `sum`；未选作指标来源的表，其 `sum` 为 `null`。匹配倍数项使用 `matches`、`left_rows`，重复键项包含 `key`、`left_count`、`right_count` 和 `output_rows`。CLI 还会补充输入文件名、输出文件名、`scope` 和 `summary`。生成的只读验证 SQL 可在 SQLite 中独立执行：本例需将两份 CSV 分别导入模型关系指定的 `orders`、`customers` 表并保留原字段名，而不是按 `fanout_` 文件名建表；查询会核对关联行数和指标总和。
 
 仓库提供了包含跨租户同号客户、重复关联键、空关联键、未下单客户和孤儿订单的示例：[订单与客户 CSV 说明](examples/join-workbench/README.md)。公开样例中的客户、订单、姓名、编号和金额均为虚构数据。点击“载入订单与客户示例”后，页面会自动以 `tenant_id` 和 `customer_id` 两列组成复合键。按复合键关联时，客户表左连接订单表得到 11 行，内连接得到 8 行；其中有 3 条客户记录、2 笔订单未匹配，空关联键不会互相匹配，北区重复客户键展开为 4 行。只按 `customer_id` 关联会把不同租户混在一起，左连接变为 19 行、内连接变为 16 行。
 
