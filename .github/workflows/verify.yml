@@ -36,6 +36,15 @@ jobs:
       - run: python3 scripts/smoke_model_field_changes.py
       - run: python3 scripts/smoke_model_migration_preview.py
       - run: python3 scripts/smoke_narrow_terminal_review.py
+      - run: python3 scripts/smoke_warehouse_join_impact.py --artifacts-dir "${TMPDIR}/warehouse-join-impact-artifacts"
+        env:
+          TMPDIR: ${{ runner.temp }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: warehouse-join-impact-artifacts
+          path: ${{ runner.temp }}/warehouse-join-impact-artifacts/
+          if-no-files-found: ignore
   dashboard:
     runs-on: ubuntu-latest
     defaults:

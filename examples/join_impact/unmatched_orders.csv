@@ -1,0 +1,4 @@
+order_id,customer_id,order_date,region,amount
+U-3001,C301,2026-03-05,East,120
+U-3002,C302,2026-03-06,South,80
+U-3003,C399,2026-03-07,West,60

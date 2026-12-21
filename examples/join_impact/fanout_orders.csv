@@ -1,0 +1,4 @@
+order_id,customer_id,order_date,region,amount
+F-2001,C201,2026-02-05,East,100
+F-2002,C202,2026-02-06,East,50
+F-2003,C203,2026-02-07,West,80

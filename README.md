@@ -158,6 +158,70 @@ python3 scripts/smoke_query_presets.py
 
 运行 `bash scripts/smoke_join_fanout.sh` 可通过 HTTP 上传小型 CSV，检查扇出指标、匹配倍数、重复键、只读 SQLite 验证 SQL 和 `/execute` 结果。脚本覆盖一对多关联将金额总和从 150 放大到 250，以及唯一键关联保持 150 的场景。
 
+## 关联指标影响（join metric impact）
+
+### 适用对象
+
+该功能面向数仓、BI 和数据分析人员，用于核对一对多或多对多关联是否改变了订单金额、收入等指标。它读取两份本地 CSV，在关联后重新计算指定数值字段，并把扇出证据放在同一份报告中。
+
+### 指标口径
+
+- 来源表行数和指标总和来自选择的度量来源表。
+- 关联结果行数是连接结果的 `COUNT(*)`，指标总和按展开后的关联结果重新求和。
+- 影响差值为“关联结果总和 - 来源表总和”。
+- 放大比例为“关联结果总和 / 来源表总和”，以倍数表示，例如 `1.666…` 表示约 `1.666` 倍；来源总和为零时比例为空。
+- 匹配倍数按每条左表记录匹配到的右表行数统计。重复键清单列出键值、两侧行数和展开后的行数，验证 SQL 可复制到 SQLite 复核。
+
+### 功能范围
+
+支持本地 UTF-8 CSV、一个左右字段相等的关联键、`inner` 和 `left` 连接，以及左表或右表的单个数值字段。分析报告以 JSON 写到标准输出，也可保存报告 JSON 和 SQLite 校验 SQL。分析过程离线运行，不调用模型或外部数据库，也不会自动改写业务 SQL 或替用户判断业务根因。输入表、关联字段和度量字段由调用者明确指定。
+
+### 复制即跑
+
+下面的样例让客户 `A` 在右表出现两次，因此订单 `A` 会展开成两行。命令从仓库根目录执行，若已经按“快速开始”安装项目即可使用模块入口；结果文件会写入临时目录。
+
+```bash
+impact_dir="${TMPDIR:-/tmp}/warehouse-join-metric-impact"
+mkdir -p "$impact_dir"
+cat > "$impact_dir/orders.csv" <<'CSV'
+order_id,customer_id,amount
+A,C001,100
+B,C002,50
+CSV
+cat > "$impact_dir/customers.csv" <<'CSV'
+customer_id,segment
+C001,standard
+C001,priority
+C002,standard
+CSV
+
+python3 -m warehouse_modeling_agent.join_metric_impact \
+  "$impact_dir/orders.csv" "$impact_dir/customers.csv" \
+  --key customer_id=customer_id \
+  --join-type inner \
+  --measure left:amount \
+  --report-out "$impact_dir/report.json" \
+  --sql-out "$impact_dir/verify.sql"
+cat "$impact_dir/report.json"
+```
+
+预期报告至少包含以下数值和证据。字段的完整结构以 JSON 报告为准。
+
+| 项目 | 预期值 |
+|---|---:|
+| 来源表行数 | 2 |
+| 来源表指标总和 | 150 |
+| 关联结果行数 | 3 |
+| 关联结果指标总和 | 250 |
+| 影响差值 | 100 |
+| 放大比例 | 1.6667（约） |
+| 匹配倍数分布 | `1` 倍 1 条、`2` 倍 1 条 |
+| 重复键 | `C001`，左侧 1 条、右侧 2 条、展开 2 行 |
+
+报告还会附带只读验证 SQL。把该 SQL 放入已导入同名 CSV 表的 SQLite 环境，可以独立核对关联结果行数和指标总和。
+
+报告 JSON 的主要字段是 `measure`、`left`、`right`、`joined`、`delta`、`ratio`、`match_count_distribution`、`duplicate_keys` 和 `verification_sql`。`left`、`right` 与 `joined` 都含 `row_count` 和 `sum`；未被选为度量来源的输入表的 `sum` 为 `null`。匹配倍数分布项使用 `matches` 和 `left_rows`，重复键项使用键值、`left_count`、`right_count` 和 `output_rows`。CLI 另外写入输入路径以及 `report_out`、`sql_out` 字段。
+
 仓库提供了包含跨租户同号客户、重复关联键、空关联键、未下单客户和孤儿订单的示例：[订单与客户 CSV 说明](examples/join-workbench/README.md)。公开样例中的客户、订单、姓名、编号和金额均为虚构数据。点击“载入订单与客户示例”后，页面会自动以 `tenant_id` 和 `customer_id` 两列组成复合键。按复合键关联时，客户表左连接订单表得到 11 行，内连接得到 8 行；其中有 3 条客户记录、2 笔订单未匹配，空关联键不会互相匹配，北区重复客户键展开为 4 行。只按 `customer_id` 关联会把不同租户混在一起，左连接变为 19 行、内连接变为 16 行。
 
 “执行 SQL 并查看结果”会从已保存的两份 CSV 在内存 SQLite 中建表，运行服务端按当前关联配置生成的 SQL，只允许查询，并显示实际行数和最多 100 行结果。下载的 SQL 可在其他 SQLite 执行环境运行：表名取上传 CSV 文件名并去掉 `.csv` 后缀，例如 `customers.csv` 对应 `"customers"`、`orders.csv` 对应 `"orders"`；需先将相同 CSV 导入这些同名表并保留原字段名。SQL 会保留连接方式、关联字段和勾选的输出列，输出别名与下载 CSV 的表头一致。运行 `python3 scripts/smoke_join_preview.py` 会经网页入口导入订单与客户示例 CSV，预览并实际执行生成的 SQL，核对执行结果与完整 CSV；同时检查导出 SQL 在只读 SQLite 数据库中的完整结果。输入文件、各场景结果 CSV、SQL 和预览 JSON 保存在 `$TMPDIR/join-preview-smoke-artifacts.*`（未设置 `TMPDIR` 时使用系统临时目录），脚本会打印实际目录。
