@@ -1,0 +1,68 @@
+{
+  "measure": {
+    "side": "left",
+    "column": "amount"
+  },
+  "join_type": "left",
+  "key_pairs": [
+    {
+      "left": "customer_id",
+      "right": "customer_id"
+    }
+  ],
+  "left": {
+    "row_count": 3,
+    "sum": 330
+  },
+  "right": {
+    "row_count": 3,
+    "sum": null
+  },
+  "joined": {
+    "row_count": 3,
+    "sum": 330
+  },
+  "delta": 0,
+  "ratio": 1.0,
+  "match_count_distribution": [
+    {
+      "matches": 1,
+      "left_rows": 3
+    }
+  ],
+  "duplicate_keys": [],
+  "duplicate_key_count": 0,
+  "unmatched_left_rows": {
+    "row_count": 0,
+    "action": "retained",
+    "examples": []
+  },
+  "expanded_left_rows": {
+    "row_count": 0,
+    "additional_rows": 0,
+    "examples": []
+  },
+  "impact_breakdown": {
+    "duplicate_matches": {
+      "source_rows": 0,
+      "additional_rows": 0,
+      "sum_delta": 0
+    },
+    "unmatched_rows": {
+      "source_rows": 0,
+      "removed_rows": 0,
+      "sum_delta": 0
+    }
+  },
+  "verification_sql": "SELECT COUNT(*) AS joined_row_count, SUM(CAST(NULLIF(REPLACE(TRIM(CAST(l.\"amount\" AS TEXT), CHAR(9,10,11,12,13,28,29,30,31,32,133,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288)), ',', ''), '') AS NUMERIC)) AS joined_sum\nFROM \"orders\" AS l\nLEFT JOIN \"customers\" AS r\n  ON NULLIF(TRIM(CAST(l.\"customer_id\" AS TEXT), CHAR(9,10,11,12,13,28,29,30,31,32,133,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288)), '') = NULLIF(TRIM(CAST(r.\"customer_id\" AS TEXT), CHAR(9,10,11,12,13,28,29,30,31,32,133,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288)), '');",
+  "left_csv": "normal_orders.csv",
+  "right_csv": "normal_customers.csv",
+  "report_out": "report.json",
+  "sql_out": "verify.sql",
+  "scope": "本报告分析左侧事实表 orders.amount 经由 customers 关联后的指标变化；右表重复关联键可能造成行扇出，inner 关联会丢弃未匹配的左表行。",
+  "summary": [
+    "重复键扇出增加 0 行，指标变化为 0。",
+    "未匹配左表行共 0 行；其中 0 行未进入关联结果，相关指标变化为 0。",
+    "关联前左表 orders.amount 指标合计为 330，关联后为 330。"
+  ]
+}
