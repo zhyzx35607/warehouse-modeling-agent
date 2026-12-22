@@ -2,8 +2,9 @@
 from collections import defaultdict, deque
 
 
-def edges(target, sources, formula):
-    return [dict(source=source, target=target, formula=formula) for source in sources]
+def edges(target, sources, formula, **metadata):
+    """Build field-level dependency edges, preserving optional edge metadata."""
+    return [dict(source=source, target=target, formula=formula, **metadata) for source in sources]
 
 
 def impact(graph, field, direction='downstream'):
@@ -24,63 +25,85 @@ def impact(graph, field, direction='downstream'):
     return result
 
 
-def trace_impact(graph, field):
-    """Return reachable output-field references, shortest paths and cycle edges.
+def _edge_location(edge):
+    """Return explicit source provenance without guessing it from SQL text."""
+    if 'source_location' in edge:
+        return edge['source_location']
+    location_keys = ('file', 'file_path', 'line', 'column', 'source_file', 'source_line', 'source_column')
+    location = {key: edge[key] for key in location_keys if key in edge}
+    return location or None
 
-    The graph uses edge dictionaries with ``source``, ``target`` and optional
-    ``formula`` values, as produced by :func:`edges` and ``blueprint_lineage``.
-    References are deduplicated by target field. Sorted adjacency and
-    breadth-first traversal make their shortest paths deterministic.
-    """
+
+def _trace_lineage(graph, field, direction):
+    if direction not in {'upstream', 'downstream'}:
+        raise ValueError('Unknown lineage direction')
+
     adjacency = defaultdict(list)
-    for edge in graph:
-        adjacency[edge['source']].append(edge)
+    for edge in graph or ():
+        if not isinstance(edge, dict):
+            continue
+        source, target = edge.get('source'), edge.get('target')
+        if not isinstance(source, str) or not source or not isinstance(target, str) or not target:
+            continue
+        start, end = (source, target) if direction == 'downstream' else (target, source)
+        adjacency[start].append((end, edge))
     for outgoing in adjacency.values():
-        outgoing.sort(key=lambda edge: (edge['target'], edge.get('formula') or ''))
+        outgoing.sort(key=lambda item: (
+            item[0], item[1].get('formula') or '', str(_edge_location(item[1]) or ''),
+        ))
 
     paths = {field: (field,)}
     formulas = {}
+    locations = {}
     queue = deque([field])
     while queue:
-        source = queue.popleft()
-        for edge in adjacency[source]:
-            target = edge['target']
-            if target in paths:
+        current = queue.popleft()
+        for next_field, edge in adjacency[current]:
+            if direction == 'upstream':
+                formulas[current] = edge.get('formula')
+            if next_field in paths:
                 continue
-            paths[target] = paths[source] + (target,)
-            formulas[target] = edge.get('formula')
-            queue.append(target)
+            paths[next_field] = paths[current] + (next_field,)
+            if direction == 'downstream':
+                formulas[next_field] = edge.get('formula')
+            location = _edge_location(edge)
+            if location is not None:
+                locations[next_field] = location
+            queue.append(next_field)
 
     cycle_edges = set()
     state = {field: 1}
     stack = [(field, 0)]
     while stack:
-        source, edge_index = stack[-1]
-        outgoing = adjacency[source]
+        current, edge_index = stack[-1]
+        outgoing = adjacency[current]
         if edge_index == len(outgoing):
-            state[source] = 2
+            state[current] = 2
             stack.pop()
             continue
-        stack[-1] = (source, edge_index + 1)
-        target = outgoing[edge_index]['target']
-        if state.get(target) == 1:
-            cycle_edges.add((source, target))
-        elif state.get(target, 0) == 0:
-            state[target] = 1
-            stack.append((target, 0))
+        stack[-1] = (current, edge_index + 1)
+        next_field, edge = outgoing[edge_index]
+        if state.get(next_field) == 1:
+            cycle_edges.add((edge['source'], edge['target']))
+        elif state.get(next_field, 0) == 0:
+            state[next_field] = 1
+            stack.append((next_field, 0))
 
     references = []
     for location in sorted(paths):
         if location == field:
             continue
         model, separator, name = location.rpartition('.')
-        references.append({
+        reference = {
             'model': model if separator else '',
             'field': name if separator else location,
             'location': location,
             'formula': formulas.get(location),
             'path': list(paths[location]),
-        })
+        }
+        if location in locations:
+            reference['source_location'] = locations[location]
+        references.append(reference)
     return {
         'references': references,
         'cycle': bool(cycle_edges),
@@ -89,6 +112,46 @@ def trace_impact(graph, field):
             for source, target in sorted(cycle_edges)
         ],
     }
+
+
+def trace_lineage(graph, field, direction='upstream'):
+    """Trace a field through a sparse dependency graph in either direction.
+
+    Field identifiers are opaque, dotted ``model.field`` paths. Edges may
+    include a ``source_location`` value (or explicit file/line/column keys),
+    which is attached to the first edge on each shortest path. Missing or
+    malformed edges are ignored so partial model definitions remain traceable.
+    Cycles are reported only when reachable from ``field``.
+    """
+    return _trace_lineage(graph, field, direction)
+
+
+def trace_impact(graph, field, direction='downstream'):
+    """Return reachable field references, shortest paths and cycle edges.
+
+    The graph uses edge dictionaries with ``source``, ``target`` and optional
+    ``formula`` values, as produced by :func:`edges` and ``blueprint_lineage``.
+    References are deduplicated by field path. Sorted adjacency and
+    breadth-first traversal make their shortest paths deterministic. The
+    default remains downstream for compatibility with existing callers.
+    """
+    return _trace_lineage(graph, field, direction)
+
+
+def blueprint_lineage_details(blueprint):
+    """Return confirmed dependencies and unresolved blueprint lineage items.
+
+    The studio implementation owns blueprint validation and resolution rules;
+    defer to it so callers see the same incomplete-lineage diagnostics.
+    """
+    from .studio import blueprint_lineage_details as get_details
+
+    return get_details(blueprint)
+
+
+def blueprint_lineage(blueprint):
+    """Return confirmed field edges for a studio blueprint."""
+    return blueprint_lineage_details(blueprint)[0]
 
 
 def ecommerce_lineage():

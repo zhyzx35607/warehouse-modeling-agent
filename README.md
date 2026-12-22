@@ -18,6 +18,7 @@
 - **受约束的分层建模**：从 ODS、DIM、DWD、DWS 到 ADS 生成可审阅的模型蓝图、SQL 和字段来源，保留人工确认入口。
 - **模型字段字典 CSV**可把单个或多个模型的字段元数据交给分析和报表同事。[导出步骤](#导出模型字段字典与建表-sql)
 - **模型目录 Markdown 字典**：通过 `warehouse-model-dictionary` 按文件名顺序读取目录中的 JSON 模型定义，一次生成一个或多个模型的字段说明。[目录用法](#按目录导出模型-markdown-字典)
+- **独立字段级血缘 CLI**：读取本地模型蓝图，追踪指定字段的上游来源或下游影响，不必启动 Studio。[使用指南](#终端字段级模型血缘)
 - **模型版本比较**：每次编译保存版本 ID、创建时间、表数和字段数，可比较表、字段、关系的新增、删除和修改，以及两个已保存版本的 SQL 文本差异；独立的 [`warehouse-model-version-diff`](#warehouse-model-version-diff) 可比较本地 JSON 并估算下游影响，`warehouse-model-diff` 可另行比较字段契约并生成迁移草稿。
 - **可复核的接口产物**：通过版本列表、版本详情和差异接口查看同一份快照，直接下载 JSON 报告供审阅或后续校验。
 - **离线可重复验证**：示例 CSV、临时 SQLite 数据目录和 HTTP 冒烟脚本均在本机运行，不要求模型服务或外部数据库。
@@ -1105,6 +1106,28 @@ warehouse-model-downstream-impact examples/downstream_impact/blueprint.json miss
 ```bash
 python3 scripts/smoke_warehouse_downstream_impact.py
 ```
+
+## 终端字段级模型血缘
+
+`warehouse-column-lineage` 从本地模型蓝图追踪一个模型字段的上游来源或下游影响。它只读取 JSON 并在内存中分析，不启动看板、不连接数据库，也不执行 SQL。首次使用前，在仓库根目录安装项目命令：
+
+```bash
+python -m pip install -e .
+```
+
+仓库提供了从 ODS 订单金额、DWD 明细金额、DWS 按日汇总到 ADS 报表收入的合成样例。查询 ADS 字段的完整上游路径：
+
+```bash
+warehouse-column-lineage --models examples/column_lineage --model ads_orders --field revenue --direction upstream
+```
+
+反向查询 ODS 金额影响到的下游字段：
+
+```bash
+warehouse-column-lineage --models examples/column_lineage --model ods_orders --field amount --direction downstream
+```
+
+输入蓝图采用常见的 `tables` 格式：每个表含 `name`、可选的 `layer` 与 `source`，以及 `columns`；字段可通过 `source_column` 指向其来源字段，并用 `expression` 记录拷贝或聚合表达式。样例及字段映射说明见[字段级血缘 CLI 样例](examples/column_lineage/README.md)。使用自己的蓝图时，将 `--models`、`--model` 和 `--field` 换成相应路径、模型名与字段名。
 
 ## 字段变更影响查询
 

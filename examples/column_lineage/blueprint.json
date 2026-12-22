@@ -1,0 +1,44 @@
+{
+  "tables": [
+    {
+      "name": "ods_orders",
+      "layer": "ODS",
+      "source": "orders",
+      "columns": [
+        {"name": "order_id", "type": "BIGINT"},
+        {"name": "order_date", "type": "DATE"},
+        {"name": "amount", "type": "DECIMAL(12, 2)"}
+      ]
+    },
+    {
+      "name": "dwd_orders",
+      "layer": "DWD",
+      "source": "ods_orders",
+      "columns": [
+        {"name": "order_id", "type": "BIGINT", "source_column": "order_id", "expression": "identity"},
+        {"name": "order_date", "type": "DATE", "source_column": "order_date", "expression": "identity"},
+        {"name": "amount", "type": "DECIMAL(12, 2)", "source_column": "amount", "expression": "identity"}
+      ]
+    },
+    {
+      "name": "dws_orders",
+      "layer": "DWS",
+      "source": "dwd_orders",
+      "columns": [
+        {"name": "order_date", "type": "DATE", "source_column": "order_date", "expression": "identity"},
+        {"name": "revenue", "type": "DECIMAL(14, 2)", "source_column": "amount", "expression": "sum"}
+      ],
+      "group_by": ["order_date"]
+    },
+    {
+      "name": "ads_orders",
+      "layer": "ADS",
+      "source": "dws_orders",
+      "columns": [
+        {"name": "order_date", "type": "DATE", "source_column": "order_date", "expression": "identity"},
+        {"name": "revenue", "type": "DECIMAL(14, 2)", "source_column": "revenue", "expression": "identity"}
+      ]
+    }
+  ],
+  "relationships": []
+}
