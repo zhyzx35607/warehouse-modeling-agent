@@ -2,7 +2,7 @@ import csv
 import io
 import json
 
-from warehouse_modeling_agent.model_export.cli import main
+from warehouse_modeling_agent.model_export.cli import dictionary_main, main
 
 
 def _write_models(path):
@@ -211,3 +211,48 @@ def test_cli_reports_missing_model_and_requires_selection_for_multiple_models(tm
     output = capsys.readouterr()
     assert "输入包含多个模型，请使用 --model 指定模型名称" in output.err
     assert output.out == ""
+
+
+def test_cli_reads_model_directory_and_renders_all_models_in_filename_order(tmp_path, capsys):
+    models_directory = tmp_path / "models"
+    models_directory.mkdir()
+    (models_directory / "02-inventory.json").write_text(
+        json.dumps({"name": "inventory_snapshot", "fields": [{"name": "sku", "type": "TEXT"}]}),
+        encoding="utf-8",
+    )
+    (models_directory / "01-orders.json").write_text(
+        json.dumps({"name": "orders_daily", "fields": [{"name": "order_id", "type": "BIGINT", "comment": "订单编号"}]}),
+        encoding="utf-8",
+    )
+
+    assert main([str(models_directory), "--format", "markdown"]) == 0
+
+    output = capsys.readouterr()
+    assert output.err == ""
+    assert output.out.index("# orders_daily") < output.out.index("# inventory_snapshot")
+    assert "| order_id | BIGINT | 是 | （无默认值） | 订单编号 | （未提供） |" in output.out
+
+
+def test_dictionary_command_defaults_to_markdown_and_filters_directory_model(tmp_path, capsys):
+    models_directory = tmp_path / "models"
+    models_directory.mkdir()
+    (models_directory / "orders.json").write_text(
+        json.dumps({"name": "orders_daily", "fields": [{"name": "order_id", "type": "BIGINT"}]}),
+        encoding="utf-8",
+    )
+    (models_directory / "inventory.json").write_text(
+        json.dumps({"name": "inventory_snapshot", "fields": [{"name": "sku", "type": "TEXT"}]}),
+        encoding="utf-8",
+    )
+    output_path = tmp_path / "nested" / "orders.md"
+
+    assert dictionary_main([
+        str(models_directory), "--model", "orders_daily", "--output", str(output_path)
+    ]) == 0
+
+    output = capsys.readouterr()
+    markdown = output_path.read_text(encoding="utf-8")
+    assert output.err == ""
+    assert f"已导出到：{output_path.resolve()}" in output.out
+    assert markdown.startswith("# orders_daily\n")
+    assert "inventory_snapshot" not in markdown

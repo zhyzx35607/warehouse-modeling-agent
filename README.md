@@ -17,6 +17,7 @@
 - **Studio 字段级模型血缘**：点击字段追踪上游来源与下游影响，查看计算表达式、复制字段路径，并区分未解析来源。
 - **受约束的分层建模**：从 ODS、DIM、DWD、DWS 到 ADS 生成可审阅的模型蓝图、SQL 和字段来源，保留人工确认入口。
 - **模型字段字典 CSV**可把单个或多个模型的字段元数据交给分析和报表同事。[导出步骤](#导出模型字段字典与建表-sql)
+- **模型目录 Markdown 字典**：通过 `warehouse-model-dictionary` 按文件名顺序读取目录中的 JSON 模型定义，一次生成一个或多个模型的字段说明。[目录用法](#按目录导出模型-markdown-字典)
 - **模型版本比较**：每次编译保存版本 ID、创建时间、表数和字段数，可比较表、字段、关系的新增、删除和修改，以及两个已保存版本的 SQL 文本差异；独立的 [`warehouse-model-version-diff`](#warehouse-model-version-diff) 可比较本地 JSON 并估算下游影响，`warehouse-model-diff` 可另行比较字段契约并生成迁移草稿。
 - **可复核的接口产物**：通过版本列表、版本详情和差异接口查看同一份快照，直接下载 JSON 报告供审阅或后续校验。
 - **离线可重复验证**：示例 CSV、临时 SQLite 数据目录和 HTTP 冒烟脚本均在本机运行，不要求模型服务或外部数据库。
@@ -126,7 +127,7 @@ python3 scripts/smoke_query_presets.py
 | 字段分组汇总 | 在数据预览中选择分组字段、统计字段和数量/求和/平均值/最大值/最小值，实时查看各组记录数与统计值，支持表格、柱状图和汇总 CSV 下载 |
 | 双表关联预览与放大检查 | 从 Studio 的 CSV 导入与表预览进入，选择单字段或复合键及左连接/内连接，检查匹配与未匹配行、重复键展开结果和关联前后行数及数值总和，查看匹配倍数分布与只读核实 SQL，执行生成 SQL，并下载完整 CSV 和 SQL |
 | 关联结果维度指标汇总 | 对双表关联结果按业务维度分组，汇总数值字段并统计关联结果行数；支持沿用已应用的数据筛选方案，查看、执行和下载对应 SQL |
-| 模型字段字典与建表 SQL | 通过 `warehouse-model-export` 命令读取模型 JSON，生成标准化字段字典 JSON、Markdown 说明或 SQLite `CREATE TABLE` SQL |
+| 模型字段字典与建表 SQL | 通过 `warehouse-model-export` 和 `warehouse-model-dictionary` 命令读取模型 JSON 或模型目录，生成字段字典 CSV/JSON、Markdown 说明或 SQLite `CREATE TABLE` SQL |
 | 模型关系 Mermaid 导出 | 从已编译蓝图预览、复制与下载表级关系图；节点显示表名及已声明字段名，区分来源读取与显式关联键，无关系时仍保留表节点 |
 | Studio 模型 SQL 预览 | 从当前蓝图或已保存版本选择模型与 SQL 方言，预览、复制或下载 SQL；只生成脚本，不执行、不落表或创建版本 |
 | Studio 模型查询结果预览 | 选择已保存的编译版本和模型，查看结果字段、样例行及行数；无结果和查询失败时显示相应反馈 |
@@ -269,7 +270,7 @@ python3 -m pytest tests/test_sensitive_samples.py tests/test_sensitive_api_outpu
 
 ### 安装导出命令
 
-在 Linux 或 macOS 的 Bash 中进入仓库根目录，使用 Python 3.11 或更高版本创建虚拟环境。安装项目基础依赖即可注册 `warehouse-model-export`。
+在 Linux 或 macOS 的 Bash 中进入仓库根目录，使用 Python 3.11 或更高版本创建虚拟环境。安装项目基础依赖即可注册 `warehouse-model-export` 和 `warehouse-model-dictionary`。
 
 ```bash
 warehouse_repo="$PWD"
@@ -297,6 +298,19 @@ warehouse-model-export examples/model_dictionary/models.json --all-models --form
 在 Excel 等表格软件中，按 UTF-8 编码和逗号分隔符导入文件。每个字段对应一条记录，表头依次为 `模型名`、`字段名`、`类型`、`可空`、`默认值`、`描述` 和 `来源位置`。例如，`order_id` 的来源位置为 `ods_orders.order_id`，`customer_note` 描述中的逗号、引号和换行会保留在一个单元格内。缺失的字段说明、来源和默认值以空单元格表示，显式声明的默认值 `null` 会显示为 `null`。
 
 使用自己的模型时，将示例中的 JSON 路径和 `--model` 的值替换为实际文件和模型名。输入也支持单个模型对象，此时可省略 `--model`。`--all-models` 仅适用于 `--format csv`，与 `--model` 互斥。`--output`（或 `--out`）指定文件路径，省略时写到标准输出。用 `warehouse-model-export --help` 查看完整参数。
+
+### 按目录导出模型 Markdown 字典
+
+`warehouse-model-dictionary` 默认生成 Markdown。输入目录时，它按文件名顺序读取该目录下一级的 `*.json` 文件；每个文件可包含一个模型对象，也可包含 `{"models": [...]}`。未指定 `--model` 时会按读取顺序输出全部模型，并以分隔线区分模型；指定 `--model` 时按模型名精确选择单个模型。`--output` 指定 Markdown 文件路径，省略时写到标准输出。目录中的 JSON 文件需要使用字段模型格式，不包含多表建表蓝图。
+
+以下命令从仓库根目录读取合成样例；安装环境和临时输出目录沿用本节前面的设置。
+
+```bash
+warehouse-model-dictionary examples/model_dictionary --output "$warehouse_export_dir/model-dictionary.md"
+warehouse-model-dictionary examples/model_dictionary --model orders_daily --output "$warehouse_export_dir/orders_daily.md"
+```
+
+目录还提供字段字典 CSV 的单模型和全模型样例；输入内容及 Markdown 导出步骤见[模型字典样例说明](examples/model_dictionary/README.md)。使用自己的数据时，请确认 JSON 不包含未脱敏的敏感信息。
 
 ### 其他导出格式
 
