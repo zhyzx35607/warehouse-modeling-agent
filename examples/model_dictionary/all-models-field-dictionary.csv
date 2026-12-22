@@ -1,0 +1,10 @@
+模型名,字段名,类型,可空,默认值,描述,来源位置
+orders_daily,order_id,BIGINT,否,null,"订单唯一标识，来自 ""ods_orders"" 表。",ods_orders.order_id
+orders_daily,order_date,DATE,否,,"订单日期
+按业务时区归一化。",ods_orders.created_at
+orders_daily,discount_amount,"DECIMAL(12, 2)",是,0,"折扣金额, 汇总后保留两位小数。","COALESCE(SUM(discount), 0)"
+orders_daily,customer_note,TEXT,是,,"客户备注，可能包含 comma, ""quote"" 和换行
+仅用于演示脱敏字段。",
+inventory_snapshot,snapshot_date,DATE,否,,"盘点日期, 由作业生成。",inventory_events.captured_at
+inventory_snapshot,sku_count,INTEGER,否,0,,
+inventory_snapshot,warehouse_label,VARCHAR(64),是,,"仓库显示名称，包含 ""引号"" 的示例。",

@@ -1,0 +1,70 @@
+{
+  "models": [
+    {
+      "name": "orders_daily",
+      "description": "每日订单汇总，供人工核对字段字典。\n字段说明包含 comma, \"quote\" 和换行。",
+      "fields": [
+        {
+          "name": "order_id",
+          "type": "BIGINT",
+          "comment": "订单唯一标识，来自 \"ods_orders\" 表。",
+          "source_table": "ods_orders",
+          "source_column": "order_id",
+          "primary_key": true,
+          "nullable": false,
+          "default_value": null
+        },
+        {
+          "name": "order_date",
+          "type": "DATE",
+          "description": "订单日期\n按业务时区归一化。",
+          "source_table": "ods_orders",
+          "source_column": "created_at",
+          "nullable": false
+        },
+        {
+          "name": "discount_amount",
+          "type": "DECIMAL(12, 2)",
+          "comment": "折扣金额, 汇总后保留两位小数。",
+          "source_expr": "COALESCE(SUM(discount), 0)",
+          "nullable": true,
+          "default": 0
+        },
+        {
+          "name": "customer_note",
+          "type": "TEXT",
+          "comment": "客户备注，可能包含 comma, \"quote\" 和换行\n仅用于演示脱敏字段。",
+          "nullable": true
+        }
+      ],
+      "relationships": []
+    },
+    {
+      "name": "inventory_snapshot",
+      "description": "库存快照，示例仅含虚构字段。\n缺失的来源和说明用于核对空单元格。",
+      "fields": [
+        {
+          "name": "snapshot_date",
+          "type": "DATE",
+          "comment": "盘点日期, 由作业生成。",
+          "source_table": "inventory_events",
+          "source_column": "captured_at",
+          "nullable": false
+        },
+        {
+          "name": "sku_count",
+          "type": "INTEGER",
+          "nullable": false,
+          "default": 0
+        },
+        {
+          "name": "warehouse_label",
+          "type": "VARCHAR(64)",
+          "comment": "仓库显示名称，包含 \"引号\" 的示例。",
+          "nullable": true
+        }
+      ],
+      "relationships": []
+    }
+  ]
+}

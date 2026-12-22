@@ -32,6 +32,10 @@ jobs:
       - run: python scripts/smoke_query_presets.py
       - run: python scripts/smoke_data_dictionary.py
       - run: python3 scripts/smoke_installed_model_exports.py
+      - name: 验证模型字段字典 CSV 导出
+        run: python3 scripts/smoke_warehouse_model_dictionary_csv.py --artifacts-dir "${TMPDIR}/warehouse-model-dictionary-csv-artifacts"
+        env:
+          TMPDIR: ${{ runner.temp }}
       - run: python3 scripts/smoke_ordered_ddl_export.py
       - run: python3 scripts/smoke_model_field_changes.py
       - run: python3 scripts/smoke_model_migration_preview.py
@@ -40,6 +44,12 @@ jobs:
       - run: python3 scripts/smoke_warehouse_join_impact.py --artifacts-dir "${TMPDIR}/warehouse-join-impact-artifacts"
         env:
           TMPDIR: ${{ runner.temp }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: warehouse-model-dictionary-csv-artifacts
+          path: ${{ runner.temp }}/warehouse-model-dictionary-csv-artifacts/
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: always()
         with:

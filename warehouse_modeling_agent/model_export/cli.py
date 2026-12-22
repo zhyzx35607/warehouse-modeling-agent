@@ -14,6 +14,7 @@ from . import (
     build_field_dictionary,
     render_create_table_sql,
     render_dictionary_csv,
+    render_dictionary_csv_models,
     render_dictionary_json,
     render_dictionary_markdown,
     render_ordered_create_table_sql,
@@ -34,6 +35,7 @@ def _parser() -> argparse.ArgumentParser:
         epilog=(
             "示例：warehouse-model-export model.json --format markdown --output model.md；"
             "多模型文件可使用 --model 指定模型名称；"
+            "导出多模型 CSV 可使用 --all-models（与 --model 互斥）；"
             "多表蓝图可使用 --format sql --dialect sqlite 导出有序建表语句；"
             "也可将输入路径设为 -，从标准输入读取"
         ),
@@ -59,6 +61,11 @@ def _parser() -> argparse.ArgumentParser:
         "--model",
         metavar="模型名",
         help="从含多个模型的 JSON 中按名称选择模型；单模型输入可省略",
+    )
+    parser.add_argument(
+        "--all-models",
+        action="store_true",
+        help="将 JSON 中的全部模型合并导出为 CSV；与 --model 互斥",
     )
     parser.add_argument(
         "--dialect",
@@ -175,6 +182,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     args = _parser().parse_args(argv)
     try:
+        if args.model is not None and args.all_models:
+            raise ValueError("--model 与 --all-models 不能同时使用")
         renderers = {
             "json": render_dictionary_json,
             "markdown": render_dictionary_markdown,
@@ -182,11 +191,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             "sql": render_create_table_sql,
         }
         input_value = json.loads(_read_input(args.input))
+        if args.all_models and args.format != "csv":
+            raise ValueError("--all-models 仅支持 --format csv 导出")
         if isinstance(input_value, dict) and "tables" in input_value:
             if args.format != "sql":
                 raise ValueError("顶层 tables 蓝图仅支持 --format sql 导出")
-            if args.model is not None:
-                raise ValueError("顶层 tables 蓝图不使用 --model 选择模型")
+            if args.model is not None or args.all_models:
+                raise ValueError("顶层 tables 蓝图不使用 --model 或 --all-models 选择模型")
             content = _render_blueprint_sql(input_value, args.dialect or "sqlite")
         elif (
             isinstance(input_value, dict)
@@ -200,25 +211,44 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             if args.dialect is not None:
                 raise ValueError("--dialect 仅适用于顶层 tables 蓝图的 SQL 导出")
-            model = _select_model(input_value, args.model)
-            dictionary = build_field_dictionary(model)
-            if not dictionary["fields"]:
-                print(
-                    "提示：模型没有字段；字段字典仍可导出，但无法生成建表 SQL。",
-                    file=sys.stderr,
-                )
-            duplicate_count = _duplicate_relationship_count(dictionary)
-            if duplicate_count:
-                export_note = (
-                    "字段字典会保留重复项，SQL 不包含关联关系"
-                    if args.format == "sql"
-                    else "导出结果会保留重复项"
-                )
-                print(
-                    f"提示：发现 {duplicate_count} 个重复关联；{export_note}。",
-                    file=sys.stderr,
-                )
-            content = renderers[args.format](dictionary)
+            if args.all_models:
+                models = _model_list(input_value)
+                dictionaries = []
+                for model in models:
+                    dictionary = build_field_dictionary(model)
+                    dictionaries.append(dictionary)
+                    if not dictionary["fields"]:
+                        print(
+                            "提示：模型没有字段；字段字典仍可导出，但无法生成建表 SQL。",
+                            file=sys.stderr,
+                        )
+                    duplicate_count = _duplicate_relationship_count(dictionary)
+                    if duplicate_count:
+                        print(
+                            f"提示：发现 {duplicate_count} 个重复关联；导出结果会保留重复项。",
+                            file=sys.stderr,
+                        )
+                content = render_dictionary_csv_models(dictionaries)
+            else:
+                model = _select_model(input_value, args.model)
+                dictionary = build_field_dictionary(model)
+                if not dictionary["fields"]:
+                    print(
+                        "提示：模型没有字段；字段字典仍可导出，但无法生成建表 SQL。",
+                        file=sys.stderr,
+                    )
+                duplicate_count = _duplicate_relationship_count(dictionary)
+                if duplicate_count:
+                    export_note = (
+                        "字段字典会保留重复项，SQL 不包含关联关系"
+                        if args.format == "sql"
+                        else "导出结果会保留重复项"
+                    )
+                    print(
+                        f"提示：发现 {duplicate_count} 个重复关联；{export_note}。",
+                        file=sys.stderr,
+                    )
+                content = renderers[args.format](dictionary)
         _write_output(content, args.output)
         if args.output is not None:
             print(f"已导出到：{args.output.resolve()}")

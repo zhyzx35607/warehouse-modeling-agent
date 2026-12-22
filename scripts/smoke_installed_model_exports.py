@@ -300,7 +300,7 @@ def main() -> int:
         "warehouse-model-diff.exe" if os.name == "nt" else "warehouse-model-diff"
     )
     run_checked(
-        [str(python), "-m", "pip", "install", str(wheels[0])],
+        [str(python), "-m", "pip", "install", "--no-deps", str(wheels[0])],
         cwd=workspace,
         environment=environment,
         logs_directory=logs_directory,
