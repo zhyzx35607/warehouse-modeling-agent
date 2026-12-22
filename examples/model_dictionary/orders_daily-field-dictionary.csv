@@ -1,0 +1,7 @@
+模型名,字段名,类型,可空,默认值,描述,来源位置
+orders_daily,order_id,BIGINT,否,null,"订单唯一标识，来自 ""ods_orders"" 表。",ods_orders.order_id
+orders_daily,order_date,DATE,否,,"订单日期
+按业务时区归一化。",ods_orders.created_at
+orders_daily,discount_amount,"DECIMAL(12, 2)",是,0,"折扣金额, 汇总后保留两位小数。","COALESCE(SUM(discount), 0)"
+orders_daily,customer_note,TEXT,是,,"客户备注，可能包含 comma, ""quote"" 和换行
+仅用于演示脱敏字段。",

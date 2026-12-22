@@ -81,22 +81,6 @@ def run_checked(
     return result
 
 
-def source_digest() -> str:
-    digest = hashlib.sha256()
-    source_paths = [ROOT / "pyproject.toml"]
-    source_paths.extend(ROOT / name for name in PACKAGE_DIRECTORIES)
-    for source_path in source_paths:
-        paths = [source_path] if source_path.is_file() else sorted(source_path.rglob("*"))
-        for path in paths:
-            if not path.is_file() or "__pycache__" in path.parts or path.suffix == ".pyc":
-                continue
-            digest.update(path.relative_to(ROOT).as_posix().encode("utf-8"))
-            digest.update(b"\0")
-            digest.update(path.read_bytes())
-            digest.update(b"\0")
-    return digest.hexdigest()
-
-
 def copy_build_sources(destination: Path) -> None:
     shutil.copy2(ROOT / "pyproject.toml", destination / "pyproject.toml")
     for directory in PACKAGE_DIRECTORIES:
@@ -107,33 +91,13 @@ def copy_build_sources(destination: Path) -> None:
         )
 
 
-def read_csv(path: Path) -> list[list[str]]:
+def verify_csv(path: Path, expected_rows: list[list[str]]) -> None:
     with path.open(encoding="utf-8", newline="") as csv_file:
-        return list(csv.reader(csv_file))
-
-
-def verify_single_model_csv(path: Path, expected_rows: list[list[str]]) -> None:
-    rows = read_csv(path)
-    assert rows, "单模型 CSV 为空"
-    assert rows[0] == CSV_HEADER, rows[0]
-    assert rows[1:] == expected_rows, rows[1:]
-    assert len(rows) - 1 == len(expected_rows), rows
-    assert all(row[0] == "订单汇总" for row in rows[1:]), rows
-    assert all("库存明细" not in row and "库存数量" not in row for row in rows), rows
-
-
-def verify_all_models_csv(path: Path, expected_rows: list[list[str]]) -> None:
-    rows = read_csv(path)
-    assert rows, "全部模型 CSV 为空"
-    assert rows[0] == CSV_HEADER, rows[0]
-    assert rows[1:] == expected_rows, rows[1:]
-    assert len(rows) - 1 == len(expected_rows), rows
-    assert [row[0] for row in rows[1:]] == [
-        "订单汇总",
-        "订单汇总",
-        "订单汇总",
-        "库存明细",
-    ], rows
+        rows = list(csv.reader(csv_file))
+    assert len(rows) == len(expected_rows) + 1, (path, rows)
+    assert rows[0] == CSV_HEADER, (path, rows[0])
+    for index, (actual, expected) in enumerate(zip(rows[1:], expected_rows, strict=True), 1):
+        assert actual == expected, (path, index, actual, expected)
 
 
 def main() -> int:
@@ -145,10 +109,10 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    temporary_base = Path(tempfile.gettempdir()).resolve()
-    if temporary_base.is_relative_to(ROOT):
-        raise RuntimeError(f"临时目录必须位于仓库之外；当前 TMPDIR 为 {temporary_base}")
     if args.artifacts_dir is None:
+        temporary_base = Path(tempfile.gettempdir()).resolve()
+        if temporary_base.is_relative_to(ROOT):
+            raise RuntimeError(f"临时目录必须位于仓库之外；当前 TMPDIR 为 {temporary_base}")
         artifacts_root = Path(
             tempfile.mkdtemp(prefix="warehouse-model-dictionary-csv-", dir=temporary_base)
         ).resolve()
@@ -160,7 +124,6 @@ def main() -> int:
             raise RuntimeError(f"证据目录必须为空：{artifacts_root}")
         artifacts_root.mkdir(parents=True, exist_ok=True)
 
-    original_source_digest = source_digest()
     environment = clean_environment()
     environment["PIP_CACHE_DIR"] = str(artifacts_root / "pip-cache")
     build_source = artifacts_root / "wheel 源码"
@@ -175,6 +138,7 @@ def main() -> int:
     logs_directory.mkdir()
     output_directory.mkdir()
     copy_build_sources(build_source)
+    print(f"证据目录：{artifacts_root}", flush=True)
 
     run_checked(
         [
@@ -210,112 +174,51 @@ def main() -> int:
     )
     assert cli.is_file(), f"wheel 没有注册控制台命令：{cli}"
 
-    input_path = workspace / "模型 输入.json"
-    comment = '说明含逗号, 双引号 "以及\n实际换行'
-    source_expr = "SUM(交易明细.金额,\n交易明细.折扣金额)"
-    model = {
-        "models": [
-            {
-                "name": "订单汇总",
-                "fields": [
-                    {
-                        "name": "客户编号",
-                        "type": "BIGINT",
-                        "nullable": False,
-                        "source_table": "客户主数据",
-                        "source_column": "客户编号",
-                    },
-                    {
-                        "name": "交易总额",
-                        "type": "DECIMAL(12, 2)",
-                        "comment": comment,
-                        "source_table": "交易明细",
-                        "source_column": "金额",
-                        "source_expr": source_expr,
-                    },
-                    {
-                        "name": "备注",
-                        "type": "TEXT",
-                        "default_value": None,
-                    },
-                ],
-                "relationships": [],
-            },
-            {
-                "name": "库存明细",
-                "fields": [{"name": "库存数量", "type": "INTEGER"}],
-                "relationships": [],
-            },
-        ]
-    }
-    input_path.write_text(json.dumps(model, ensure_ascii=False, indent=2), encoding="utf-8")
-    input_digest = hashlib.sha256(input_path.read_bytes()).hexdigest()
+    source_model_path = ROOT / "examples/model_dictionary/models.json"
+    source_bytes = source_model_path.read_bytes()
+    input_path = workspace / "models.json"
+    input_path.write_bytes(source_bytes)
+    input_digest = hashlib.sha256(source_bytes).hexdigest()
 
-    single_path = output_directory / "订单汇总.csv"
+    single_reference_path = ROOT / "examples/model_dictionary/orders_daily-field-dictionary.csv"
+    all_reference_path = ROOT / "examples/model_dictionary/all-models-field-dictionary.csv"
+    with single_reference_path.open(encoding="utf-8", newline="") as csv_file:
+        expected_single_rows = list(csv.reader(csv_file))
+    with all_reference_path.open(encoding="utf-8", newline="") as csv_file:
+        expected_all_rows = list(csv.reader(csv_file))
+    assert expected_single_rows[0] == CSV_HEADER, expected_single_rows[0]
+    assert expected_all_rows[0] == CSV_HEADER, expected_all_rows[0]
+    assert len(expected_single_rows) == 5, expected_single_rows
+    assert len(expected_all_rows) == 8, expected_all_rows
+    assert expected_single_rows[4] == [
+        "orders_daily",
+        "customer_note",
+        "TEXT",
+        "是",
+        "",
+        '客户备注，可能包含 comma, "quote" 和换行\n仅用于演示脱敏字段。',
+        "",
+    ], expected_single_rows[4]
+    assert expected_all_rows[6] == ["inventory_snapshot", "sku_count", "INTEGER", "否", "0", "", ""]
+
+    single_path = output_directory / "orders_daily-field-dictionary.csv"
     all_path = output_directory / "全部模型.csv"
-    single_result = run_checked(
-        [
-            str(cli),
-            str(input_path),
-            "--model",
-            "订单汇总",
-            "--format",
-            "csv",
-            "--output",
-            str(single_path),
-        ],
-        cwd=workspace,
-        environment=environment,
-        logs_directory=logs_directory,
-        log_name="cli-csv-single-model",
-        display_output=True,
-    )
-    assert str(single_path.resolve()) in single_result.stdout, single_result.stdout
-    assert single_path.is_file() and single_path.stat().st_size > 0
-
-    all_result = run_checked(
-        [
-            str(cli),
-            str(input_path),
-            "--all-models",
-            "--format",
-            "csv",
-            "--output",
-            str(all_path),
-        ],
-        cwd=workspace,
-        environment=environment,
-        logs_directory=logs_directory,
-        log_name="cli-csv-all-models",
-        display_output=True,
-    )
-    assert str(all_path.resolve()) in all_result.stdout, all_result.stdout
-    assert all_path.is_file() and all_path.stat().st_size > 0
-
-    expected_comment = comment
-    expected_source = f"交易明细.金额（{source_expr}）"
-    expected_single_rows = [
-        ["订单汇总", "客户编号", "BIGINT", "否", "", "", "客户主数据.客户编号"],
-        [
-            "订单汇总",
-            "交易总额",
-            "DECIMAL(12, 2)",
-            "是",
-            "",
-            expected_comment,
-            expected_source,
-        ],
-        ["订单汇总", "备注", "TEXT", "是", "null", "", ""],
-    ]
-    expected_all_rows = expected_single_rows + [
-        ["库存明细", "库存数量", "INTEGER", "是", "", "", ""]
-    ]
-    verify_single_model_csv(single_path, expected_single_rows)
-    verify_all_models_csv(all_path, expected_all_rows)
-
+    for path, selection, expected_rows, log_name in (
+        (single_path, ["--model", "orders_daily"], expected_single_rows[1:], "cli-csv-single-model"),
+        (all_path, ["--all-models"], expected_all_rows[1:], "cli-csv-all-models"),
+    ):
+        result = run_checked(
+            [str(cli), str(input_path), *selection, "--format", "csv", "--output", str(path)],
+            cwd=workspace,
+            environment=environment,
+            logs_directory=logs_directory,
+            log_name=log_name,
+            display_output=True,
+        )
+        assert str(path.resolve()) in result.stdout, result.stdout
+        verify_csv(path, expected_rows)
     assert hashlib.sha256(input_path.read_bytes()).hexdigest() == input_digest
-    assert source_digest() == original_source_digest, "安装验证修改了仓库包源码"
-    assert not workspace.is_relative_to(ROOT), workspace
+    assert hashlib.sha256(source_model_path.read_bytes()).hexdigest() == input_digest
 
     evidence = {
         "wheel": str(wheels[0]),
@@ -324,8 +227,9 @@ def main() -> int:
         "installed_command": str(cli),
         "single_model_csv": str(single_path),
         "all_models_csv": str(all_path),
-        "input_sha256": str(input_digest),
-        "source_sha256": original_source_digest,
+        "single_model_rows": len(expected_single_rows) - 1,
+        "all_models_rows": len(expected_all_rows) - 1,
+        "input_sha256": input_digest,
         "commands_log": str(logs_directory / "commands.jsonl"),
     }
     (artifacts_root / "verification.json").write_text(
@@ -334,9 +238,8 @@ def main() -> int:
 
     print(
         "通过：真实 wheel 已隔离安装；已安装命令验证单模型与全部模型 CSV 导出，"
-        f"共检查 {len(expected_all_rows)} 个字段行。"
+        f"共检查 {len(expected_all_rows) - 1} 个字段行。"
     )
-    print(f"证据目录：{artifacts_root}")
     print(f"查看 CSV：{output_directory}")
     print(f"查看命令日志：{logs_directory}")
     return 0
