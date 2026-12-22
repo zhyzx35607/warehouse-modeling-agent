@@ -1,0 +1,13 @@
+{
+  "tables": [
+    {
+      "name": "ads_orphan",
+      "layer": "ADS",
+      "source": "missing_model",
+      "columns": [
+        {"name": "amount", "source_column": "amount"}
+      ]
+    }
+  ],
+  "relationships": []
+}

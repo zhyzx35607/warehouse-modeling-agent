@@ -230,31 +230,11 @@ def main() -> int:
         assert no_match["cycle"] is False, no_match
         assert no_match["cycle_edges"] == [], no_match
 
-        incomplete_blueprint = json.loads(
-            (EXAMPLES / "blueprint.json").read_text(encoding="utf-8")
-        )
-        incomplete_blueprint["tables"].append(
-            {
-                "name": "ads_orphan",
-                "layer": "ADS",
-                "source": "missing_model",
-                "columns": [
-                    {"name": "amount", "source_column": "amount"},
-                ],
-            }
-        )
-        incomplete_directory = workspace / "incomplete-models"
-        incomplete_directory.mkdir()
-        incomplete_path = incomplete_directory / "blueprint.json"
-        incomplete_path.write_text(
-            json.dumps(incomplete_blueprint, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
         incomplete = run_json(
             cli,
             workspace,
             environment,
-            incomplete_directory,
+            EXAMPLES / "incomplete",
             "ads_orphan",
             "amount",
             "upstream",

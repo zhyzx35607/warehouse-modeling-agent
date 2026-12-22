@@ -27,8 +27,9 @@ def impact(graph, field, direction='downstream'):
 
 def _edge_location(edge):
     """Return explicit source provenance without guessing it from SQL text."""
-    if 'source_location' in edge:
-        return edge['source_location']
+    source_location = edge.get('source_location')
+    if source_location is not None:
+        return source_location
     location_keys = ('file', 'file_path', 'line', 'column', 'source_file', 'source_line', 'source_column')
     location = {key: edge[key] for key in location_keys if key in edge}
     return location or None
@@ -49,7 +50,9 @@ def _trace_lineage(graph, field, direction):
         adjacency[start].append((end, edge))
     for outgoing in adjacency.values():
         outgoing.sort(key=lambda item: (
-            item[0], item[1].get('formula') or '', str(_edge_location(item[1]) or ''),
+            item[0],
+            str(item[1].get('formula') or ''),
+            str(_edge_location(item[1]) or ''),
         ))
 
     paths = {field: (field,)}
@@ -59,7 +62,7 @@ def _trace_lineage(graph, field, direction):
     while queue:
         current = queue.popleft()
         for next_field, edge in adjacency[current]:
-            if direction == 'upstream':
+            if direction == 'upstream' and current not in formulas:
                 formulas[current] = edge.get('formula')
             if next_field in paths:
                 continue

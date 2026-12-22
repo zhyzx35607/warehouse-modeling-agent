@@ -562,10 +562,20 @@ class Handler(SimpleHTTPRequestHandler):
                     table.get('name') == payload['table']
                     and any(
                         isinstance(column, dict) and column.get('name') == payload['field']
-                        for column in table.get('columns', [])
+                        for column in (
+                            table.get('columns')
+                            if 'columns' in table else table.get('fields', [])
+                        )
                     )
                     for table in tables
-                    if isinstance(table, dict) and isinstance(table.get('columns', []), list)
+                    if (
+                        isinstance(table, dict)
+                        and isinstance(
+                            table.get('columns')
+                            if 'columns' in table else table.get('fields', []),
+                            list,
+                        )
+                    )
                 )
                 response = {
                     'status': 'missing_field',

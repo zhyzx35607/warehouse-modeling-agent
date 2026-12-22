@@ -141,8 +141,22 @@ def _select_model(blueprint: Mapping[str, Any], requested: str | None) -> str:
     return unique_names[0]
 
 
+def _render_path(path: Sequence[Any], direction: str) -> list[str]:
+    if direction == "upstream":
+        direction_label = "上游路径（从当前字段逐段回溯）"
+    else:
+        direction_label = "下游路径（从当前字段逐段展开）"
+    lines = [f"    {direction_label}："]
+    if path:
+        lines.extend(f"      {index}. {location}" for index, location in enumerate(path, 1))
+    else:
+        lines.append("      - 无")
+    return lines
+
+
 def _render_human(result: Mapping[str, Any]) -> str:
-    direction_label = "上游" if result["direction"] == "upstream" else "下游"
+    direction = result["direction"]
+    direction_label = "上游" if direction == "upstream" else "下游"
     references = result["references"]
     lines = [
         "字段血缘分析",
@@ -155,10 +169,8 @@ def _render_human(result: Mapping[str, Any]) -> str:
         for reference in references:
             formula = reference.get("formula")
             suffix = f"（公式：{formula}）" if formula else ""
-            path = " → ".join(reference.get("path", []))
             lines.append(f"  - {reference['location']}{suffix}")
-            if path:
-                lines.append(f"    路径：{path}")
+            lines.extend(_render_path(reference.get("path", []), direction))
     else:
         lines.append("  - 无")
     if result["cycle"]:
