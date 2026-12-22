@@ -969,6 +969,35 @@ python -S scripts/run_demo.py --orders 20
 
 演示包含客户、商品、订单、订单明细和支付五张源表；订单含取消场景，成功订单使用拆分支付。实现先聚合明细和支付再关联，避免多对多连接造成金额翻倍。主键粒度、空值、外键、订单数和源目标金额都从数据库实际计算。校验失败返回非零退出码，已有数据库不会被覆盖。
 
+## 终端查询模型下游影响
+
+该命令读取模型蓝图中的 `tables` 和 `source` 依赖，查询指定模型表的上游、直接下游和多级下游。仓库根目录安装项目后即可使用正式命令：
+
+```bash
+python -m pip install -e .
+warehouse-model-downstream-impact examples/downstream_impact/blueprint.json dwd_orders
+```
+
+也可通过 Python 模块入口运行同一 CLI：
+
+```bash
+python -m warehouse_demo.model_downstream_impact_cli examples/downstream_impact/blueprint.json dwd_orders --json
+```
+
+示例中的合成订单模型链路为 `ods_orders -> dwd_orders -> dws_orders -> ads_orders`。查询 `dwd_orders` 时，上游为 `ods_orders`，直接下游为 `dws_orders`，`ads_orders` 是距离为 2 的多级下游。默认输出中文清单。添加 `--json` 后，输出包含 `table`、`upstream`、`downstream` 和 `unresolved` 的 JSON 结果，依赖项带有到目标模型的距离。蓝图和更多查询示例见[模型下游影响示例](examples/downstream_impact/README.md)。
+
+指定的模型表必须存在于蓝图中。查询 `missing_model` 时，命令以退出码 `2` 结束，并向标准错误输出 `错误：模型表不存在：missing_model`。
+
+```bash
+warehouse-model-downstream-impact examples/downstream_impact/blueprint.json missing_model --json
+```
+
+运行以下冒烟命令，可验证直接和多级下游结果以及未知模型错误：
+
+```bash
+python3 scripts/smoke_warehouse_downstream_impact.py
+```
+
 ## 字段变更影响查询
 
 字段影响查询 CLI 根据输入的字段血缘图，列出字段变更会影响到的下游模型和报表。仓库根目录已有可运行的示例：
