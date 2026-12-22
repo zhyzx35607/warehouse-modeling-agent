@@ -29,11 +29,13 @@ class ChineseHelpFormatter(argparse.HelpFormatter):
         return formatted.replace("usage:", "用法：", 1)
 
 
-def _parser() -> argparse.ArgumentParser:
+def _parser(default_format: str = "json") -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="读取 JSON 模型定义，导出字段字典、字段说明或 CREATE TABLE SQL。",
+        description="读取 JSON 模型定义或模型目录，导出字段字典、字段说明或 CREATE TABLE SQL。",
         epilog=(
             "示例：warehouse-model-export model.json --format markdown --output model.md；"
+            "warehouse-model-dictionary models/ --model orders_daily --output orders_daily.md；"
+            "模型目录会按文件名顺序读取目录下一级 JSON 文件；"
             "多模型文件可使用 --model 指定模型名称；"
             "导出多模型 CSV 可使用 --all-models（与 --model 互斥）；"
             "多表蓝图可使用 --format sql --dialect sqlite 导出有序建表语句；"
@@ -48,14 +50,14 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "input",
         type=Path,
-        metavar="输入JSON",
-        help="JSON 模型文件路径；使用 - 从标准输入读取",
+        metavar="输入JSON或目录",
+        help="JSON 模型文件或模型目录；目录读取一级 *.json 文件；使用 - 从标准输入读取",
     )
     parser.add_argument(
         "--format",
         choices=("json", "markdown", "csv", "sql"),
-        default="json",
-        help="输出格式：json（字段字典，默认）、markdown（字段说明）、csv（CSV 字段字典）或 sql（建表语句）",
+        default=default_format,
+        help="输出格式：json（字段字典）、markdown（字段说明）、csv（CSV 字段字典）或 sql（建表语句）；默认 %(default)s",
     )
     parser.add_argument(
         "--model",
@@ -114,6 +116,20 @@ def _read_input(path: Path) -> str:
     return path.read_text(encoding="utf-8-sig")
 
 
+def _read_model_directory(path: Path) -> dict[str, list[Any]]:
+    model_paths = sorted(path.glob("*.json"), key=lambda candidate: candidate.name)
+    if not model_paths:
+        raise ValueError(f"模型目录“{path}”下没有一级 JSON 文件")
+
+    models = []
+    for model_path in model_paths:
+        value = json.loads(_read_input(model_path))
+        if isinstance(value, dict) and "tables" in value:
+            raise ValueError(f"模型目录中的“{model_path.name}”是蓝图文件，不是模型定义 JSON")
+        models.extend(_model_list(value))
+    return {"models": models}
+
+
 def _select_model(value: Any, requested_name: str | None) -> Any:
     models = _model_list(value)
 
@@ -151,6 +167,14 @@ def _model_list(value: Any) -> list[Any]:
     return models
 
 
+def _render_markdown_models(models: Sequence[Any]) -> str:
+    sections = [
+        render_dictionary_markdown(build_field_dictionary(model)).rstrip()
+        for model in models
+    ]
+    return "\n\n---\n\n".join(sections) + "\n"
+
+
 def _write_output(content: str, output: Path | None) -> None:
     if content and not content.endswith("\n"):
         content += "\n"
@@ -177,10 +201,10 @@ def _render_blueprint_sql(blueprint: dict[str, Any], dialect: str) -> str:
     )
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None, *, default_format: str = "json") -> int:
     """执行模型制品导出，返回适合 shell 的退出码。"""
 
-    args = _parser().parse_args(argv)
+    args = _parser(default_format).parse_args(argv)
     try:
         if args.model is not None and args.all_models:
             raise ValueError("--model 与 --all-models 不能同时使用")
@@ -190,7 +214,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             "csv": render_dictionary_csv,
             "sql": render_create_table_sql,
         }
-        input_value = json.loads(_read_input(args.input))
+        input_is_directory = args.input.is_dir()
+        input_value = (
+            _read_model_directory(args.input)
+            if input_is_directory
+            else json.loads(_read_input(args.input))
+        )
         if args.all_models and args.format != "csv":
             raise ValueError("--all-models 仅支持 --format csv 导出")
         if isinstance(input_value, dict) and "tables" in input_value:
@@ -229,6 +258,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                             file=sys.stderr,
                         )
                 content = render_dictionary_csv_models(dictionaries)
+            elif input_is_directory and args.format == "markdown" and args.model is None:
+                content = _render_markdown_models(_model_list(input_value))
             else:
                 model = _select_model(input_value, args.model)
                 dictionary = build_field_dictionary(model)
@@ -263,6 +294,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"错误：{exc}", file=sys.stderr)
         return 2
     return 0
+
+
+def dictionary_main(argv: Sequence[str] | None = None) -> int:
+    """运行默认输出 Markdown 的专用字典命令。"""
+
+    return main(argv, default_format="markdown")
 
 
 if __name__ == "__main__":
