@@ -1,0 +1,3 @@
+Processing ./wheelhouse/warehouse_modeling_agent-0.2.0-py3-none-any.whl
+Installing collected packages: warehouse-modeling-agent
+Successfully installed warehouse-modeling-agent-0.2.0
