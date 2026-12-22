@@ -1,0 +1,54 @@
+{
+  "tables": [
+    {
+      "name": "ods_orders",
+      "layer": "ODS",
+      "source": "orders",
+      "columns": [
+        {"name": "order_id", "type": "BIGINT", "nullable": false},
+        {"name": "amount", "type": "INTEGER", "nullable": true},
+        {"name": "obsolete", "type": "TEXT", "nullable": true}
+      ]
+    },
+    {
+      "name": "ods_orders_archive",
+      "layer": "ODS",
+      "source": "archived_orders",
+      "columns": [
+        {"name": "order_id", "type": "BIGINT", "nullable": false},
+        {"name": "amount", "type": "BIGINT", "nullable": false}
+      ]
+    },
+    {
+      "name": "dwd_orders",
+      "layer": "DWD",
+      "source": "ods_orders",
+      "columns": [
+        {"name": "order_id", "type": "BIGINT", "source_column": "order_id"},
+        {"name": "amount", "type": "BIGINT", "source_column": "amount"}
+      ]
+    },
+    {
+      "name": "dws_orders",
+      "layer": "DWS",
+      "source": "dwd_orders",
+      "columns": [
+        {"name": "total_amount", "type": "BIGINT", "source_column": "amount"}
+      ]
+    },
+    {
+      "name": "ads_orders",
+      "layer": "ADS",
+      "source": "dws_orders",
+      "columns": [
+        {"name": "total_amount", "type": "BIGINT", "source_column": "total_amount"}
+      ]
+    },
+    {
+      "name": "standalone_model",
+      "layer": "DIM",
+      "columns": [{"name": "id", "type": "INTEGER"}]
+    }
+  ],
+  "relationships": []
+}

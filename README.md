@@ -1,6 +1,8 @@
 # 数仓建模 Agent
 
-从源数据探查、分层建模到质量诊断的个人数仓 Agent 工作台。Live 路径保留 LangGraph、结构化 SQL 编译器、人工确认和数据库/调度适配器，并可从模型 SQL 查看输出字段的上游来源；**本地数据实验室可直接导入 CSV，实际落表、对账、比较运行并导出产物，无需模型或外部数据库。**每次成功编译还会保存模型版本快照，可比较表、字段、关系的结构变化和 SQL 文本差异，并下载 JSON 差异报告。
+从源数据探查、分层建模到质量诊断的个人数仓建模 Agent 工作台。**本地数据实验室可直接导入 CSV，实际落表、对账、比较运行并导出产物，无需模型服务或外部数据库。**Live 工作流保留 LangGraph、结构化 SQL 编译器、人工确认和数据库/调度适配器，并可从模型 SQL 查看输出字段的上游来源。
+
+每次成功编译还会保存模型版本快照，可在 Studio 比较表、字段、关系的结构变化和 SQL 文本差异，并下载 JSON 差异报告。也可不启动看板，直接用 [`warehouse-model-version-diff`](#warehouse-model-version-diff) 比较本地模型版本并估算表级下游影响；需要字段契约差异或 PostgreSQL 迁移草稿时，使用 [`warehouse-model-diff`](#warehouse-model-diff)。
 
 [![Verify](https://github.com/zhyzx35607/warehouse-modeling-agent/actions/workflows/verify.yml/badge.svg)](https://github.com/zhyzx35607/warehouse-modeling-agent/actions/workflows/verify.yml)
 
@@ -15,13 +17,15 @@
 - **Studio 字段级模型血缘**：点击字段追踪上游来源与下游影响，查看计算表达式、复制字段路径，并区分未解析来源。
 - **受约束的分层建模**：从 ODS、DIM、DWD、DWS 到 ADS 生成可审阅的模型蓝图、SQL 和字段来源，保留人工确认入口。
 - **模型字段字典 CSV**可把单个或多个模型的字段元数据交给分析和报表同事。[导出步骤](#导出模型字段字典与建表-sql)
-- **模型版本比较**：每次编译保存版本 ID、创建时间、表数和字段数，可比较表、字段、关系的新增、删除和修改，以及两个已保存版本的 SQL 文本差异。
+- **模型版本比较**：每次编译保存版本 ID、创建时间、表数和字段数，可比较表、字段、关系的新增、删除和修改，以及两个已保存版本的 SQL 文本差异；独立的 [`warehouse-model-version-diff`](#warehouse-model-version-diff) 可比较本地 JSON 并估算下游影响，`warehouse-model-diff` 可另行比较字段契约并生成迁移草稿。
 - **可复核的接口产物**：通过版本列表、版本详情和差异接口查看同一份快照，直接下载 JSON 报告供审阅或后续校验。
 - **离线可重复验证**：示例 CSV、临时 SQLite 数据目录和 HTTP 冒烟脚本均在本机运行，不要求模型服务或外部数据库。
 
 ## 快速开始
 
 本地数据实验室使用本机 SQLite 和默认配置。以下步骤会启动看板，并用两份临时 CSV 完成关联结果汇总。全新环境请先安装 Python 3.12（含 `venv`）、Node.js 22 和 npm，与 CI 使用的版本一致。项目支持 Python 3.11 及以上。请在可联网的 Linux 或 macOS 上进入仓库根目录，在 Bash 中执行以下命令。
+
+若只需比较两份本地模型 JSON，可直接使用[模型版本差异 CLI](#模型版本差异)：只需安装 Python 项目，无需 Node.js、npm 或构建看板。
 
 ### 安装并启动
 
@@ -379,28 +383,114 @@ python3 scripts/smoke_ordered_ddl_export.py
 
 ## 模型版本差异
 
-除了在 Studio 中比较已保存版本，也可以使用正式 CLI `warehouse-model-diff` 比较两份含 `tables`、`columns` 和 `relationships` 的模型定义 JSON。先在仓库根目录安装项目，再运行仓库中的示例：
+Studio 可比较已保存的模型快照；不启动看板时，也可使用两个职责不同的本地 CLI：`warehouse-model-version-diff` 比较前后模型版本、列出结构与依赖变化并估算表级下游影响；`warehouse-model-diff` 比较字段契约，并可生成 PostgreSQL 迁移草稿。两者都不连接数据库或修改模型输入。
+
+### warehouse-model-version-diff
+
+该命令比较模型结构与下游影响：
+
+该 CLI 可接收模型 JSON 文件或目录。目录只读取顶层 `*.json` 文件并合并其中的模型；每份 JSON 可包含 `tables` 数组和可选的 `relationships` 数组，也可使用 Studio 导出的 `blueprint` 包装对象，或单个含 `name` 与 `columns`/`fields` 的模型对象。示例使用两份合成版本目录，不需要先在 Studio 创建版本。
+
+首次使用时，在仓库根目录安装项目并注册命令（要求 Python 3.11 或更高版本，含 `venv`；无需 Node.js、npm、看板构建、模型服务或数据库）：
 
 ```bash
+python3 --version
+MODEL_VERSION_DIFF_DIR="$(mktemp -d "${TMPDIR:-/tmp}/warehouse-model-version-diff.XXXXXX")"
+python3 -m venv "$MODEL_VERSION_DIFF_DIR/venv"
+. "$MODEL_VERSION_DIFF_DIR/venv/bin/activate"
 python -m pip install .
-cd examples/model_field_changes
-warehouse-model-diff before.json after.json --output report.json
 ```
 
-示例输入为[变更前模型](examples/model_field_changes/before.json)和[变更后模型](examples/model_field_changes/after.json)，生成的[差异报告](examples/model_field_changes/report.json)可直接查看。安装要求 Python 3.11 或更高版本；`python -m pip install .` 从仓库根目录安装项目并注册 CLI。比较在本地完成，只写入 `report.json`，不会修改两个输入文件。
+在仓库根目录比较示例版本，默认输出中文差异清单：
 
-报告的 `summary` 汇总表、字段和关系的新增、删除、修改数量；`field_contracts` 中的 `table` 和 `field` 标明字段所属模型及字段名。新增项展示变更后定义，删除项展示变更前定义；类型修改可在 `before` 和 `after` 中对照。未发生变化的字段不会列入变更。
+```bash
+warehouse-model-version-diff \
+  examples/model_version_diff/before \
+  examples/model_version_diff/after
+```
+
+添加 `--json` 可输出机器可读报告；`--output FILE` 将当前所选格式写入文件并自动创建父目录，省略时写到标准输出：
+
+```bash
+warehouse-model-version-diff \
+  examples/model_version_diff/before \
+  examples/model_version_diff/after \
+  --json \
+  --output "$MODEL_VERSION_DIFF_DIR/model-version-diff.json"
+python -m json.tool "$MODEL_VERSION_DIFF_DIR/model-version-diff.json"
+```
+
+报告包含表、字段、依赖和关系变化，并分别列出变更前、变更后的下游模型及依赖距离。下游范围根据表级 `source` 依赖估算，不代表精确字段血缘；未解析来源也会单独提示。示例中 `ods_orders.amount` 从可空 `INTEGER` 改为非空 `BIGINT`，同时新增 `new_field`、删除 `obsolete`；`dwd_orders` 的来源从 `ods_orders` 切换到 `ods_orders_archive`。因此 `ods_orders` 在变更前的下游链为 `dwd_orders`、`dws_orders`、`ads_orders`（距离 1、2、3），变更后不再有下游；归档表在变更后的下游链则为相同三层。比较成功（即使无差异）返回 `0`；路径、JSON 或模型定义无效时返回 `2`。该命令只读输入，不执行迁移。
+
+运行 `python3 scripts/smoke_warehouse_model_version_diff.py` 可验证安装后的正式 CLI、JSON 与中文输出、前后版本的下游变化、零差异和错误输入处理。
+
+### warehouse-model-diff
+
+该命令比较字段契约，并可生成 SQL 迁移：
+
+与上面的版本比较命令不同，`warehouse-model-diff` 面向单个模型定义 JSON 的结构/字段契约差异；`--migration` 生成的 PostgreSQL SQL 草稿也只属于此命令。它不会报告版本变更前后的下游影响。输入的顶层包含 `tables` 和 `relationships`，每张表的字段放在 `columns` 中；不需要先在 Studio 创建版本。
+
+### CLI 安装与比较
+
+安装要求 Python 3.11 或更高版本（含 `venv`），无需 Node.js、npm、看板构建或 `live` 扩展依赖。首次安装需要获取构建和运行依赖；安装完成后的比较不需要模型服务或数据库连接。在仓库根目录用 Bash 执行以下命令，确保 `python3` 指向符合版本要求的解释器：
+
+```bash
+python3 --version
+MODEL_DIFF_DIR="$(mktemp -d "${TMPDIR:-/tmp}/warehouse-model-diff.XXXXXX")"
+python3 -m venv "$MODEL_DIFF_DIR/venv"
+. "$MODEL_DIFF_DIR/venv/bin/activate"
+python -m pip install .
+warehouse-model-diff \
+  examples/model_field_changes/before.json \
+  examples/model_field_changes/after.json \
+  --output "$MODEL_DIFF_DIR/model-diff.json"
+python -m json.tool "$MODEL_DIFF_DIR/model-diff.json"
+```
+
+`python -m pip install .` 会注册 CLI。以上命令始终在仓库根目录执行，将虚拟环境和生成的报告放在新的临时目录中，不修改两份输入或覆盖仓库中的[预生成差异报告](examples/model_field_changes/report.json)。后续 CLI 示例沿用该虚拟环境和 `MODEL_DIFF_DIR`。
+
+| 参数 | 含义 |
+|---|---|
+| `before`、`after` | 两个位置参数，依次为变更前的基准模型和变更后的目标模型 JSON 路径。 |
+| `--output FILE`（别名 `--out`） | 保存 UTF-8 报告，自动创建父目录；省略时将 JSON 写到标准输出。 |
+| `--migration` | 改为生成 PostgreSQL 迁移 SQL 草稿；可与 `--output` 一起使用。 |
+| `--help` | 查看命令用法与参数说明。 |
+
+示例输入为[变更前模型](examples/model_field_changes/before.json)和[变更后模型](examples/model_field_changes/after.json)。预期 `summary` 为新增 1、删除 1、修改 1，共 3 项，均为 `订单` 表内的字段变化；表和关系均无变化。`field_contracts` 中的类型会规范化为大写：
+
+| 字段 | 变更 | 变更前类型 | 变更后类型 |
+|---|---|---|---|
+| `订单.currency` | 新增 | — | `STRING` |
+| `订单.legacy_note` | 删除 | `STRING` | — |
+| `订单.amount` | 类型修改 | `DECIMAL` | `STRING` |
+
+报告顶层包含 `summary`、`tables`、`fields`、`field_contracts` 和 `relationships`。`summary` 汇总表、字段和关系的变化数量，不重复计算 `field_contracts` 中的同一变化；`field_contracts` 用 `table` 和 `field` 标明模型归属及字段名，用 `change_types` 区分类型、可空性和来源等变化。新增项的 `before` 为 `null`，删除项的 `after` 为 `null`，修改项可对照完整前后值。未变化的 `order_id` 不会列入变更。
+
+比较不会推断重命名，改名按删除旧项和新增项呈现；仅调整表或字段的数组顺序不会产生差异。新增或删除表中的字段也计入字段统计。要验证零差异，可把同一份模型同时作为前后输入：
+
+```bash
+warehouse-model-diff \
+  examples/model_field_changes/before.json \
+  examples/model_field_changes/before.json \
+  --output "$MODEL_DIFF_DIR/no-changes.json"
+python -m json.tool "$MODEL_DIFF_DIR/no-changes.json"
+```
+
+此时新增、删除、修改和总变化计数均为零，各变更列表为空。无论是否发现差异，成功比较的退出码都是 `0`；输入文件读取失败、JSON 格式无效或模型定义无效时返回 `2`。
 
 ### 从字段差异生成 SQL 迁移草稿
 
-也可以将同一组模型定义差异输出为 SQL 草稿。省略输出路径时，草稿会写到终端；新增字段会生成新增列语句，字段类型变更会生成类型调整语句，已删除字段会生成带有醒目标注的破坏性 `DROP COLUMN` 语句，需人工重点审阅：
+也可以将同一组模型定义差异输出为 PostgreSQL 方言的 SQL 草稿。当前覆盖已有表中的字段新增、删除、类型和可空性变更；表级和关系变更只给出警告，不自动生成对应迁移。新增字段会生成新增列语句，字段类型变更会生成类型调整语句，已删除字段会生成带有醒目标注的破坏性 `DROP COLUMN` 语句，需人工重点审阅。在仓库根目录执行：
 
 ```bash
-warehouse-model-diff before.json after.json --migration
-warehouse-model-diff before.json after.json --migration --output migration.sql
+warehouse-model-diff \
+  examples/model_field_changes/before.json \
+  examples/model_field_changes/after.json \
+  --migration --output "$MODEL_DIFF_DIR/migration.sql"
+cat "$MODEL_DIFF_DIR/migration.sql"
 ```
 
-`--output migration.sql` 会将草稿保存到指定文件。迁移 SQL 仅供预览和人工审阅；该 CLI 不连接数据库，也不会执行 SQL 或修改数据库。运行 `python scripts/smoke_model_migration_preview.py` 可冒烟验证迁移草稿的生成和预览行为。
+省略 `--output` 时，SQL 草稿写到标准输出；摘要、警告和破坏性操作提示写到标准错误。迁移 SQL 仅供预览和人工审阅；该 CLI 不连接数据库，也不会执行 SQL 或修改数据库。运行 `python scripts/smoke_model_migration_preview.py` 可冒烟验证迁移草稿的生成和预览行为。
 
 窄终端示例使用两份真实模型定义，包含新增、删除和类型变更各一个长中文字段。下面的命令在仓库根目录运行；在 80 列终端中，正式 CLI 会完整显示字段名、变更类别和前后类型：
 
@@ -451,6 +541,8 @@ python3 -m pip download --only-binary=:all: --no-deps --dest "$wheelhouse" 'setu
 WAREHOUSE_BUILD_WHEELHOUSE="$wheelhouse" python3 scripts/smoke_model_field_changes.py
 ```
 
+### Studio 中比较已保存版本
+
 建模工作台（`/studio`，导航名称为“建模工作台”）会在每次成功编译后保存模型版本。可按以下步骤创建两版并比较：
 
 1. 打开 `http://127.0.0.1:8000/studio`，导入或探查数据，检查蓝图；在“编辑蓝图 JSON”中调整表、字段或字段类型。
@@ -465,7 +557,7 @@ WAREHOUSE_BUILD_WHEELHOUSE="$wheelhouse" python3 scripts/smoke_model_field_chang
 
 在“模型版本差异”面板选择“变更前版本”和“变更后版本”，点击“比较模型版本”后，可按字段差异类型筛选新增、删除、类型、可空性和来源变化。类型比较字段类型，可空性比较 `nullable`，来源比较字段声明的来源表、来源列或来源表达式；新增和删除项则显示对应版本中的字段定义。
 
-可下载 Markdown 或 CSV 差异报告留存或继续处理。报告会标明比较的版本，并包含模型名、字段名、差异类别及变更前后的字段契约值；Markdown 便于阅读审阅，CSV 将差异整理为表格行，便于排序和筛选。运行 `python scripts/smoke_model_schema_diff.py` 可通过临时模型版本验证 Studio 比较界面、字段筛选和 CSV 导出内容。
+点击“下载字段契约 Markdown”或“下载字段契约 CSV”可留存或继续处理报告。下载包含本次比较的全部字段契约差异，不受页面当前筛选条件影响。报告会标明比较的版本，并包含模型名、字段名、差异类别及变更前后的字段契约值；Markdown 便于阅读审阅，CSV 将差异整理为表格行，便于排序和筛选。运行 `python scripts/smoke_model_schema_diff.py` 可通过临时模型版本验证 Studio 比较界面、字段筛选和 CSV 导出内容。
 
 例如，比较 `dwd_orders` 的两个版本时，若 `total_amount` 从不可空改为可空且来源表达式由 `SUM(amount)` 改为 `SUM(net_amount)`，可分别筛选“可空性变化”和“来源变化”查看对应前后值；新版本增加的 `discount_code` 与删除的 `legacy_total` 可用新增、删除筛选查看。
 
@@ -532,8 +624,8 @@ python scripts/smoke_model_version_compare.py --screenshots-dir "${TMPDIR:-/tmp}
 
 - `GET /api/demo/v2/model-versions` 获取版本列表。响应的 `versions` 数组包含 `id`、`created_at`、`table_count` 和 `field_count`。
 - `GET /api/demo/v2/model-versions/<id>` 获取单个版本详情。响应包含 `version` 和完整的 `blueprint`。
-- `POST /api/demo/v2/model-diff` 比较两个版本，请求体使用 `{"left_id":"版本一","right_id":"版本二"}`。响应包含 `left`、`right` 以及按 `summary`、`tables`、`fields` 和 `relationships` 组织的 `diff`。
-- `GET /api/demo/v2/model-diff/<left_id>/<right_id>.json` 下载同一份差异报告 JSON，适合保存、审阅或接入其他校验流程。
+- `POST /api/demo/v2/model-diff` 比较两个版本，请求体使用 `{"left_id":"版本一","right_id":"版本二"}`。响应包含左右版本元数据 `left`、`right`，以及按 `summary`、`tables`、`fields`、`field_contracts` 和 `relationships` 组织的 `diff`；CLI 输出则直接是这份 `diff`，没有版本元数据包装。
+- `GET /api/demo/v2/model-diff/<left_id>/<right_id>.json` 下载与 POST 响应内容相同的差异报告 JSON，适合保存、审阅或接入其他校验流程。
 
 例如，可在看板运行时使用以下命令列出版本、查看详情、比较并下载报告：
 
