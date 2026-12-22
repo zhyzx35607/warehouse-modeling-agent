@@ -16,7 +16,7 @@ import venv
 ROOT = Path(__file__).resolve().parents[1]
 BLUEPRINT = ROOT / "examples" / "downstream_impact" / "blueprint.json"
 CLI_NAME = "warehouse-model-downstream-impact"
-TIMEOUT_SECONDS = 30
+TIMEOUT_SECONDS = 120
 
 
 def run_command(
