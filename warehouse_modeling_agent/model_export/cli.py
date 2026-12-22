@@ -57,13 +57,12 @@ def _parser() -> argparse.ArgumentParser:
         default="json",
         help="输出格式：json（字段字典，默认）、markdown（字段说明）、csv（CSV 字段字典）或 sql（建表语句）",
     )
-    model_selection = parser.add_mutually_exclusive_group()
-    model_selection.add_argument(
+    parser.add_argument(
         "--model",
         metavar="模型名",
         help="从含多个模型的 JSON 中按名称选择模型；单模型输入可省略",
     )
-    model_selection.add_argument(
+    parser.add_argument(
         "--all-models",
         action="store_true",
         help="将 JSON 中的全部模型合并导出为 CSV；与 --model 互斥",
@@ -183,6 +182,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     args = _parser().parse_args(argv)
     try:
+        if args.model is not None and args.all_models:
+            raise ValueError("--model 与 --all-models 不能同时使用")
         renderers = {
             "json": render_dictionary_json,
             "markdown": render_dictionary_markdown,

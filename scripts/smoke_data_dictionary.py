@@ -24,7 +24,7 @@ EXPECTED_ROWS = [
         "DECIMAL(12, 2)",
         "是",
         "0.00",
-        MISSING_DESCRIPTION,
+        "",
         "COALESCE(SUM(discount), 0)",
     ],
 ]
@@ -150,7 +150,8 @@ def main() -> int:
         assert len(markdown_rows) == len(EXPECTED_ROWS)
         for line, row in zip(markdown_rows, EXPECTED_ROWS, strict=True):
             markdown_cells = [cell.strip() for cell in line.strip("|").split("|")]
-            assert markdown_cells == row[1:], (row[1], markdown_cells)
+            expected_cells = row[1:5] + [row[5] or MISSING_DESCRIPTION, row[6]]
+            assert markdown_cells == expected_cells, (row[1], markdown_cells)
 
     print(
         "通过：真实 CLI 筛选 orders_daily；核对终端 CSV、Markdown 和 CSV 文件，"
