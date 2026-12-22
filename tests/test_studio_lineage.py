@@ -102,6 +102,48 @@ def test_blueprint_lineage_tracks_direct_and_aggregate_source_fields():
     ]
 
 
+def test_blueprint_lineage_accepts_fields_alias_for_columns():
+    blueprint = {
+        "tables": [
+            {
+                "name": "ods_orders",
+                "layer": "ODS",
+                "source": "orders",
+                "fields": [{"name": "amount"}],
+            },
+            {
+                "name": "dws_orders",
+                "layer": "DWS",
+                "source": "ods_orders",
+                "fields": [
+                    {
+                        "name": "total_amount",
+                        "source_column": "amount",
+                        "expression": "sum",
+                    }
+                ],
+                "group_by": [],
+            },
+        ]
+    }
+
+    lineage, unresolved = blueprint_lineage_details(blueprint)
+
+    assert unresolved == []
+    assert lineage == [
+        {
+            "source": "orders.amount",
+            "target": "ods_orders.amount",
+            "formula": None,
+        },
+        {
+            "source": "ods_orders.amount",
+            "target": "dws_orders.total_amount",
+            "formula": "SUM(amount)",
+        },
+    ]
+
+
 def test_blueprint_lineage_follows_multi_table_chains_without_relationship_edges():
     blueprint = {
         "tables": [

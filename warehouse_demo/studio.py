@@ -79,9 +79,15 @@ def _blueprint_counts(blueprint):
     tables = blueprint.get('tables', []) if isinstance(blueprint, dict) else []
     table_count = len(tables) if isinstance(tables, list) else 0
     field_count = sum(
-        len(table.get('columns', []))
+        len(table.get('columns') if 'columns' in table else table.get('fields', []))
         for table in tables
-        if isinstance(table, dict) and isinstance(table.get('columns', []), list)
+        if (
+            isinstance(table, dict)
+            and isinstance(
+                table.get('columns') if 'columns' in table else table.get('fields', []),
+                list,
+            )
+        )
     )
     return table_count, field_count
 
@@ -740,6 +746,13 @@ def _expression_references(expression):
     return references
 
 
+def _lineage_table_fields(table):
+    """Return a table's declared fields using either supported input name."""
+    if 'columns' in table:
+        return table.get('columns')
+    return table.get('fields', [])
+
+
 def blueprint_lineage_details(blueprint):
     """Return confirmed field edges and dependencies that cannot be resolved."""
     tables = blueprint.get('tables', []) if isinstance(blueprint, dict) else []
@@ -764,7 +777,7 @@ def blueprint_lineage_details(blueprint):
         if not isinstance(table, dict):
             continue
         source = table.get('source')
-        columns = table.get('columns', [])
+        columns = _lineage_table_fields(table)
         if not isinstance(columns, list):
             continue
         for column in columns:
@@ -829,7 +842,7 @@ def blueprint_lineage_details(blueprint):
                             'reference': reference,
                         })
                         continue
-                    reference_columns = reference_source.get('columns', [])
+                    reference_columns = _lineage_table_fields(reference_source)
                     matching_columns = [
                         candidate.get('name')
                         for candidate in reference_columns
@@ -872,12 +885,12 @@ def blueprint_lineage_details(blueprint):
                 unresolved.append(item | {'reason': 'missing_source_column'})
                 continue
 
-            if source in duplicate_table_names:
+            if isinstance(source, str) and source in duplicate_table_names:
                 unresolved.append(item | {'reason': 'ambiguous_source_table'})
                 continue
             source_table = table_by_name.get(source)
             if source_table is not None:
-                source_table_columns = source_table.get('columns', [])
+                source_table_columns = _lineage_table_fields(source_table)
                 source_columns = set()
                 if isinstance(source_table_columns, list):
                     source_columns = {

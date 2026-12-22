@@ -14,6 +14,7 @@ warehouse-join-metric-impact = "warehouse_modeling_agent.join_metric_impact.cli:
 warehouse-model-downstream-impact = "warehouse_demo.model_downstream_impact_cli:main"
 warehouse-model-version-diff = "warehouse_demo.model_version_diff_cli:main"
 warehouse-model-dictionary = "warehouse_modeling_agent.model_export.cli:dictionary_main"
+warehouse-column-lineage = "warehouse_demo.column_lineage_cli:main"
 
 [project.optional-dependencies]
 live = [
