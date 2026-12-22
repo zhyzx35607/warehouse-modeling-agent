@@ -1,0 +1,9 @@
+{
+  "tables": [
+    {
+      "name": "cycle_alpha",
+      "layer": "DWS",
+      "source": "cycle_beta"
+    }
+  ]
+}

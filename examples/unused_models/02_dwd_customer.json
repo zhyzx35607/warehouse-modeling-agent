@@ -1,0 +1,9 @@
+{
+  "tables": [
+    {
+      "name": "dwd_customer",
+      "layer": "DWD",
+      "source": "ods_customer"
+    }
+  ]
+}
