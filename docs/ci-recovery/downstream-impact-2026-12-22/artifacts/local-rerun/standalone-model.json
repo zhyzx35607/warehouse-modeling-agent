@@ -1,0 +1,10 @@
+{
+  "table": {
+    "name": "standalone_model",
+    "layer": "DIM",
+    "source": null
+  },
+  "upstream": [],
+  "downstream": [],
+  "unresolved": []
+}

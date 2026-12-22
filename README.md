@@ -973,6 +973,8 @@ python -S scripts/run_demo.py --orders 20
 
 该命令读取模型蓝图中的 `tables` 和 `source` 依赖，查询指定模型表的上游、直接下游和多级下游。仓库根目录安装项目后即可使用正式命令：
 
+需要 Python 3.11 及以上版本和 pip。除特别标注的替代用法外，以下命令均从仓库根目录执行；查询只读取 JSON 蓝图，不需要启动看板或数据库。
+
 ```bash
 python -m pip install -e .
 warehouse-model-downstream-impact examples/downstream_impact/blueprint.json dwd_orders
@@ -992,7 +994,7 @@ python -m warehouse_demo.model_downstream_impact_cli examples/downstream_impact/
 warehouse-model-downstream-impact examples/downstream_impact/blueprint.json missing_model --json
 ```
 
-运行以下冒烟命令，可验证直接和多级下游结果以及未知模型错误：
+运行以下冒烟命令，可验证直接和多级下游、ODS 节点的三级下游、独立模型空结果，以及未知模型错误。脚本会先构建项目 wheel，再在临时虚拟环境安装 wheel 并调用正式命令入口，避免把源码构建后端问题误判为查询逻辑失败：
 
 ```bash
 python3 scripts/smoke_warehouse_downstream_impact.py

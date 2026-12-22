@@ -156,6 +156,31 @@ def main() -> int:
         assert leaf.returncode == 0, (leaf.stdout, leaf.stderr)
         assert json.loads(leaf.stdout)["downstream"] == [], leaf.stdout
 
+        ods = run_command(
+            [str(cli), str(blueprint), "ods_orders", "--json"], environment, temporary_path
+        )
+        assert ods.returncode == 0, (ods.stdout, ods.stderr)
+        ods_report = json.loads(ods.stdout)
+        assert ods_report["table"]["name"] == "ods_orders", ods_report
+        assert [item["name"] for item in ods_report["downstream"]] == [
+            "dwd_orders",
+            "dws_orders",
+            "ads_orders",
+        ], ods_report
+        assert [item["distance"] for item in ods_report["downstream"]] == [1, 2, 3], ods_report
+        assert ods.stderr == "", ods.stderr
+
+        standalone = run_command(
+            [str(cli), str(blueprint), "standalone_model", "--json"],
+            environment,
+            temporary_path,
+        )
+        assert standalone.returncode == 0, (standalone.stdout, standalone.stderr)
+        standalone_report = json.loads(standalone.stdout)
+        assert standalone_report["table"]["name"] == "standalone_model", standalone_report
+        assert standalone_report["downstream"] == [], standalone_report
+        assert standalone.stderr == "", standalone.stderr
+
         unknown = run_command(
             [str(cli), str(blueprint), "missing_model", "--json"],
             environment,
@@ -173,8 +198,8 @@ def main() -> int:
         assert unknown.stderr == "错误：模型表不存在：missing_model\n", unknown.stderr
         print(unknown.stderr, end="", file=sys.stderr)
 
-    print("通过：正式下游影响 CLI 已核对 dwd_orders 的直接下游 dws_orders、")
-    print("多层下游 ads_orders，以及未知模型的可读错误提示。")
+    print("通过：正式下游影响 CLI 已核对 dwd_orders 的直接及多层下游、")
+    print("ods_orders 的三级下游、独立模型空结果，以及未知模型错误提示。")
     return 0
 
 

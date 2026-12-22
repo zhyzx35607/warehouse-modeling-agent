@@ -1,0 +1,11 @@
+模型下游影响分析
+选中模型：dwd_orders
+层级：DWD
+来源：ods_orders
+上游模型（1 项）：
+  - ods_orders（层级：ODS，来源：orders，距离：1）
+下游模型（2 项）：
+  - dws_orders（层级：DWS，来源：dwd_orders，距离：1）
+  - ads_orders（层级：ADS，来源：dws_orders，距离：2）
+未解析来源（0 项）：
+  - 无
