@@ -1,0 +1,19 @@
+Verify run: 50974962059
+Failed head SHA: 2ba447f4304a8ce236ee08c91034a69edbd53554
+Failed job: 157369132642 (python)
+Failed step: 验证模型下游影响查询
+
+Command at failure:
+python3 scripts/smoke_warehouse_downstream_impact.py
+
+The smoke attempted to install the source tree into a fresh virtual environment:
+pip install --no-deps --no-build-isolation --no-index <temporary-source-directory>
+
+Observed error:
+RuntimeError: 正式命令安装失败，退出码 2
+pip._vendor.pyproject_hooks._impl.BackendUnavailable: Cannot import 'setuptools.build_meta'
+Process completed with exit code 1.
+
+The command failed while pip prepared package metadata. The official downstream
+CLI was not invoked, so this was a smoke-test packaging/setup failure rather than
+a model dependency-query failure.

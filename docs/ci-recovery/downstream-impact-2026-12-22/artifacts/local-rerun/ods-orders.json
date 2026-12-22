@@ -1,0 +1,29 @@
+{
+  "table": {
+    "name": "ods_orders",
+    "layer": "ODS",
+    "source": "orders"
+  },
+  "upstream": [],
+  "downstream": [
+    {
+      "name": "dwd_orders",
+      "layer": "DWD",
+      "source": "ods_orders",
+      "distance": 1
+    },
+    {
+      "name": "dws_orders",
+      "layer": "DWS",
+      "source": "dwd_orders",
+      "distance": 2
+    },
+    {
+      "name": "ads_orders",
+      "layer": "ADS",
+      "source": "dws_orders",
+      "distance": 3
+    }
+  ],
+  "unresolved": []
+}

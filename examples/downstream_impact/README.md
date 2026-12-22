@@ -64,13 +64,15 @@ warehouse-model-downstream-impact blueprint.json dwd_orders --json
 查询 ODS 节点可以查看完整的三级下游链路：
 
 ```bash
-warehouse-model-downstream-impact blueprint.json ods_orders --json
+warehouse-model-downstream-impact \
+  examples/downstream_impact/blueprint.json ods_orders --json
 ```
 
 此时 `downstream` 依次包含 `dwd_orders`、`dws_orders` 和 `ads_orders`，距离分别为 1、2、3。查询独立模型则不会发现任何依赖：
 
 ```bash
-warehouse-model-downstream-impact blueprint.json standalone_model --json
+warehouse-model-downstream-impact \
+  examples/downstream_impact/blueprint.json standalone_model --json
 ```
 
 ## 查询未知模型
@@ -78,7 +80,8 @@ warehouse-model-downstream-impact blueprint.json standalone_model --json
 目标表必须存在于 `tables`。例如查询 `missing_model` 会以退出码 2 失败，并在标准错误输出：
 
 ```bash
-warehouse-model-downstream-impact blueprint.json missing_model --json
+warehouse-model-downstream-impact \
+  examples/downstream_impact/blueprint.json missing_model --json
 # 错误：模型表不存在：missing_model
 ```
 
