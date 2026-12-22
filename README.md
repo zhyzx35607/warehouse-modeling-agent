@@ -19,6 +19,7 @@
 - **模型字段字典 CSV**可把单个或多个模型的字段元数据交给分析和报表同事。[导出步骤](#导出模型字段字典与建表-sql)
 - **模型目录 Markdown 字典**：通过 `warehouse-model-dictionary` 按文件名顺序读取目录中的 JSON 模型定义，一次生成一个或多个模型的字段说明。[目录用法](#按目录导出模型-markdown-字典)
 - **独立字段级血缘 CLI**：读取本地模型蓝图，追踪指定字段的上游来源或下游影响，不必启动 Studio。[使用指南](#终端字段级模型血缘)
+- **无下游模型候选扫描 CLI**：读取蓝图目录或单文件，找出没有下游模型消费的候选并导出中文清理清单；只报告候选，不删除或修改模型。[使用说明](#终端扫描无下游模型候选)
 - **模型版本比较**：每次编译保存版本 ID、创建时间、表数和字段数，可比较表、字段、关系的新增、删除和修改，以及两个已保存版本的 SQL 文本差异；独立的 [`warehouse-model-version-diff`](#warehouse-model-version-diff) 可比较本地 JSON 并估算下游影响，`warehouse-model-diff` 可另行比较字段契约并生成迁移草稿。
 - **可复核的接口产物**：通过版本列表、版本详情和差异接口查看同一份快照，直接下载 JSON 报告供审阅或后续校验。
 - **离线可重复验证**：示例 CSV、临时 SQLite 数据目录和 HTTP 冒烟脚本均在本机运行，不要求模型服务或外部数据库。
@@ -1106,6 +1107,23 @@ warehouse-model-downstream-impact examples/downstream_impact/blueprint.json miss
 ```bash
 python3 scripts/smoke_warehouse_downstream_impact.py
 ```
+
+## 终端扫描无下游模型候选
+
+`warehouse-model-unused-models` 接收包含 `tables` 的蓝图 JSON 文件或目录，按当前蓝图 `tables[].source` 中的模型依赖查找零下游模型。该扫描不把外部 ODS 源或 `relationships` 作为模型依赖判据；输出只是待人工复核的清理候选，命令仅读取输入，不会删除或修改模型。
+
+在仓库根目录安装项目后，可传入目录或单个 JSON 文件。默认在终端打印中文清理清单；`--output PATH` 将清单写入指定文件，`--json` 改为 JSON 格式：
+
+```bash
+python -m pip install -e .
+UNUSED_MODELS_DIR="$(mktemp -d "${TMPDIR:-/tmp}/warehouse-model-unused-models.XXXXXX")"
+warehouse-model-unused-models examples/unused_models
+warehouse-model-unused-models examples/unused_models/04_ads_customer_monthly.json \
+  --output "$UNUSED_MODELS_DIR/unused-models.txt"
+warehouse-model-unused-models examples/unused_models --json
+```
+
+示例目录中的 `04_ads_customer_monthly` 和 `05_ads_customer_retention` 是候选模型；目录扫描只读取顶层 JSON 并按文件名排序合并。清单中的路径优先取表对象的 `path` 字段；若示例没有提供该字段，则使用包含模型定义的蓝图 JSON 文件路径。上游依赖会列出模型名称和距离，未解析的来源会单独列出，便于人工核对。
 
 ## 终端字段级模型血缘
 

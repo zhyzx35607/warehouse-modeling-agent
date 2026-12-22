@@ -1,0 +1,9 @@
+{
+  "tables": [
+    {
+      "name": "dws_customer_monthly",
+      "layer": "DWS",
+      "source": "dwd_customer"
+    }
+  ]
+}

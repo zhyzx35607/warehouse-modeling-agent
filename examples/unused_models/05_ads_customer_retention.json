@@ -1,0 +1,9 @@
+{
+  "tables": [
+    {
+      "name": "ads_customer_retention",
+      "layer": "ADS",
+      "source": "dws_customer_monthly"
+    }
+  ]
+}

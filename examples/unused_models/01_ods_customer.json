@@ -1,0 +1,8 @@
+{
+  "tables": [
+    {
+      "name": "ods_customer",
+      "layer": "ODS"
+    }
+  ]
+}
