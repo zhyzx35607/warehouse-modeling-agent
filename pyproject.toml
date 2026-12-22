@@ -11,6 +11,7 @@ warehouse-join-preview = "warehouse_modeling_agent.join_preview.cli:main"
 warehouse-model-export = "warehouse_modeling_agent.model_export.cli:main"
 warehouse-model-diff = "warehouse_demo.model_diff_cli:main"
 warehouse-join-metric-impact = "warehouse_modeling_agent.join_metric_impact.cli:main"
+warehouse-model-downstream-impact = "warehouse_demo.model_downstream_impact_cli:main"
 
 [project.optional-dependencies]
 live = [
@@ -48,6 +49,7 @@ dev = [
     "pytest-asyncio>=0.24.0",
     "pillow>=10.0",
     "pydantic-settings>=2.0",
+    "setuptools>=75.0",
 ]
 
 [build-system]

@@ -44,6 +44,10 @@ jobs:
       - run: python3 scripts/smoke_warehouse_join_impact.py --artifacts-dir "${TMPDIR}/warehouse-join-impact-artifacts"
         env:
           TMPDIR: ${{ runner.temp }}
+      - name: 验证模型下游影响查询
+        run: python3 scripts/smoke_warehouse_downstream_impact.py
+        env:
+          TMPDIR: ${{ runner.temp }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
