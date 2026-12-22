@@ -329,7 +329,9 @@ def _markdown_cell(value: Any) -> str:
     )
 
 
-def _field_source(field: Mapping[str, Any]) -> str:
+def _field_source(
+    field: Mapping[str, Any], *, missing_display: str = "（未提供）"
+) -> str:
     source_parts = []
     if field["source_table"]:
         source_parts.append(field["source_table"])
@@ -342,12 +344,14 @@ def _field_source(field: Mapping[str, Any]) -> str:
             if source
             else field["source_expr"]
         )
-    return source or "（未提供）"
+    return source or missing_display
 
 
-def _field_default_display(field: Mapping[str, Any]) -> str:
+def _field_default_display(
+    field: Mapping[str, Any], *, missing_display: str = "（无默认值）"
+) -> str:
     if not field.get("default_value_present", False):
-        return "（无默认值）"
+        return missing_display
     value = field.get("default_value")
     if value is None:
         return "null"
@@ -403,23 +407,39 @@ def render_dictionary_markdown(dictionary: Mapping[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def render_dictionary_csv(dictionary: Mapping[str, Any]) -> str:
-    """Render a canonical model or field dictionary as UTF-8 CSV text."""
-    normalized = build_field_dictionary(dictionary)
+def render_dictionary_csv_models(models: Sequence[Mapping[str, Any]]) -> str:
+    """Render multiple canonical model dictionaries as one UTF-8 CSV table.
+
+    Each model contributes one row per field. Model and field order are kept
+    exactly as supplied. Inputs may be raw model objects or dictionaries that
+    have already been normalized with :func:`build_field_dictionary`.
+    """
+    if not isinstance(models, Sequence) or isinstance(models, (str, bytes)):
+        raise ValueError("模型列表必须是对象列表")
+    if not models:
+        raise ValueError("至少需要一个模型")
+
+    normalized_models = [build_field_dictionary(model) for model in models]
     output = StringIO(newline="")
     writer = csv.writer(output, lineterminator="\n")
     writer.writerow(("模型名", "字段名", "类型", "可空", "默认值", "描述", "来源位置"))
-    for field in normalized["fields"]:
-        writer.writerow((
-            normalized["name"],
-            field["name"],
-            field["type"],
-            "是" if field["nullable"] else "否",
-            _field_default_display(field),
-            field["comment"] or "（未提供）",
-            _field_source(field),
-        ))
+    for normalized in normalized_models:
+        for field in normalized["fields"]:
+            writer.writerow((
+                normalized["name"],
+                field["name"],
+                field["type"],
+                "是" if field["nullable"] else "否",
+                _field_default_display(field, missing_display=""),
+                field["comment"],
+                _field_source(field, missing_display=""),
+            ))
     return output.getvalue()
+
+
+def render_dictionary_csv(dictionary: Mapping[str, Any]) -> str:
+    """Render a canonical model or field dictionary as UTF-8 CSV text."""
+    return render_dictionary_csv_models([dictionary])
 
 
 def _quote_sql_identifier(value: str) -> str:
