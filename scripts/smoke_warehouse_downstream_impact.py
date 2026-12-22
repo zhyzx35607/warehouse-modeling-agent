@@ -65,6 +65,32 @@ def main() -> int:
                 source / package,
                 ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
             )
+        wheelhouse = temporary_path / "wheelhouse"
+        wheelhouse.mkdir()
+        build = run_command(
+            [
+                sys.executable,
+                "-m",
+                "pip",
+                "wheel",
+                "--no-deps",
+                "--no-build-isolation",
+                "--no-index",
+                "--wheel-dir",
+                str(wheelhouse),
+                str(source),
+            ],
+            clean_environment(temporary_path / "build-pip-cache"),
+            temporary_path,
+        )
+        if build.returncode:
+            raise RuntimeError(
+                f"项目 wheel 构建失败，退出码 {build.returncode}\n"
+                f"stdout:\n{build.stdout}\nstderr:\n{build.stderr}"
+            )
+        wheels = list(wheelhouse.glob("*.whl"))
+        assert len(wheels) == 1, f"预期构建一个项目 wheel，实际为：{wheels}"
+
         blueprint = temporary_path / "blueprint.json"
         shutil.copy2(BLUEPRINT, blueprint)
         virtual_environment = temporary_path / "venv"
@@ -81,9 +107,8 @@ def main() -> int:
                 "pip",
                 "install",
                 "--no-deps",
-                "--no-build-isolation",
                 "--no-index",
-                str(source),
+                str(wheels[0]),
             ],
             environment,
             temporary_path,
