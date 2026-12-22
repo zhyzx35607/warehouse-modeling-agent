@@ -6,6 +6,8 @@
 ods_orders -> dwd_orders -> dws_orders -> ads_orders
 ```
 
+首次使用前，请先在仓库根目录执行 `python -m pip install -e .` 安装命令入口；下列示例命令均从仓库根目录运行。
+
 `source` 表示模型读取的来源。`orders` 是 ODS 的外部源表，不属于蓝图中的模型节点。`standalone_model` 没有来源，也没有上游或下游依赖，用来展示独立模型。
 
 ## 查询 `dwd_orders`
