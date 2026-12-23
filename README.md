@@ -444,6 +444,8 @@ python -m json.tool "$MODEL_VERSION_DIFF_DIR/model-version-diff.json"
 
 `warehouse-model-schema-diff` 用于比较两份数仓 schema 快照中的模型字段。它读取本地 JSON 文件或目录，不连接数据库，不执行迁移，也不修改输入文件。命令别名 `warehouse-schema-diff` 提供相同功能。
 
+正式命令由 `pyproject.toml` 的 `project.scripts` 注册到 `warehouse_demo.schema_diff_cli:main`，以仓库中的源代码为准；`build/` 和 `dist/` 中的打包副本不是 CLI 的维护入口。
+
 首次使用时，在仓库根目录安装项目。Python 3.11 或更高版本需要包含 `venv`：
 
 ```bash
