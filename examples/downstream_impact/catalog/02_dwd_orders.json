@@ -1,0 +1,12 @@
+{
+  "name": "dwd_orders",
+  "path": "models/dwd_orders.sql",
+  "layer": "DWD",
+  "source": "ods_orders",
+  "columns": [
+    {
+      "name": "order_id",
+      "type": "BIGINT"
+    }
+  ]
+}

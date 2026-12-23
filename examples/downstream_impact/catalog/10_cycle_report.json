@@ -1,0 +1,12 @@
+{
+  "name": "cycle_report",
+  "path": "models/cycle_report.sql",
+  "layer": "ADS",
+  "source": "cycle_b",
+  "columns": [
+    {
+      "name": "order_id",
+      "type": "BIGINT"
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "name": "dws_daily",
+  "path": "models/dws_daily.sql",
+  "layer": "DWS",
+  "source": "dwd_orders",
+  "columns": [
+    {
+      "name": "order_id",
+      "type": "BIGINT"
+    }
+  ]
+}

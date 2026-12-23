@@ -1,0 +1,15 @@
+{
+  "name": "ads_report",
+  "path": "models/ads_report.sql",
+  "layer": "ADS",
+  "source": "ads_summary",
+  "depends_on": [
+    "dws_region"
+  ],
+  "columns": [
+    {
+      "name": "order_id",
+      "type": "BIGINT"
+    }
+  ]
+}

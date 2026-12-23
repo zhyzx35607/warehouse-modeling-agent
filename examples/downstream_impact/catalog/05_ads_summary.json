@@ -1,0 +1,17 @@
+{
+  "name": "ads_summary",
+  "path": "models/ads_summary.sql",
+  "layer": "ADS",
+  "source": "dwd_orders",
+  "depends_on": [
+    "dws_daily",
+    "dws_region",
+    "missing_calendar"
+  ],
+  "columns": [
+    {
+      "name": "order_id",
+      "type": "BIGINT"
+    }
+  ]
+}

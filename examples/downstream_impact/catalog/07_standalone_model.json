@@ -1,0 +1,11 @@
+{
+  "name": "standalone_model",
+  "path": "models/standalone_model.sql",
+  "layer": "DWD",
+  "columns": [
+    {
+      "name": "order_id",
+      "type": "BIGINT"
+    }
+  ]
+}
