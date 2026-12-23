@@ -2,7 +2,7 @@
 
 从源数据探查、分层建模到质量诊断的个人数仓建模 Agent 工作台。**本地数据实验室可直接导入 CSV，实际落表、对账、比较运行并导出产物，无需模型服务或外部数据库。**Live 工作流保留 LangGraph、结构化 SQL 编译器、人工确认和数据库/调度适配器，并可从模型 SQL 查看输出字段的上游来源。
 
-每次成功编译还会保存模型版本快照，可在 Studio 比较表、字段、关系的结构变化和 SQL 文本差异，并下载 JSON 差异报告。也可不启动看板，直接用 [`warehouse-model-version-diff`](#warehouse-model-version-diff) 比较本地模型版本并估算表级下游影响；需要字段契约差异或 PostgreSQL 迁移草稿时，使用 [`warehouse-model-diff`](#warehouse-model-diff)。
+每次成功编译还会保存模型版本快照，可在 Studio 比较表、字段、关系的结构变化和 SQL 文本差异，并下载 JSON 差异报告。也可不启动看板，直接用 [`warehouse-model-version-diff`](#warehouse-model-version-diff) 比较本地模型版本并估算表级下游影响；需要字段契约差异或 PostgreSQL 迁移草稿时，使用 [`warehouse-model-diff`](#warehouse-model-diff)；只比较 `models`/`fields` schema 快照时，使用 [`warehouse-model-schema-diff`](#warehouse-model-schema-diff)。
 
 [![Verify](https://github.com/zhyzx35607/warehouse-modeling-agent/actions/workflows/verify.yml/badge.svg)](https://github.com/zhyzx35607/warehouse-modeling-agent/actions/workflows/verify.yml)
 
@@ -20,7 +20,7 @@
 - **模型目录 Markdown 字典**：通过 `warehouse-model-dictionary` 按文件名顺序读取目录中的 JSON 模型定义，一次生成一个或多个模型的字段说明。[目录用法](#按目录导出模型-markdown-字典)
 - **独立字段级血缘 CLI**：读取本地模型蓝图，追踪指定字段的上游来源或下游影响，不必启动 Studio。[使用指南](#终端字段级模型血缘)
 - **无下游模型候选扫描 CLI**：读取蓝图目录或单文件，找出没有下游模型消费的候选并导出中文清理清单；只报告候选，不删除或修改模型。[使用说明](#终端扫描无下游模型候选)
-- **模型版本比较**：每次编译保存版本 ID、创建时间、表数和字段数，可比较表、字段、关系的新增、删除和修改，以及两个已保存版本的 SQL 文本差异；独立的 [`warehouse-model-version-diff`](#warehouse-model-version-diff) 可比较本地 JSON 并估算下游影响，`warehouse-model-diff` 可另行比较字段契约并生成迁移草稿。
+- **模型版本比较**：每次编译保存版本 ID、创建时间、表数和字段数，可比较表、字段、关系的新增、删除和修改，以及两个已保存版本的 SQL 文本差异；独立的 [`warehouse-model-version-diff`](#warehouse-model-version-diff) 可比较本地 JSON 并估算下游影响，`warehouse-model-diff` 可另行比较字段契约并生成迁移草稿，`warehouse-model-schema-diff` 可比较 `models`/`fields` schema 快照。
 - **可复核的接口产物**：通过版本列表、版本详情和差异接口查看同一份快照，直接下载 JSON 报告供审阅或后续校验。
 - **离线可重复验证**：示例 CSV、临时 SQLite 数据目录和 HTTP 冒烟脚本均在本机运行，不要求模型服务或外部数据库。
 
@@ -439,6 +439,116 @@ python -m json.tool "$MODEL_VERSION_DIFF_DIR/model-version-diff.json"
 报告包含表、字段、依赖和关系变化，并分别列出变更前、变更后的下游模型及依赖距离。下游范围根据表级 `source` 依赖估算，不代表精确字段血缘；未解析来源也会单独提示。示例中 `ods_orders.amount` 从可空 `INTEGER` 改为非空 `BIGINT`，同时新增 `new_field`、删除 `obsolete`；`dwd_orders` 的来源从 `ods_orders` 切换到 `ods_orders_archive`。因此 `ods_orders` 在变更前的下游链为 `dwd_orders`、`dws_orders`、`ads_orders`（距离 1、2、3），变更后不再有下游；归档表在变更后的下游链则为相同三层。比较成功（即使无差异）返回 `0`；路径、JSON 或模型定义无效时返回 `2`。该命令只读输入，不执行迁移。
 
 运行 `python3 scripts/smoke_warehouse_model_version_diff.py` 可验证安装后的正式 CLI、JSON 与中文输出、前后版本的下游变化、零差异和错误输入处理。
+
+### warehouse-model-schema-diff
+
+`warehouse-model-schema-diff` 用于比较两份数仓 schema 快照中的模型字段。它读取本地 JSON 文件或目录，不连接数据库，不执行迁移，也不修改输入文件。命令别名 `warehouse-schema-diff` 提供相同功能。
+
+正式命令由 `pyproject.toml` 的 `project.scripts` 注册到 `warehouse_demo.schema_diff_cli:main`，以仓库中的源代码为准；`build/` 和 `dist/` 中的打包副本不是 CLI 的维护入口。
+
+首次使用时，在仓库根目录安装项目。Python 3.11 或更高版本需要包含 `venv`：
+
+```bash
+SCHEMA_DIFF_DIR="$(mktemp -d "${TMPDIR:-/tmp}/warehouse-model-schema-diff.XXXXXX")"
+python3 -m venv "$SCHEMA_DIFF_DIR/venv"
+. "$SCHEMA_DIFF_DIR/venv/bin/activate"
+python -m pip install .
+```
+
+使用两份 JSON 文件进行比较：
+
+```bash
+warehouse-model-schema-diff \
+  examples/schema_diff/before.json \
+  examples/schema_diff/after.json
+```
+
+默认输出中文终端报告。示例数据会显示一项新增、一项删除和一项类型修改：
+
+```text
+数仓 Schema 差异报告
+摘要：新增 1，删除 1，修改 1，共 3 项
+
+模型 | 字段 | 变更 | 变更前类型 | 变更后类型
+--- | --- | --- | --- | ---
+orders | amount | 修改 | DECIMAL(10,2) | DECIMAL(18,2)
+orders | currency | 新增 | — | VARCHAR(3)
+orders | legacy_status | 删除 | VARCHAR(16) | —
+```
+
+`before` 和 `after` 也可以是目录。命令会按文件名排序读取目录顶层的 `*.json` 文件，并合并每个文件的 `models` 数组：
+
+```bash
+warehouse-model-schema-diff \
+  examples/schema_diff/before \
+  examples/schema_diff/after
+```
+
+参数说明如下：
+
+| 参数 | 说明 |
+|---|---|
+| `变更前快照` | 变更前的 JSON 文件或目录。 |
+| `变更后快照` | 变更后的 JSON 文件或目录。 |
+| `--json` | 输出机器可读 JSON，省略时输出中文终端表格。 |
+| `--output PATH`、`--out PATH` | 将当前格式写入 `PATH`，自动创建父目录。输出路径不能与任一输入路径相同。 |
+| `--help` | 显示命令用法和参数说明。 |
+
+输入快照的顶层结构使用 `models` 数组，每个模型使用 `name` 和 `fields`，字段使用 `name` 与 `type`：
+
+```json
+{
+  "models": [
+    {
+      "name": "orders",
+      "fields": [
+        {"name": "order_id", "type": "BIGINT"},
+        {"name": "amount", "type": "DECIMAL(10,2)"}
+      ]
+    }
+  ]
+}
+```
+
+`--json` 可直接输出到标准输出，也可以保存为报告文件：
+
+```bash
+warehouse-model-schema-diff \
+  examples/schema_diff/before.json \
+  examples/schema_diff/after.json \
+  --json \
+  --output "$SCHEMA_DIFF_DIR/schema-diff.json"
+python -m json.tool "$SCHEMA_DIFF_DIR/schema-diff.json"
+```
+
+JSON 报告包含 `summary` 和 `changes`。`summary` 的 `added`、`removed`、`modified`、`total` 分别统计新增、删除、修改和全部变更数量。每项 `changes` 至少包含 `model`、`field`、`change`、`before_type` 和 `after_type`，其中 `change` 可取 `added`、`removed` 或 `modified`，不存在的一侧类型使用 `null`：
+
+```json
+{
+  "summary": {"added": 1, "removed": 1, "modified": 1, "total": 3},
+  "changes": [
+    {
+      "model": "orders",
+      "field": "currency",
+      "change": "added",
+      "before_type": null,
+      "after_type": "VARCHAR(3)"
+    }
+  ]
+}
+```
+
+字段两侧都存在且类型相同的项不会出现在 `changes`。将同一份文件作为两个输入可检查无变更情况：
+
+```bash
+warehouse-model-schema-diff \
+  examples/schema_diff/before.json \
+  examples/schema_diff/before.json
+```
+
+此时摘要中的四个计数均为零，终端会显示 `未发现 schema 变更。`
+
+成功比较（包括无变更）返回 `0`。输入路径不存在、JSON 无效、schema 结构无效、输出路径不可写或输出路径覆盖输入时返回 `2`。
 
 ### warehouse-model-diff
 

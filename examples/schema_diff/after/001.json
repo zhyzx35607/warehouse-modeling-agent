@@ -1,0 +1,25 @@
+{
+  "models": [
+    {
+      "name": "orders",
+      "fields": [
+        {
+          "name": "order_id",
+          "type": "BIGINT"
+        },
+        {
+          "name": "amount",
+          "type": "DECIMAL(18,2)"
+        },
+        {
+          "name": "same_field",
+          "type": "INTEGER"
+        },
+        {
+          "name": "currency",
+          "type": "VARCHAR(3)"
+        }
+      ]
+    }
+  ]
+}

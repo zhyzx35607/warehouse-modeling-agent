@@ -1,0 +1,25 @@
+{
+  "models": [
+    {
+      "name": "orders",
+      "fields": [
+        {
+          "name": "order_id",
+          "type": "BIGINT"
+        },
+        {
+          "name": "legacy_status",
+          "type": "VARCHAR(16)"
+        },
+        {
+          "name": "amount",
+          "type": "DECIMAL(10,2)"
+        },
+        {
+          "name": "same_field",
+          "type": "INTEGER"
+        }
+      ]
+    }
+  ]
+}
