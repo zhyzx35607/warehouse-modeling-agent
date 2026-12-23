@@ -1,0 +1,12 @@
+{
+  "name": "dws_region",
+  "path": "models/dws_region.sql",
+  "layer": "DWS",
+  "depends_on": ["dwd_orders"],
+  "columns": [
+    {
+      "name": "region_order_count",
+      "type": "BIGINT"
+    }
+  ]
+}

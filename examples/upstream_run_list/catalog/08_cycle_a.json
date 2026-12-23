@@ -1,0 +1,12 @@
+{
+  "name": "cycle_a",
+  "path": "models/cycle_a.sql",
+  "layer": "DWD",
+  "source": "cycle_b",
+  "columns": [
+    {
+      "name": "id",
+      "type": "BIGINT"
+    }
+  ]
+}

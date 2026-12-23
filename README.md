@@ -20,6 +20,7 @@
 - **模型目录 Markdown 字典**：通过 `warehouse-model-dictionary` 按文件名顺序读取目录中的 JSON 模型定义，一次生成一个或多个模型的字段说明。[目录用法](#按目录导出模型-markdown-字典)
 - **独立字段级血缘 CLI**：读取本地模型蓝图，追踪指定字段的上游来源或下游影响，不必启动 Studio。[使用指南](#终端字段级模型血缘)
 - **模型下游影响 CLI**：读取单个蓝图或模型目录，输出表级下游影响清单，并可导出详细 JSON 或 Markdown 报告。[使用指南](#终端查询模型下游影响)
+- **模型上游运行清单 CLI**：读取模型目录，计算指定模型的最小上游闭包，并按依赖拓扑生成运行顺序及依赖原因；只读蓝图，不执行 SQL。[使用指南](#终端生成模型上游运行清单)
 - **无下游模型候选扫描 CLI**：读取蓝图目录或单文件，找出没有下游模型消费的候选并导出中文清理清单；只报告候选，不删除或修改模型。[使用说明](#终端扫描无下游模型候选)
 - **模型版本比较**：每次编译保存版本 ID、创建时间、表数和字段数，可比较表、字段、关系的新增、删除和修改，以及两个已保存版本的 SQL 文本差异；独立的 [`warehouse-model-version-diff`](#warehouse-model-version-diff) 可比较本地 JSON 并估算下游影响，`warehouse-model-diff` 可另行比较字段契约并生成迁移草稿，`warehouse-model-schema-diff` 可比较 `models`/`fields` schema 快照。
 - **可复核的接口产物**：通过版本列表、版本详情和差异接口查看同一份快照，直接下载 JSON 报告供审阅或后续校验。
@@ -1251,6 +1252,37 @@ python -m json.tool "$IMPACT_DIR/dwd-orders-impact.json"
 对示例目录查询 `dwd_orders` 时，报告包含 4 个已知下游：直接下游是 `dws_daily`、`dws_region` 和 `ads_summary`，间接下游是 `ads_report`。拓扑复核顺序从目标模型开始，只排序目标和已知下游：`dwd_orders -> dws_daily -> dws_region -> ads_summary -> ads_report`；这是依据依赖关系排列，而不是把“距离”从小到大作为唯一排序规则。每个模型给出一条确定的最短解释路径，并列出该模型的全部直接依赖依据；报告不会为了展示而穷举所有可能路径。
 
 目录示例还故意包含 `missing_calendar` 这个未解析引用。它表示当前元数据解析不完整，不能据此宣称没有影响；同理，孤立模型只能表述为“无已知下游”，当目录中的其他模型仍引用未知对象时，报告会保留相应提示。`cycle_a <-> cycle_b -> cycle_report` 用于说明循环依赖：循环成员及被循环阻塞的项目无法可靠地线性排序，报告会标记这一限制，而不会伪造确定的拓扑顺序。
+
+## 终端生成模型上游运行清单
+
+`warehouse-model-upstream-run-list` 读取模型目录，为指定目标模型生成最小上游闭包及拓扑运行顺序。清单仅包含目标及其传递上游依赖，不纳入目录中的无关模型；同时说明依赖该模型的直接原因，便于复核为何需要纳入运行。它与 `warehouse-model-downstream-impact` 的下游影响查询不同：本命令面向运行前置关系和上游顺序，不分析目标变更会影响哪些下游模型。
+
+命令只读取本地 JSON 模型定义并在内存中分析，不启动 Studio 或数据库、不执行 SQL，也不修改输入。目录输入只读取目录顶层的 JSON 模型定义；模型间依赖依据显式声明的依赖元数据，不从 SQL 文本推断。
+
+在仓库根目录安装项目后，可传入模型目录和目标模型名：
+
+```bash
+python -m pip install -e .
+warehouse-model-upstream-run-list examples/upstream_run_list/catalog ads_report
+```
+
+清单按上游先于下游的拓扑顺序排列，目标模型位于其依赖之后。未在输入目录中定义的 ODS 或其他源表会作为外部前置条件说明，不会被伪装成可运行的模型；若依赖图包含循环，报告会标记相关循环及无法可靠线性排序的模型，而不伪造执行顺序。
+
+可将 Markdown 清单写入文件并检查结果：
+
+```bash
+UPSTREAM_DIR="$(mktemp -d "${TMPDIR:-/tmp}/warehouse-upstream-run-list.XXXXXX")"
+warehouse-model-upstream-run-list \
+  examples/upstream_run_list/catalog ads_report \
+  --markdown --output "$UPSTREAM_DIR/ads-report-run-list.md"
+cat "$UPSTREAM_DIR/ads-report-run-list.md"
+```
+
+运行冒烟命令可验证模型闭包、拓扑顺序、依赖原因、外部 ODS 前置条件和循环依赖处理：
+
+```bash
+python3 scripts/smoke_warehouse_upstream_run_list.py
+```
 
 ## 终端扫描无下游模型候选
 
