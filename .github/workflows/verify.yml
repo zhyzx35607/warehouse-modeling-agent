@@ -57,6 +57,7 @@ jobs:
         run: python3 scripts/smoke_warehouse_downstream_impact.py
         env:
           TMPDIR: ${{ runner.temp }}
+      - run: python3 scripts/smoke_warehouse_upstream_run_list.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -1,0 +1,13 @@
+{
+  "name": "ads_report",
+  "path": "models/ads_report.sql",
+  "layer": "ADS",
+  "source": "dws_daily",
+  "depends_on": ["dws_region"],
+  "columns": [
+    {
+      "name": "order_count",
+      "type": "BIGINT"
+    }
+  ]
+}

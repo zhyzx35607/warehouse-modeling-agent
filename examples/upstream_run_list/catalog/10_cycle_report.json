@@ -1,0 +1,12 @@
+{
+  "name": "cycle_report",
+  "path": "models/cycle_report.sql",
+  "layer": "ADS",
+  "depends_on": ["cycle_b"],
+  "columns": [
+    {
+      "name": "id",
+      "type": "BIGINT"
+    }
+  ]
+}

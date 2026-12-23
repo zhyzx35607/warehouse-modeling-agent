@@ -1,0 +1,11 @@
+{
+  "name": "ads_marketing",
+  "path": "models/ads_marketing.sql",
+  "layer": "ADS",
+  "columns": [
+    {
+      "name": "campaign_id",
+      "type": "BIGINT"
+    }
+  ]
+}

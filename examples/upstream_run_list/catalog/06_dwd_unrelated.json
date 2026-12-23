@@ -1,0 +1,12 @@
+{
+  "name": "dwd_unrelated",
+  "path": "models/dwd_unrelated.sql",
+  "layer": "DWD",
+  "source": "ods_orders",
+  "columns": [
+    {
+      "name": "customer_id",
+      "type": "BIGINT"
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "name": "ods_orders",
+  "path": "models/ods_orders.sql",
+  "layer": "ODS",
+  "source": "raw_orders",
+  "columns": [
+    {
+      "name": "order_id",
+      "type": "BIGINT"
+    }
+  ]
+}
