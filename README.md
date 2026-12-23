@@ -19,6 +19,7 @@
 - **模型字段字典 CSV**可把单个或多个模型的字段元数据交给分析和报表同事。[导出步骤](#导出模型字段字典与建表-sql)
 - **模型目录 Markdown 字典**：通过 `warehouse-model-dictionary` 按文件名顺序读取目录中的 JSON 模型定义，一次生成一个或多个模型的字段说明。[目录用法](#按目录导出模型-markdown-字典)
 - **独立字段级血缘 CLI**：读取本地模型蓝图，追踪指定字段的上游来源或下游影响，不必启动 Studio。[使用指南](#终端字段级模型血缘)
+- **模型下游影响 CLI**：读取单个蓝图或模型目录，输出表级下游影响清单，并可导出详细 JSON 或 Markdown 报告。[使用指南](#终端查询模型下游影响)
 - **无下游模型候选扫描 CLI**：读取蓝图目录或单文件，找出没有下游模型消费的候选并导出中文清理清单；只报告候选，不删除或修改模型。[使用说明](#终端扫描无下游模型候选)
 - **模型版本比较**：每次编译保存版本 ID、创建时间、表数和字段数，可比较表、字段、关系的新增、删除和修改，以及两个已保存版本的 SQL 文本差异；独立的 [`warehouse-model-version-diff`](#warehouse-model-version-diff) 可比较本地 JSON 并估算下游影响，`warehouse-model-diff` 可另行比较字段契约并生成迁移草稿，`warehouse-model-schema-diff` 可比较 `models`/`fields` schema 快照。
 - **可复核的接口产物**：通过版本列表、版本详情和差异接口查看同一份快照，直接下载 JSON 报告供审阅或后续校验。
@@ -1189,7 +1190,7 @@ python -S scripts/run_demo.py --orders 20
 
 ## 终端查询模型下游影响
 
-该命令读取模型蓝图中的 `tables` 和 `source` 依赖，查询指定模型表的上游、直接下游和多级下游。仓库根目录安装项目后即可使用正式命令：
+`warehouse-model-downstream-impact` 读取单个模型蓝图或模型目录，查询指定模型表的上游、直接下游和多级下游。它做的是单个输入模型集合内的表级依赖影响分析，独立于两版目录比较；不生成字段变更清单、不做字段级血缘、不执行 SQL，也不对运行结果或数据影响下结论。仓库根目录安装项目后即可使用正式命令：
 
 需要 Python 3.11 及以上版本和 pip。除特别标注的替代用法外，以下命令均从仓库根目录执行；查询只读取 JSON 蓝图，不需要启动看板或数据库。
 
@@ -1197,6 +1198,8 @@ python -S scripts/run_demo.py --orders 20
 python -m pip install -e .
 warehouse-model-downstream-impact examples/downstream_impact/blueprint.json dwd_orders
 ```
+
+输入为目录时，命令只读取目录顶层、按文件名排序的 `*.json` 文件，并合并其中的模型定义；不会递归扫描子目录。每份 JSON 可以是带 `tables` 的蓝图、Studio 导出的 `blueprint` 包装对象，也可以是含 `name` 与 `columns`/`fields` 的单模型对象，和模型版本比较 CLI 使用相同的目录读取语义。模型标识使用 `name`；`source` 和 `depends_on` 只按模型定义中显式声明的元数据建立依赖，不会解析 SQL 内容来猜测血缘。模型定义中的 `path` 用于报告定位，缺少时回退到提供该定义的 JSON 文件；详细报告同时保留提供模型定义的来源 JSON，便于追溯。
 
 也可通过 Python 模块入口运行同一 CLI：
 
@@ -1217,6 +1220,37 @@ warehouse-model-downstream-impact examples/downstream_impact/blueprint.json miss
 ```bash
 python3 scripts/smoke_warehouse_downstream_impact.py
 ```
+
+### 目录输入与详细报告
+
+`examples/downstream_impact/catalog` 是包含多个顶层模型 JSON 的目录示例。默认输出是面向人工阅读的中文详细清单；`--markdown` 选择 Markdown 格式，`--output FILE` 将当前格式写入指定文件，省略时写到标准输出。`--json` 仍保持旧版四个顶层键 `table`、`upstream`、`downstream` 和 `unresolved`，便于已有脚本继续消费；与 `--details` 一起使用时，才会增加目录来源、拓扑顺序、解释路径和直接依赖证据等详细信息。
+
+在 `--json --details` 输出中，下游条目的 `path` 是从目标模型到该下游的依赖链（模型名列表），不是文件路径；`model_path` 是模型声明路径，来自输入定义的 `path`，未声明时回退为定义来源 JSON 的路径；`definition_path` 始终指向提供该模型定义的 JSON 文件。
+
+以下命令从仓库根目录复制即跑。虚拟环境和报告都放在 `TMPDIR` 下，最后一条 `cat` 只是查看报告，不会覆盖目录输入：
+
+```bash
+python3 --version
+IMPACT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/warehouse-downstream-impact.XXXXXX")"
+python3 -m venv "$IMPACT_DIR/venv"
+. "$IMPACT_DIR/venv/bin/activate"
+python -m pip install .
+
+warehouse-model-downstream-impact \
+  examples/downstream_impact/catalog dwd_orders
+warehouse-model-downstream-impact \
+  examples/downstream_impact/catalog dwd_orders \
+  --markdown --output "$IMPACT_DIR/dwd-orders-impact.md"
+cat "$IMPACT_DIR/dwd-orders-impact.md"
+warehouse-model-downstream-impact \
+  examples/downstream_impact/catalog dwd_orders \
+  --json --details --output "$IMPACT_DIR/dwd-orders-impact.json"
+python -m json.tool "$IMPACT_DIR/dwd-orders-impact.json"
+```
+
+对示例目录查询 `dwd_orders` 时，报告包含 4 个已知下游：直接下游是 `dws_daily`、`dws_region` 和 `ads_summary`，间接下游是 `ads_report`。拓扑复核顺序从目标模型开始，只排序目标和已知下游：`dwd_orders -> dws_daily -> dws_region -> ads_summary -> ads_report`；这是依据依赖关系排列，而不是把“距离”从小到大作为唯一排序规则。每个模型给出一条确定的最短解释路径，并列出该模型的全部直接依赖依据；报告不会为了展示而穷举所有可能路径。
+
+目录示例还故意包含 `missing_calendar` 这个未解析引用。它表示当前元数据解析不完整，不能据此宣称没有影响；同理，孤立模型只能表述为“无已知下游”，当目录中的其他模型仍引用未知对象时，报告会保留相应提示。`cycle_a <-> cycle_b -> cycle_report` 用于说明循环依赖：循环成员及被循环阻塞的项目无法可靠地线性排序，报告会标记这一限制，而不会伪造确定的拓扑顺序。
 
 ## 终端扫描无下游模型候选
 

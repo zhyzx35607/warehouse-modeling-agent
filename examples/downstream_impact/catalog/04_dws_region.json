@@ -1,0 +1,12 @@
+{
+  "name": "dws_region",
+  "path": "models/dws_region.sql",
+  "layer": "DWS",
+  "source": "dwd_orders",
+  "columns": [
+    {
+      "name": "order_id",
+      "type": "BIGINT"
+    }
+  ]
+}
